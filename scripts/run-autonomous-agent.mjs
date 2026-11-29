@@ -2279,6 +2279,121 @@ export async function fetchOpenSourceRssFallback(group, fetchImpl = globalThis.f
   }
 }
 
+export const MUTTAS_TRANSIT_CACHE_TYPE = "muttas_transit_overrides";
+
+// MUTTAŞ / ulaşım duyuru kaynakları (resmî operatör sayfaları)
+const MUTTAS_TRANSIT_SOURCES = [
+  { url: "https://muttas.com.tr/duyurular", label: "MUTTAŞ Duyurular" },
+  { url: "https://ulasim.muttas.com.tr", label: "MUTTAŞ Ulaşım" },
+];
+
+// Feribot kenarlarını duyuru metnindeki yer adlarıyla eşleştirir (rota grafiği id'leri).
+const FERRY_EDGE_MATCHERS = [
+  { edgeId: "ferry-bodrum-datca", keywords: ["datça", "datca", "körme", "korme"] },
+  { edgeId: "ferry-bodrum-marmaris", keywords: ["marmaris"] },
+];
+
+const FERRY_CANCEL_RE = /iptal|sefer[^.]{0,24}(yok|durdu|kaldır|kaldir|yapılmayacak|yapilmayacak)|çalışmayacak|calismayacak|ask[ıi]ya al/i;
+const FARE_NOTICE_RE = /ücret|ucret|tarife|fiyat|zam|indirim/i;
+const TRANSIT_NOTICE_RE = /feribot|ferry|deniz otob|sefer|iskele|hat/i;
+
+function stripHtmlTags(value) {
+  return String(value || "")
+    .replace(/<script[\s\S]*?<\/script>/gi, " ")
+    .replace(/<style[\s\S]*?<\/style>/gi, " ")
+    .replace(/<[^>]+>/g, " ")
+    .replace(/&amp;/g, "&")
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .replace(/&nbsp;/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+/**
+ * MUTTAŞ / ulaşım duyuru sayfalarını (`muttas.com.tr/duyurular` ve
+ * `ulasim.muttas.com.tr`) tarar; feribot iptali ve ücret/tarife bildirimlerini
+ * doğrulanmış rota override kayıtlarına dönüştürür.
+ *
+ * Çıktı, `live_data_cache(muttas_transit_overrides)` şemasıyla uyumlu tek bir
+ * `cacheRow` (mevcut sütunlar: data_type, data, fetched_at) içerir ve
+ * `transitLive.ts` tarafından grafik bozulmalarına çevrilir. Doğrulanamayan
+ * metin YAZILMAZ; uydurma iptal üretilmez.
+ */
+export async function fetchMuttasTransitOverrides(fetchImpl = globalThis.fetch, now = new Date()) {
+  if (typeof fetchImpl !== "function") {
+    return { cacheRow: null, overrides: [] };
+  }
+  const nowIso = now.toISOString();
+  const overrides = [];
+  const seen = new Set();
+
+  for (const source of MUTTAS_TRANSIT_SOURCES) {
+    let text = "";
+    try {
+      const res = await fetchWithRetry(
+        fetchImpl,
+        source.url,
+        {
+          method: "GET",
+          headers: {
+            Accept: "text/html,application/xhtml+xml;q=0.9,*/*;q=0.8",
+            "User-Agent": "MuglaMonitor-Transit/2.0",
+          },
+        },
+        { label: `MUTTAŞ ${source.label}`, maxRetries: 1, retryDelayMs: 400, timeoutMs: 9000 }
+      );
+      if (!res?.ok) continue;
+      text = stripHtmlTags(await res.text());
+    } catch {
+      continue; // kaynak erişilemezse sessizce atla (uydurma üretilmez)
+    }
+    if (!text) continue;
+
+    const sentences = text.split(/[.!?]\s+/).filter((s) => s.length >= 20);
+    for (const sentence of sentences) {
+      const low = sentence.toLocaleLowerCase("tr-TR");
+      if (!TRANSIT_NOTICE_RE.test(low)) continue;
+      for (const matcher of FERRY_EDGE_MATCHERS) {
+        if (!matcher.keywords.some((k) => low.includes(k))) continue;
+        const cancelled = FERRY_CANCEL_RE.test(low);
+        const isFareNotice = FARE_NOTICE_RE.test(low);
+        if (!cancelled && !isFareNotice) continue;
+        const id = `muttas-ferry-${matcher.edgeId}-${deterministicUuid("muttas", sentence).slice(0, 8)}`;
+        if (seen.has(id)) continue;
+        seen.add(id);
+        overrides.push({
+          id,
+          kind: "ferry",
+          edgeIds: [matcher.edgeId],
+          cancelled,
+          penaltyMin: cancelled ? 0 : 10,
+          message: sentence.slice(0, 220).trim(),
+          source: source.label,
+          sourceUrl: source.url,
+          updatedAt: nowIso,
+        });
+      }
+    }
+  }
+
+  const cacheRow =
+    overrides.length > 0
+      ? {
+          data_type: MUTTAS_TRANSIT_CACHE_TYPE,
+          data: {
+            overrides,
+            fetched_at: nowIso,
+            source: "MUTTAŞ Duyurular",
+            source_urls: MUTTAS_TRANSIT_SOURCES.map((s) => s.url),
+          },
+          fetched_at: nowIso,
+        }
+      : null;
+
+  return { cacheRow, overrides };
+}
+
 /**
  * 7 çekirdek Supabase tablosunun (`monitor_data`, `districts`, `protocol_members`,
  * `protocol_changes`, `alert_events`, `ai_summaries`, `live_data_cache`) tamamı için
@@ -3516,6 +3631,23 @@ export async function runAutonomousAgent(options = {}) {
     existingDistrictRows,
     now,
   });
+
+  // MUTTAŞ / feribot duyuruları → canlı rota override'ları (live_data_cache)
+  try {
+    const muttasTransit = await fetchMuttasTransitOverrides(fetchImpl, now);
+    if (muttasTransit.cacheRow) {
+      cacheRows.push(muttasTransit.cacheRow);
+      console.log(
+        `[1. Ajan] MUTTAŞ ulaşım duyurusu: ${muttasTransit.overrides.length} doğrulanmış rota override kaydı canlı önbelleğe eklenecek.`
+      );
+    } else {
+      console.log(
+        "[1. Ajan] MUTTAŞ ulaşım duyurusu: doğrulanmış feribot/tarife bildirimi bulunamadı (override yazılmadı)."
+      );
+    }
+  } catch (err) {
+    recordWarning("MUTTAŞ ulaşım duyuruları", err);
+  }
 
   const inserted = {
     social_keywords: 0,

@@ -18,6 +18,7 @@ import {
 import { InfrastructureProjectsPanel } from "@/components/dashboard/sections/TransportSection";
 import { FlightTrackerSection } from "@/components/dashboard/sections/FlightTrackerSection";
 import { BusScheduleSection } from "@/components/dashboard/sections/BusScheduleSection";
+import { MultimodalRoutePlanner } from "@/components/dashboard/sections/MultimodalRoutePlanner";
 import {
   EnergyConsumptionPanel,
   RenewableEnergyPanel,
@@ -91,6 +92,7 @@ export const getTwoColumnTabContent = (
     case "ulasim":
       return {
         col1: [
+          <SmartCard key="trans-planner" category="transport"><MultimodalRoutePlanner /></SmartCard>,
           <SmartCard key="trans-traffic" category="transport"><TrafficDensityMap /></SmartCard>,
           <SmartCard key="trans-works" category="transport"><InfrastructureProjectsPanel /></SmartCard>,
         ],
