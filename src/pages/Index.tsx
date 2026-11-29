@@ -195,7 +195,7 @@ const DEFAULT_METRIC_ORDER = [
 ];
 
 const Index = () => {
-  const { t, translate } = useTranslation();
+  const { lang, t, translate } = useTranslation();
   const {
     activeTab,
     hubInitialView,

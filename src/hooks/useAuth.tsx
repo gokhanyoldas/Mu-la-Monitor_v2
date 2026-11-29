@@ -19,6 +19,7 @@ interface AuthContextType {
   canRunAdminActions: boolean;
   signOut: () => Promise<void>;
   enterAsGuest: () => void;
+  applySession: (nextSession: Session | null) => void;
 }
 
 const AuthContext = createContext<AuthContextType>({
@@ -36,6 +37,7 @@ const AuthContext = createContext<AuthContextType>({
   canRunAdminActions: false,
   signOut: async () => {},
   enterAsGuest: () => {},
+  applySession: () => {},
 });
 
 import { safeStorage } from "@/lib/safe-storage";
@@ -61,8 +63,18 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
   });
 
   useEffect(() => {
+    let active = true;
+    const finishLoading = () => {
+      if (active) setIsLoading(false);
+    };
+
+    // Mobil ağ veya Supabase oturum kilidi takılmalarında yükleme ekranında sonsuz beklemeyi önle
+    const fallbackTimer = setTimeout(finishLoading, 4000);
+
     // Get initial session safely
     supabase.auth.getSession().then(({ data: { session } }) => {
+      if (!active) return;
+      clearTimeout(fallbackTimer);
       setSession(session);
       setUser(session?.user ?? null);
       if (session?.user) {
@@ -71,21 +83,38 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
       }
       setIsLoading(false);
     }).catch(() => {
-      setIsLoading(false);
+      clearTimeout(fallbackTimer);
+      finishLoading();
     });
 
     // Listen for changes
     const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
+      if (!active) return;
       setSession(session);
       setUser(session?.user ?? null);
       if (session) {
         setIsGuest(false);
         safeStorage.removeItem("mugla-guest");
       }
+      setIsLoading(false);
     });
 
-    return () => subscription.unsubscribe();
+    return () => {
+      active = false;
+      clearTimeout(fallbackTimer);
+      subscription.unsubscribe();
+    };
   }, []);
+
+  const applySession = (nextSession: Session | null) => {
+    setSession(nextSession);
+    setUser(nextSession?.user ?? null);
+    if (nextSession?.user) {
+      setIsGuest(false);
+      safeStorage.removeItem("mugla-guest");
+    }
+    setIsLoading(false);
+  };
 
   const signOut = async () => {
     try {
@@ -132,6 +161,7 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
         canRunAdminActions,
         signOut,
         enterAsGuest,
+        applySession,
       }}
     >
       {children}

@@ -1,10 +1,10 @@
-// Muğla Monitor Service Worker v2
-// Strategy: Network-first for API, Cache-first for static assets.
+// Muğla Monitor Service Worker v3
+// Strategy: Network-first for HTML & API, Cache-first for hashed static assets.
 
-const CACHE_NAME = "mugla-monitor-v2";
-const API_CACHE  = "mugla-monitor-api-v2";
+const CACHE_NAME = "mugla-monitor-v3";
+const API_CACHE  = "mugla-monitor-api-v3";
 
-const PRECACHE_URLS = ["/", "/index.html", "/offline.html", "/manifest.json", "/favicon.ico"];
+const PRECACHE_URLS = ["/offline.html", "/manifest.json", "/favicon.ico"];
 
 const CACHEABLE_APIS = ["api.open-meteo.com", "earthquake.usgs.gov", "api.waqi.info", "api.frankfurter.dev", "opensky-network.org", "news.google.com", "www.reddit.com"];
 

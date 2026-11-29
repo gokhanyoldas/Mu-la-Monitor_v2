@@ -7,12 +7,14 @@ import {
   getSafeEmailRedirectOrigin,
 } from "@/lib/supabase-auth-utils";
 import { Lock, Mail, Eye, EyeOff, Loader2 } from "lucide-react";
+import type { Session } from "@supabase/supabase-js";
 
 interface AuthPageProps {
   onAuth: () => void;
+  onAuthenticated?: (session: Session | null) => void;
 }
 
-export const AuthPage = ({ onAuth }: AuthPageProps) => {
+export const AuthPage = ({ onAuth, onAuthenticated }: AuthPageProps) => {
   const [mode, setMode] = useState<"login" | "register">("login");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -50,13 +52,17 @@ export const AuthPage = ({ onAuth }: AuthPageProps) => {
           description: "E-posta adresinize doğrulama linki gönderildi.",
         });
       } else {
-        const { error } = await supabase.auth.signInWithPassword({
+        const { data, error } = await supabase.auth.signInWithPassword({
           email: normalizedEmail,
           password,
         });
         if (error) throw error;
         toast({ title: "Giriş başarılı" });
-        onAuth();
+        if (onAuthenticated && data?.session) {
+          onAuthenticated(data.session);
+        } else if (!onAuthenticated) {
+          onAuth();
+        }
       }
     } catch (err: unknown) {
       toast({
@@ -90,6 +96,7 @@ export const AuthPage = ({ onAuth }: AuthPageProps) => {
         <div className="bg-secondary/30 border border-border rounded-xl p-6">
           <div className="flex gap-2 mb-6">
             <button
+              type="button"
               onClick={() => setMode("login")}
               className={`flex-1 text-[11px] font-mono py-2 rounded-lg border transition-colors ${
                 mode === "login"
@@ -100,6 +107,7 @@ export const AuthPage = ({ onAuth }: AuthPageProps) => {
               GİRİŞ YAP
             </button>
             <button
+              type="button"
               onClick={() => setMode("register")}
               className={`flex-1 text-[11px] font-mono py-2 rounded-lg border transition-colors ${
                 mode === "register"
@@ -166,6 +174,7 @@ export const AuthPage = ({ onAuth }: AuthPageProps) => {
           {/* Guest access */}
           <div className="mt-4 pt-4 border-t border-border/30 text-center space-y-1">
             <button
+              type="button"
               onClick={onAuth}
               className="text-[10px] font-mono text-muted-foreground hover:text-primary transition-colors"
             >

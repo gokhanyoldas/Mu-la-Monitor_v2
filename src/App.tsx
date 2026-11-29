@@ -39,7 +39,7 @@ const queryClient = new QueryClient({
 });
 
 function AppContent() {
-  const { hasDashboardAccess, isLoading, enterAsGuest } = useAuth();
+  const { hasDashboardAccess, isLoading, enterAsGuest, applySession } = useAuth();
   useSupabaseRealtimeSync(hasDashboardAccess);
 
   useEffect(() => {
@@ -53,7 +53,7 @@ function AppContent() {
   }
 
   if (!hasDashboardAccess) {
-    return <AuthPage onAuth={enterAsGuest} />;
+    return <AuthPage onAuth={enterAsGuest} onAuthenticated={applySession} />;
   }
 
   return (
