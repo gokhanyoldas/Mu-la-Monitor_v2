@@ -11,7 +11,6 @@ import { AccessibilityToolbar } from "@/components/dashboard/AccessibilityToolba
 import { DashboardPanel } from "@/components/dashboard/DashboardPanel";
 import { getPanelHelpText } from "@/data/panelHelpCatalog";
 import { DISTRICTS } from "@/data/districts";
-// @ts-expect-error ESM script helper exports verified at runtime
 import {
   DISTRICT_GROUPS,
   selectRegionalGroup,

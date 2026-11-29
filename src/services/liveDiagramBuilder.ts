@@ -10,9 +10,9 @@ import type {
   InvestigationNode,
 } from "@/data/investigationData";
 import type {
-  DiagramEventRecord,
-  ProtocolMemberRecord,
-  SocialPostItem,
+  LiveDiagramEvent,
+  MonitorProtocolMemberRecord,
+  MonitorSocialItem,
 } from "@/store/useMonitorStore";
 
 export interface LiveAlertRecord {
@@ -29,9 +29,9 @@ export interface LiveDiagramDataset {
   nodes: InvestigationNode[];
   links: InvestigationLink[];
   dossiers: InvestigationDossier[];
-  posts: SocialPostItem[];
+  posts: MonitorSocialItem[];
   alerts: LiveAlertRecord[];
-  protocolMembers: ProtocolMemberRecord[];
+  protocolMembers: MonitorProtocolMemberRecord[];
   fetchedAt: string;
 }
 
@@ -40,9 +40,9 @@ export interface LiveCrossCheckResult {
   statusLabel: "DOĞRULANMIŞ KAYIT BULUNDU" | "GÜNDEM TAKİBİNDE" | "KAYIT BULUNAMADI";
   statusTone: "verified" | "monitoring" | "empty";
   matchedDistrict: string;
-  matchedPosts: SocialPostItem[];
+  matchedPosts: MonitorSocialItem[];
   matchedAlerts: LiveAlertRecord[];
-  matchedProtocol: ProtocolMemberRecord[];
+  matchedProtocol: MonitorProtocolMemberRecord[];
   highlightedNodeIds: string[];
   highlightedLinkIds: string[];
   summary: string;
@@ -84,23 +84,19 @@ function districtToId(name: string): string {
 }
 
 export async function fetchLiveDiagramSources(): Promise<{
-  posts: SocialPostItem[];
+  posts: MonitorSocialItem[];
   alerts: LiveAlertRecord[];
-  protocolMembers: ProtocolMemberRecord[];
+  protocolMembers: MonitorProtocolMemberRecord[];
 }> {
   if (!isSupabaseClientConfigured || typeof supabase?.from !== "function") {
     return { posts: [], alerts: [], protocolMembers: [] };
   }
 
-  const safeQuery = async (
-    table: "social_posts" | "alert_events" | "protocol_members",
-    columns: string,
-    orderCol: string,
-    limit: number
-  ): Promise<any[]> => {
+  const safeFetch = async <T,>(
+    loader: () => PromiseLike<{ data: T[] | null; error: unknown }>
+  ): Promise<T[]> => {
     try {
-      const qb = supabase.from(table) as any;
-      const res = await qb.select(columns).order(orderCol, { ascending: false }).limit(limit);
+      const res = await loader();
       return !res?.error && Array.isArray(res?.data) ? res.data : [];
     } catch {
       return [];
@@ -108,13 +104,31 @@ export async function fetchLiveDiagramSources(): Promise<{
   };
 
   const [rawPosts, rawAlerts, rawMembers] = await Promise.all([
-    safeQuery("social_posts", "id, platform, content, sentiment, region, author, url, published_at", "published_at", 40),
-    safeQuery("alert_events", "id, type, severity, title, body, source, created_at", "created_at", 20),
-    safeQuery("protocol_members", "id, isim, unvan, kategori, telefon, faks, district, updated_at", "updated_at", 30),
+    safeFetch(() =>
+      supabase
+        .from("social_posts")
+        .select("id, platform, content, sentiment, region, author, url, published_at")
+        .order("published_at", { ascending: false })
+        .limit(40)
+    ),
+    safeFetch(() =>
+      supabase
+        .from("alert_events")
+        .select("id, type, severity, title, body, source, created_at")
+        .order("created_at", { ascending: false })
+        .limit(20)
+    ),
+    safeFetch(() =>
+      supabase
+        .from("protocol_members")
+        .select("id, isim, unvan, kategori, telefon, faks, district, updated_at")
+        .order("updated_at", { ascending: false })
+        .limit(30)
+    ),
   ]);
 
-  const posts: SocialPostItem[] = rawPosts
-    .filter((r) => r && typeof r.content === "string" && r.content.trim())
+  const posts: MonitorSocialItem[] = rawPosts
+    .filter((r) => Boolean(r && typeof r.content === "string" && r.content.trim()))
     .map((r) => ({
       id: String(r.id ?? `sp-${Math.random().toString(36).slice(2)}`),
       platform: String(r.platform ?? "news"),
@@ -127,7 +141,7 @@ export async function fetchLiveDiagramSources(): Promise<{
     }));
 
   const alerts: LiveAlertRecord[] = rawAlerts
-    .filter((r) => r && (r.title || r.body))
+    .filter((r) => Boolean(r && (r.title || r.body)))
     .map((r) => ({
       id: String(r.id ?? `al-${Math.random().toString(36).slice(2)}`),
       type: String(r.type ?? "bildirim"),
@@ -138,8 +152,8 @@ export async function fetchLiveDiagramSources(): Promise<{
       created_at: typeof r.created_at === "string" ? r.created_at : new Date().toISOString(),
     }));
 
-  const protocolMembers: ProtocolMemberRecord[] = rawMembers
-    .filter((r) => r && r.isim && r.unvan)
+  const protocolMembers: MonitorProtocolMemberRecord[] = rawMembers
+    .filter((r) => Boolean(r && r.isim && r.unvan))
     .map((r) => ({
       id: String(r.id ?? ""),
       isim: String(r.isim),
@@ -155,10 +169,10 @@ export async function fetchLiveDiagramSources(): Promise<{
 }
 
 export function buildLiveDiagramGraph(params: {
-  posts: SocialPostItem[];
+  posts: MonitorSocialItem[];
   alerts: LiveAlertRecord[];
-  protocolMembers: ProtocolMemberRecord[];
-  diagramEvents?: DiagramEventRecord[];
+  protocolMembers: MonitorProtocolMemberRecord[];
+  diagramEvents?: LiveDiagramEvent[];
 }): LiveDiagramDataset {
   const { posts, alerts, protocolMembers, diagramEvents = [] } = params;
 
@@ -183,14 +197,17 @@ export function buildLiveDiagramGraph(params: {
     nodes.push({
       id,
       type: "resmi_teyit",
+      label: "Resmi Makam",
       title: `${m.isim}`,
       source: m.unvan,
-      timestamp: m.updatedAt || new Date().toISOString(),
+      date: m.updatedAt || new Date().toISOString(),
       districtId: districtToId(district),
       districtName: district,
       status: "dogrulandi",
       credibilityScore: 98,
       claimSummary: `${m.unvan} (${m.kategori || "Muğla İl Protokolü"})`,
+      involvedActors: [m.isim, m.unvan].filter(Boolean),
+      tags: [m.kategori || "Protokol", district],
       x,
       y: -185,
     });
@@ -207,15 +224,18 @@ export function buildLiveDiagramGraph(params: {
     const sevLow = al.severity.toLowerCase();
     nodes.push({
       id,
-      type: "saha_sensor",
+      type: "belge_kanit",
+      label: "Aktif Uyarı",
       title: al.title.slice(0, 48),
       source: al.source || "Uyarı Merkezi",
-      timestamp: al.created_at,
+      date: al.created_at,
       districtId: districtToId(district),
       districtName: district,
-      status: sevLow.includes("crit") || sevLow.includes("high") ? "celiskili" : "dogrulandi",
+      status: sevLow.includes("crit") || sevLow.includes("high") ? "arastiriliyor" : "dogrulandi",
       credibilityScore: 92,
       claimSummary: al.body || al.title,
+      involvedActors: [al.source || "Uyarı Merkezi"],
+      tags: [al.type || "uyari", district],
       x,
       y: -15,
     });
@@ -247,15 +267,18 @@ export function buildLiveDiagramGraph(params: {
     );
     nodes.push({
       id,
-      type: isNews ? "yerel_haber" : "sosyal_dalga",
+      type: isNews ? "yerel_haber" : "sosyal_medya",
+      label: isNews ? "Yerel Basın" : "Sosyal Medya",
       title: p.content.replace(/\s+/g, " ").trim().slice(0, 44),
       source: p.author || p.platform || "Yerel Akış",
-      timestamp: p.publishedAt || new Date().toISOString(),
+      date: p.publishedAt || new Date().toISOString(),
       districtId: districtToId(district),
       districtName: district,
-      status: p.sentiment === "negative" ? "inceleniyor" : "dogrulandi",
+      status: p.sentiment === "negative" ? "arastiriliyor" : "dogrulandi",
       credibilityScore: isNews ? 84 : 72,
       claimSummary: p.content.replace(/\s+/g, " ").trim().slice(0, 200),
+      involvedActors: [p.author || p.platform || "Yerel Akış"],
+      tags: [p.platform || "akis", district],
       x,
       y: 155,
     });
@@ -264,8 +287,8 @@ export function buildLiveDiagramGraph(params: {
 
   // 4. Gerçek İlçe & Makam İlişkileri (Bağlantılar)
   const protoNodes = nodes.filter((n) => n.type === "resmi_teyit");
-  const alertNodes = nodes.filter((n) => n.type === "saha_sensor");
-  const postNodes = nodes.filter((n) => n.type === "yerel_haber" || n.type === "sosyal_dalga");
+  const alertNodes = nodes.filter((n) => n.type === "belge_kanit");
+  const postNodes = nodes.filter((n) => n.type === "yerel_haber" || n.type === "sosyal_medya");
 
   const defaultGovernorNode =
     protoNodes.find((n) => normTr(n.source).includes("vali")) ?? protoNodes[0] ?? null;
@@ -280,7 +303,7 @@ export function buildLiveDiagramGraph(params: {
         id: `live-link-${linkSeq}`,
         source: alNode.id,
         target: targetProto.id,
-        relation: "resmi_yanit",
+        relation: "teyit_ediyor",
         label: `${alNode.districtName} Koordinasyon`,
         confidence: 90,
         evidenceQuote: `${alNode.title} ↔ ${targetProto.title} (${targetProto.source})`,
@@ -300,7 +323,7 @@ export function buildLiveDiagramGraph(params: {
         id: `live-link-${linkSeq}`,
         source: postNode.id,
         target: target.id,
-        relation: matchedAlert ? "destekliyor" : "bahsediyor",
+        relation: matchedAlert ? "kaynak_gosteriyor" : "yayiyor",
         label: `${postNode.districtName} Gündem`,
         confidence: matchedAlert ? 86 : 78,
         evidenceQuote: `${postNode.source}: ${postNode.claimSummary.slice(0, 110)}`,
@@ -319,6 +342,9 @@ export function buildLiveDiagramGraph(params: {
     const dLinks = links
       .filter((l) => ids.includes(l.source) || ids.includes(l.target))
       .map((l) => l.id);
+    const hasHighUrgency = ids.some((nodeId) =>
+      alertNodes.some((a) => a.id === nodeId && a.status === "arastiriliyor")
+    );
     dossiers.push({
       id: `live-dosya-${districtToId(districtName)}`,
       code: `CANLI-${idx + 1}`,
@@ -326,15 +352,13 @@ export function buildLiveDiagramGraph(params: {
       districtId: districtToId(districtName),
       districtName,
       category: `${ids.length} Kayıt`,
+      urgency: hasHighUrgency ? "Yüksek" : "Orta",
       summary: `${districtName} ilçesine ait doğrulanmış paylaşım, uyarı ve protokol kayıtları.`,
-      status: "dogrulandi",
+      officialVerdict: `${ids.length} canlı kayıt ve ${dLinks.length} doğrulama bağlantısı aktif olarak izleniyor.`,
       verdictScore: 88,
       nodeIds: ids,
       linkIds: dLinks,
       interrogationPromptQuestions: [],
-      officialStatement: "",
-      rumorSummary: "",
-      aiVerdictReasoning: "",
     });
   });
 

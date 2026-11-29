@@ -389,7 +389,13 @@ export function useSupabaseRealtimeSync(enabled = true) {
         if (socialRes.status === "fulfilled" && !socialRes.value.error && Array.isArray(socialRes.value.data)) {
           try {
             const posts = socialRes.value.data
-              .filter((r): r is Record<string, unknown> => Boolean(r && typeof r === "object" && r.content))
+              .filter(
+                (r): r is Record<string, unknown> =>
+                  typeof r === "object" &&
+                  r !== null &&
+                  "content" in r &&
+                  Boolean((r as { content?: unknown }).content)
+              )
               .map((r) => ({
                 id: String(r.id ?? `sp-${Math.random().toString(36).slice(2)}`),
                 platform: String(r.platform ?? "news"),

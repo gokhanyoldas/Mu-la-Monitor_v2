@@ -91,7 +91,7 @@ export const SentimentHistoryChart = ({ analyses }: { analyses: AnalysisForChart
       title="Filtrelenmiş Duygu Trendi"
       icon={<TrendingUp size={14} />}
       badge={`${totalPosts} İÇERİK`}
-      badgeVariant="default"
+      badgeVariant="info"
     >
       {totalPosts === 0 ? (
         <div className="flex items-center justify-center h-36 text-[10px] font-mono text-muted-foreground/50">

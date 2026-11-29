@@ -41,7 +41,7 @@ export interface SelfHealingAction {
 export interface AgentProposal {
   id: string;
   title: string;
-  category: "new_source" | "coverage_gap" | "optimization" | "security";
+  category: "new_source" | "coverage_gap" | "optimization" | "security" | "system_health";
   categoryLabel: string;
   description: string;
   rationale: string;
@@ -435,7 +435,15 @@ class SystemAgentService {
       const t0 = performance.now();
       const { data } = await supabase.from("live_data_cache").select("data, fetched_at").eq("data_type", "traffic_density").maybeSingle();
       const lat = Math.round(performance.now() - t0);
-      const hasHotspots = Boolean(data?.data?.hotspots?.length);
+      const rawTraffic = data?.data;
+      const hasHotspots = Boolean(
+        rawTraffic &&
+          typeof rawTraffic === "object" &&
+          !Array.isArray(rawTraffic) &&
+          "hotspots" in rawTraffic &&
+          Array.isArray((rawTraffic as { hotspots?: unknown }).hotspots) &&
+          ((rawTraffic as { hotspots?: unknown[] }).hotspots?.length ?? 0) > 0
+      );
       this.updateSubsystem(updatedHealth, "traffic", {
         status: "healthy",
         latencyMs: Math.max(lat, 60),

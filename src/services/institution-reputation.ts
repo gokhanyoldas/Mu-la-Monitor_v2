@@ -412,8 +412,13 @@ class InstitutionReputationService {
 
         if (matchingPosts.length > 0) {
           const sample = matchingPosts[0];
+          const sampleContent = typeof sample.content === "string" ? sample.content : String(sample.content ?? "");
           const affected = Array.from(
-            new Set(matchingPosts.map((p) => p.region).filter(Boolean) as string[])
+            new Set(
+              matchingPosts
+                .map((p) => (typeof p.region === "string" ? p.region.trim() : ""))
+                .filter((region): region is string => region.length > 0)
+            )
           );
           vulnerabilities.push({
             topic: pattern.topic,
@@ -423,7 +428,7 @@ class InstitutionReputationService {
               return pattern.keywords.some((kw) => txt.includes(kw));
             }).length,
             severity: matchingPosts.length >= 3 ? "critical" : matchingPosts.length >= 2 ? "high" : "medium",
-            sampleSnippet: sample.content.length > 110 ? `${sample.content.slice(0, 110)}...` : sample.content,
+            sampleSnippet: sampleContent.length > 110 ? `${sampleContent.slice(0, 110)}...` : sampleContent,
             affectedDistricts: affected.length > 0 ? affected : ["Muğla Geneli"],
             recommendedAction: pattern.rec,
           });
@@ -433,13 +438,15 @@ class InstitutionReputationService {
       // Eğer kalıplara girmeyen genel negatif postlar varsa
       if (vulnerabilities.length === 0 && negativePosts.length > 0) {
         const first = negativePosts[0];
+        const firstContent = typeof first.content === "string" ? first.content : String(first.content ?? "");
+        const firstRegion = typeof first.region === "string" && first.region.trim() ? first.region : "Muğla Geneli";
         vulnerabilities.push({
           topic: "Genel Vatandaş & Basın Eleştirileri",
           negativeCount: negativePosts.length,
           totalMentions: total,
           severity: "medium",
-          sampleSnippet: first.content.length > 110 ? `${first.content.slice(0, 110)}...` : first.content,
-          affectedDistricts: [first.region || "Muğla Geneli"],
+          sampleSnippet: firstContent.length > 110 ? `${firstContent.slice(0, 110)}...` : firstContent,
+          affectedDistricts: [firstRegion],
           recommendedAction: "Basın ve halkla ilişkiler birimi üzerinden yapıcı kamuoyu bilgilendirmesi gerçekleştirin.",
         });
       }
@@ -488,8 +495,11 @@ class InstitutionReputationService {
 
       // Gerçek negatif gönderi varsa ilkini özetle
       const firstNeg = dPosts.find((p) => p.sentiment === "negative");
+      const firstNegContent = firstNeg
+        ? (typeof firstNeg.content === "string" ? firstNeg.content : String(firstNeg.content ?? ""))
+        : "";
       const topIssue = firstNeg
-        ? (firstNeg.content.length > 40 ? `${firstNeg.content.slice(0, 40)}...` : firstNeg.content)
+        ? (firstNegContent.length > 40 ? `${firstNegContent.slice(0, 40)}...` : firstNegContent)
         : "Olumlu veya olağan gündem";
 
       return {

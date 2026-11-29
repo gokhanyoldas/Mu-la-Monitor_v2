@@ -141,10 +141,20 @@ describe("10 Sekme Ekran Tutarlılık ve Boş Alan Düzeltmeleri", () => {
 
     useMonitorStore.setState({
       socialFeed: {
-        items: samplePosts,
-        totalCount: 3,
-        sentiment: { positive: 1, negative: 1, neutral: 1 },
-        updatedAt: new Date().toISOString(),
+        items: samplePosts.map((p) => ({
+          id: p.id,
+          platform: p.platform,
+          content: p.content,
+          sentiment: p.sentiment,
+          districtName: p.district,
+          author: p.author,
+          publishedAt: p.publishedAt,
+          url: p.url,
+        })),
+        totalMentions: 3,
+        positiveRatio: 33,
+        negativeRatio: 33,
+        lastUpdatedAt: new Date().toISOString(),
       },
     });
 
@@ -174,17 +184,16 @@ describe("10 Sekme Ekran Tutarlılık ve Boş Alan Düzeltmeleri", () => {
             platform: "news",
             content: "Muğla Büyükşehir Belediyesi Bodrum içme suyu hattı bakımını tamamladı",
             sentiment: "positive",
-            district: "Bodrum",
+            districtName: "Bodrum",
             author: "MBB Basın",
             publishedAt: new Date().toISOString(),
             url: "https://mugla.bel.tr/duyuru",
-            engagementScore: 15,
-            category: "altyapi",
           },
         ],
-        totalCount: 1,
-        sentiment: { positive: 1, negative: 0, neutral: 0 },
-        updatedAt: new Date().toISOString(),
+        totalMentions: 1,
+        positiveRatio: 100,
+        negativeRatio: 0,
+        lastUpdatedAt: new Date().toISOString(),
       },
       protocolMembers: [
         {
@@ -192,7 +201,10 @@ describe("10 Sekme Ekran Tutarlılık ve Boş Alan Düzeltmeleri", () => {
           isim: "Seddar Yavuz",
           unvan: "Muğla Valisi",
           kategori: "Mülki İdare",
+          telefon: "",
+          faks: "",
           district: "Menteşe",
+          updatedAt: new Date().toISOString(),
         },
       ],
     });

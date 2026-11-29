@@ -6,7 +6,6 @@ import React from "react";
 import { render, screen, waitFor, cleanup } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { resolveViteBase, assertProductionEnv } from "@/config/deploy";
-// @ts-expect-error ESM script without .d.ts
 import { verifyBuildAssets } from "../../scripts/verify-build-assets.mjs";
 
 const ROOT = path.resolve(__dirname, "../..");

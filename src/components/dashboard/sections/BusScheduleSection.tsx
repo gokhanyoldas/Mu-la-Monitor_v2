@@ -134,7 +134,7 @@ export const BusScheduleSection = () => {
               return_sunday: (r.return_sunday as string[]) ?? [],
               return_price: r.return_price ? String(r.return_price) : undefined,
               source: r.source ? String(r.source) : "Önbellekteki son MUTTAŞ verisi",
-              dataMode: "cached",
+              dataMode: "cached" as const,
             };
           });
           if (normalized.length) {

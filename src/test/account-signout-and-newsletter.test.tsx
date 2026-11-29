@@ -42,7 +42,8 @@ const signOutMock = vi.fn(async () => {
   return { error: null };
 });
 
-const upsertMock = vi.fn(async (payload: Record<string, unknown>) => {
+const upsertMock = vi.fn(async (payload: Record<string, unknown>, _opts?: unknown) => {
+  void _opts;
   mockAuthState.newsletterRow = {
     id: "sub-1",
     user_id: String(payload.user_id),

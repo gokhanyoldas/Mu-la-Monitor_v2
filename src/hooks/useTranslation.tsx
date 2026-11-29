@@ -612,14 +612,12 @@ export const translations: Record<Language, Record<string, string>> = {
     "HABER DOĞRULAMA KONSOLU": "NEWS VERIFICATION CONSOLE",
     "Yerel Haberler · Sosyal Medya · Resmi Açıklamalar": "Local News · Social Media · Official Statements",
     "Sorgulamak istediğiniz kulis dedikodusu, şüpheli haber veya iddiayı yazın...": "Enter the rumor, suspicious report, or claim you want to verify...",
-    "DOĞRULAMA SONUCU": "VERIFICATION RESULT",
     "Çapraz Teyitte Saptanan Çelişkiler": "Contradictions Found in Cross-Verification",
     "Kaynak Güvenilirlik & Kanıt Zinciri": "Source Reliability & Evidence Chain",
     "Delil": "Evidence",
     "Sorgu Odası Transkripti (Tarafların İfadeleri)": "Interrogation Room Transcript (Statements)",
     "RESMİ ZABIT": "OFFICIAL RECORD",
     "ÖNERİLEN İSTİHBARİ AKSİYON:": "RECOMMENDED INTELLIGENCE ACTION:",
-    "13 İlçe Bağlantı Haritası": "13-District Connection Map",
     "Güncel Konu": "Current Topic",
     "Aramak için tıklayın": "Click to call",
     "İsim, unvan (örn. Kaymakam, Başsavcı, Rektör) veya kategori ara...": "Search by name, title (e.g. District Governor, Chief Prosecutor, Rector), or category...",
@@ -733,7 +731,6 @@ export const translations: Record<Language, Record<string, string>> = {
     "ton/kişi": "tons/capita",
     "gemi": "ships",
     "tesis": "facilities",
-    "kişi": "people",
     "adet": "units",
 
     // AI Summary Cards

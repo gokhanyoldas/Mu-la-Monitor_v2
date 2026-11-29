@@ -85,16 +85,20 @@ export async function parseUnstructuredTextWithGemini(rawText: string, apiKey?: 
       d => d.name.toLowerCase() === String(parsed.districtName || "").toLowerCase()
     ) || MUGLA_DISTRICTS[0];
 
-    const validCategories: IncidentCategory[] = [
+    const validCategories: readonly IncidentCategory[] = [
       'Yangın/Afet', 'Trafik', 'Altyapı/Su', 'Asayiş', 'Turizm/Çevre', 'Genel'
     ];
-    const category: IncidentCategory = validCategories.includes(parsed.category) 
-      ? parsed.category as IncidentCategory
+    const isIncidentCategory = (val: unknown): val is IncidentCategory =>
+      typeof val === "string" && (validCategories as readonly string[]).includes(val);
+    const category: IncidentCategory = isIncidentCategory(parsed.category)
+      ? parsed.category
       : 'Genel';
 
-    const validSeverities: IncidentSeverity[] = ['Düşük', 'Orta', 'Yüksek', 'Kritik'];
-    const severity: IncidentSeverity = validSeverities.includes(parsed.severity)
-      ? parsed.severity as IncidentSeverity
+    const validSeverities: readonly IncidentSeverity[] = ['Düşük', 'Orta', 'Yüksek', 'Kritik'];
+    const isIncidentSeverity = (val: unknown): val is IncidentSeverity =>
+      typeof val === "string" && (validSeverities as readonly string[]).includes(val);
+    const severity: IncidentSeverity = isIncidentSeverity(parsed.severity)
+      ? parsed.severity
       : 'Orta';
 
     return {

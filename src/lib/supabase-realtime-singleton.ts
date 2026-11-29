@@ -220,13 +220,13 @@ async function runHttpPollingTick() {
     if (tableListeners.social_posts.size > 0) {
       const { data, error } = await supabase
         .from("social_posts")
-        .select("id, platform, content, sentiment, region, author, url, published_at, created_at")
+        .select("id, platform, content, sentiment, region, author, url, published_at, collected_at")
         .order("published_at", { ascending: false })
         .limit(10);
       if (!error && Array.isArray(data)) {
         for (const row of data) {
-          const rec = row as Record<string, unknown>;
-          const ts = String(rec.published_at ?? rec.created_at ?? "");
+          const rec: Record<string, unknown> = { ...row };
+          const ts = String(rec.published_at ?? rec.collected_at ?? "");
           if (sinceIso && ts && ts <= sinceIso) continue;
           dispatchTableEvent("social_posts", {
             eventType: "INSERT",
@@ -493,12 +493,20 @@ function ensureChannelConnected() {
         { event: "*", schema: "public", table: "ai_summaries" },
         (payload) => dispatchTableEvent("ai_summaries", payload as PostgresChangePayload)
       )
-      .on("broadcast", { event: "earthquake_alert" }, (msg) =>
-        dispatchBroadcastEvent("earthquake_alert", msg as { payload: Record<string, unknown> })
-      )
-      .on("broadcast", { event: "fire_alert" }, (msg) =>
-        dispatchBroadcastEvent("fire_alert", msg as { payload: Record<string, unknown> })
-      )
+      .on("broadcast", { event: "earthquake_alert" }, (msg) => {
+        const payload =
+          msg && typeof msg.payload === "object" && msg.payload !== null
+            ? (msg.payload as Record<string, unknown>)
+            : {};
+        dispatchBroadcastEvent("earthquake_alert", { payload });
+      })
+      .on("broadcast", { event: "fire_alert" }, (msg) => {
+        const payload =
+          msg && typeof msg.payload === "object" && msg.payload !== null
+            ? (msg.payload as Record<string, unknown>)
+            : {};
+        dispatchBroadcastEvent("fire_alert", { payload });
+      })
       .subscribe((status) => {
         if (activeChannel !== channel) return;
 

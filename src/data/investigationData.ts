@@ -48,7 +48,13 @@ export interface InvestigationDossier {
   title: string;
   districtId: string;
   districtName: string;
-  category: "İçme Suyu & İhale" | "İmar & Kıyı Talanı" | "Körfez & Çevre" | "Ulaşım & Heyelan" | "Orman Yangını & İhmal";
+  category:
+    | "İçme Suyu & İhale"
+    | "İmar & Kıyı Talanı"
+    | "Körfez & Çevre"
+    | "Ulaşım & Heyelan"
+    | "Orman Yangını & İhmal"
+    | (string & {});
   urgency: "Kritik" | "Yüksek" | "Orta";
   summary: string;
   interrogationPromptQuestions: string[];

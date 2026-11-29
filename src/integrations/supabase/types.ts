@@ -243,6 +243,11 @@ export type Database = {
           is_duplicate?: boolean | null
           cluster_id?: number | null
           raw_metadata?: Json | null
+          source_type?: string | null
+          source_instance?: string | null
+          verification_status?: string | null
+          verification_score?: number | null
+          corroboration_count?: number | null
         }
         Insert: {
           analyzed_at?: string | null
@@ -267,6 +272,11 @@ export type Database = {
           lon?: number | null
           is_duplicate?: boolean | null
           cluster_id?: number | null
+          source_type?: string | null
+          source_instance?: string | null
+          verification_status?: string | null
+          verification_score?: number | null
+          corroboration_count?: number | null
         }
         Update: {
           analyzed_at?: string | null
@@ -283,6 +293,11 @@ export type Database = {
           sentiment_confidence?: number | null
           sentiment_method?: string | null
           url?: string | null
+          source_type?: string | null
+          source_instance?: string | null
+          verification_status?: string | null
+          verification_score?: number | null
+          corroboration_count?: number | null
         }
         Relationships: []
       }

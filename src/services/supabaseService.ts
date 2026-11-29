@@ -138,25 +138,42 @@ function buildLocalFallbackIntel(district?: string, keyword?: string): IntelReco
     keywords_matched: [dossier.districtName, dossier.category],
     region: dossier.districtName,
     district_id: dossier.districtId,
-    sentiment: dossier.severity === "Kritik" ? "negative" : "neutral",
+    sentiment: dossier.urgency === "Kritik" ? "negative" : "neutral",
     sentiment_confidence: 0.78,
     source_mode: "local-fallback",
   }));
 
-  const districtRecords: IntelRecord[] = MUGLA_DISTRICTS.map((d, idx) => ({
-    id: `local-district-${d.id}`,
-    platform: idx % 2 === 0 ? "news" : "municipality",
-    content: `${d.name} saha özeti: ${d.weatherDesc}, anlık trafik yoğunluğu %${d.trafficDensity}, yerleşik nüfus ${d.population.toLocaleString("tr-TR")}.`,
-    author: `${d.name} Yerel İzleme Masası`,
-    url: `/ilce/${d.id}`,
-    published_at: new Date(now - (idx + 2) * 20 * 60 * 1000).toISOString(),
-    keywords_matched: [d.name, d.type === "coastal" ? "Turizm" : "Altyapı"],
-    region: d.name,
-    district_id: d.id,
-    sentiment: d.trafficDensity >= 65 ? "negative" : "positive",
-    sentiment_confidence: 0.72,
-    source_mode: "local-fallback",
-  }));
+  const coastalIds = new Set([
+    "bodrum",
+    "marmaris",
+    "fethiye",
+    "datca",
+    "milas",
+    "dalaman",
+    "ortaca",
+    "koycegiz",
+    "ula",
+  ]);
+
+  const districtRecords: IntelRecord[] = MUGLA_DISTRICTS.map((d, idx) => {
+    const isCoastal = coastalIds.has(d.id);
+    const popLabel =
+      typeof d.population === "number" ? d.population.toLocaleString("tr-TR") : "—";
+    return {
+      id: `local-district-${d.id}`,
+      platform: idx % 2 === 0 ? "news" : "municipality",
+      content: `${d.name} saha özeti (${d.lat.toFixed(2)}, ${d.lon.toFixed(2)}): yerleşik nüfus ${popLabel}.`,
+      author: `${d.name} Yerel İzleme Masası`,
+      url: `/ilce/${d.id}`,
+      published_at: new Date(now - (idx + 2) * 20 * 60 * 1000).toISOString(),
+      keywords_matched: [d.name, isCoastal ? "Turizm" : "Altyapı"],
+      region: d.name,
+      district_id: d.id,
+      sentiment: "neutral",
+      sentiment_confidence: 0.72,
+      source_mode: "local-fallback",
+    };
+  });
 
   let combined = [...dossierRecords, ...districtRecords];
 

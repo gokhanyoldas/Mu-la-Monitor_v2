@@ -83,11 +83,13 @@ export function useNewsletterSubscription() {
     let cancelled = false;
     useNewsletterStore.getState().setLoading(true);
 
-    supabase
-      .from("newsletter_subscribers")
-      .select("id, user_id, email, subscribed, preferred_language, updated_at")
-      .eq("user_id", userId)
-      .maybeSingle()
+    Promise.resolve(
+      supabase
+        .from("newsletter_subscribers")
+        .select("id, user_id, email, subscribed, preferred_language, updated_at")
+        .eq("user_id", userId)
+        .maybeSingle()
+    )
       .then(({ data, error }) => {
         if (cancelled) return;
         if (error || !data) {

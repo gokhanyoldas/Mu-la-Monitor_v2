@@ -164,10 +164,11 @@ describe("Mutfak (Arka Plan) — Salon (Arayüz) UI Temizliği", () => {
       tomtomDensity: 20,
       reportedSeverity: 88,
       sensorDiscrepancy: true,
-      verdictMessage: "SENSÖR UYUŞMAZLIĞI / KÖR NOKTA TESPİT EDİLDİ (İşini Doğru Yap TomTom!)",
+      verdictMessage: "SENSÖR UYUŞMAZLIĞI / KÖR NOKTA / ODİT-MAR-99 TESPİT EDİLDİ (İşini Doğru Yap TomTom!)",
       reason: "Araç kuyruğu",
       timestamp: new Date().toISOString(),
-      dossierCode: "ODİT-MAR-99",
+      hasVisualEvidence: false,
+      matchedProjectKeywords: [],
     });
 
     expect(notice).toMatch(/Aksaz/i);

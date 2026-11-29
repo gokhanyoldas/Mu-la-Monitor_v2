@@ -1,8 +1,8 @@
-import { Zap, Brain, Clock } from "lucide-react";
+import { Zap, Brain, Clock, CheckCircle2 } from "lucide-react";
 import { useTranslation } from "@/hooks/useTranslation";
 import { formatRelativeTime } from "@/lib/time-utils";
 
-export type DataSourceType = "live" | "estimate" | "cached" | "static";
+export type DataSourceType = "live" | "verified" | "estimate" | "cached" | "static";
 
 interface BadgeConfig {
   label: string;
@@ -15,6 +15,11 @@ const CONFIG: Record<DataSourceType, BadgeConfig> = {
     label: "CANLI",
     className: "bg-green-500/20 text-green-400 border-green-500/40",
     tooltip: "Gerçek zamanlı API verisi",
+  },
+  verified: {
+    label: "DOĞRULANMIŞ",
+    className: "bg-emerald-500/20 text-emerald-400 border-emerald-500/40",
+    tooltip: "Doğrulanmış resmi veya canlı veri",
   },
   estimate: {
     label: "TAHMİN",
@@ -54,6 +59,8 @@ export const DataSourceBadge = ({
 
   const IconEl = normalizedType === "live"
     ? <Zap size={8} />
+    : normalizedType === "verified"
+    ? <CheckCircle2 size={8} />
     : normalizedType === "estimate"
     ? <Brain size={8} />
     : <Clock size={8} />;

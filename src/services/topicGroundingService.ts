@@ -830,18 +830,20 @@ async function readSupabaseTopicCache(
       .select("data, fetched_at")
       .eq("data_type", `topic_grounding:${topic}`)
       .maybeSingle();
-    if (error || !data?.data || typeof data.data !== "object") return null;
+    if (error || !data?.data || typeof data.data !== "object" || Array.isArray(data.data)) return null;
+    const raw = data.data as Record<string, unknown>;
     const fetchedAt =
-      typeof (data.data as any).fetchedAt === "string"
-        ? (data.data as any).fetchedAt
+      typeof raw.fetchedAt === "string"
+        ? raw.fetchedAt
         : typeof data.fetched_at === "string"
         ? data.fetched_at
         : null;
     if (!fetchedAt) return null;
     const age = Date.now() - new Date(fetchedAt).getTime();
     if (!Number.isFinite(age) || age > SUPABASE_TOPIC_CACHE_TTL_MS) return null;
+    const cachedFields = raw as Partial<TopicGroundingPayload>;
     const payload: TopicGroundingPayload = {
-      ...(data.data as TopicGroundingPayload),
+      ...cachedFields,
       topic,
       fetchedAt,
     };

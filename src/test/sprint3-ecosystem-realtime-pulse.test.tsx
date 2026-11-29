@@ -24,7 +24,6 @@ import { AuthProvider } from "@/hooks/useAuth";
 import { AccessibilityProvider } from "@/contexts/AccessibilityContext";
 import { TooltipProvider } from "@/components/ui/tooltip";
 
-// @ts-expect-error ESM worker helper exports
 import {
   DISTRICT_GROUPS,
   SECTOR_TOPIC_QUERIES,

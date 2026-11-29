@@ -15,7 +15,7 @@ export interface LexiconEntry {
   layer: LexiconLayer;
   district?: string;
   addedAt: string;
-  source: "seed" | "ingested" | "grounding" | "manual";
+  source: "seed" | "ingested" | "grounding" | "manual" | (string & {});
   isNewlyLearned?: boolean;
   hitCount: number;
 }
