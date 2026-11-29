@@ -7,7 +7,7 @@
 // otobüs GPS'i UYDURULMAZ — yalnızca doğrulanmış tarife + uyarı katmanı.
 
 import { supabase, isSupabaseClientConfigured } from "@/integrations/supabase/client";
-import type { TransitDisruption } from "./muglaTransitGraph";
+import { deduplicateDisruptions, type TransitDisruption } from "./muglaTransitGraph";
 import { MUGLA_TRANSIT_NODES } from "./muglaTransitData";
 
 const DISTRICT_NAME_TO_ID: Record<string, string> = (() => {
@@ -39,8 +39,8 @@ function nowIso(): string {
 }
 
 /**
- * Canlı bozulmaları toplar. Ağ/Supabase erişilemezse sessizce boş dizi döner
- * (rota motoru yalnızca resmi tarife ile çalışmaya devam eder).
+ * Canlı bozulmaları toplar ve normalize ederek tekilleştirir.
+ * Ağ/Supabase erişilemezse sessizce boş dizi döner (rota motoru resmi tarife ile devam eder).
  */
 export async function fetchTransitDisruptions(): Promise<TransitDisruption[]> {
   if (!isSupabaseClientConfigured) return [];
@@ -53,7 +53,7 @@ export async function fetchTransitDisruptions(): Promise<TransitDisruption[]> {
     disruptions.push(d);
   };
 
-  // 1. TomTom canlı trafik yoğunluğu → karayolu gecikmesi
+  // 1. TomTom canlı trafik yoğunluğu → karayolu gecikmesi (gerçekçi sınır: max 18 dk)
   try {
     const { data } = await supabase
       .from("live_data_cache")
@@ -67,7 +67,7 @@ export async function fetchTransitDisruptions(): Promise<TransitDisruption[]> {
         const districtId = isMuglaDistrict(zone.name);
         const density = Number(zone.density ?? 0);
         if (!districtId || !Number.isFinite(density) || density < 60) continue;
-        const penaltyMin = density >= 80 ? 20 : density >= 70 ? 14 : 8;
+        const penaltyMin = density >= 80 ? 18 : density >= 70 ? 12 : 8;
         add({
           id: `traffic-${districtId}`,
           kind: "road",
@@ -75,7 +75,7 @@ export async function fetchTransitDisruptions(): Promise<TransitDisruption[]> {
           districtIds: [districtId],
           appliesToModes: ["road", "bus", "dolmus"],
           penaltyMin,
-          message: `${zone.name} çevresinde canlı trafik yoğunluğu %${Math.round(density)} — karayolu süreleri uzayabilir.`,
+          message: `Trafik: ${zone.name} çevresinde canlı yoğunluk %${Math.round(density)} — karayolu süreleri uzayabilir.`,
           source: "TomTom Trafik Akışı",
           sourceUrl: "https://www.tomtom.com/traffic-index/",
           updatedAt: typeof data?.fetched_at === "string" ? data.fetched_at : nowIso(),
@@ -169,7 +169,8 @@ export async function fetchTransitDisruptions(): Promise<TransitDisruption[]> {
         const record = row as Record<string, unknown>;
         const title = String(record.title ?? "");
         if (!TRAFFIC_KEYWORDS.test(title)) continue;
-        const districtId = isMuglaDistrict(record.metadata ? (record.metadata as any)?.district : null);
+        const meta = record.metadata as { district?: unknown } | null;
+        const districtId = isMuglaDistrict(meta?.district ?? null);
         add({
           id: `alert-${String(record.id)}`,
           kind: "road",
@@ -188,5 +189,5 @@ export async function fetchTransitDisruptions(): Promise<TransitDisruption[]> {
     /* uyarı yoksa atlanır */
   }
 
-  return disruptions;
+  return deduplicateDisruptions(disruptions);
 }

@@ -1,12 +1,14 @@
 // src/components/dashboard/sections/MultimodalRoutePlanner.tsx
-// Jakdojade tarzı adım adım multimodal rota planlayıcı ("Nereden / Nereye").
+// Adım adım multimodal rota planlayıcı ("Nereden / Nereye").
 //
-// • Zaman-bağımlı Dijkstra (muglaTransitGraph) ile otobüs/dolmuş/feribot/karayolu
-//   kombinasyonunu OTOMATİK keşfeder. Tek seferlik rota hilesi içermez.
-// • Canlı bozulmalar (transitLive → Supabase) kenarları cezalandırır/devre dışı bırakır.
-// • ŞEFFAFLILIK: Canlı otobüs GPS'i UYDURULMAZ. Her bacak provenans rozeti taşır
-//   ("Resmi Tarife" / "Canlı Uyarı" / "Tahmini Süre").
-// • Ham Leaflet + ücretsiz OSRM güzergâh çizimi; çevrimdışı yedek olarak düğüm koordinatları.
+// • travelMode="transit" (varsayılan) → ASLA özel araç/karayolu bacağı karıştırmaz.
+// • Zaman-bağımlı Dijkstra (muglaTransitGraph) ile otobüs/dolmuş/feribot
+//   kombinasyonunu otomatik keşfeder; gece 22:45 gibi saatlerde yarınki ilk
+//   seferi hesaplar.
+// • Türkiye geneli Nominatim + Muğla öncelikli çevrimdışı mahalle/marina/il dışı
+//   giriş kapısı desteği (Didim, İzmir, Antalya, İstanbul → Milas/BJV/DLM).
+// • Muğla UKOME tarifesiyle ikincil "Taksi / Özel Transfer" kartı ve >3s gece
+//   beklemelerinde Overpass API (5 km) "Gece Konaklama Alternatifleri".
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import L from "leaflet";
@@ -27,38 +29,60 @@ import {
   ExternalLink,
   Search,
   LocateFixed,
-  Sunrise,
+  Footprints,
+  Plane,
+  Moon,
+  BedDouble,
+  ArrowRightLeft,
 } from "lucide-react";
-import { cn } from "@/lib/utils";
 import { useTranslation } from "@/hooks/useTranslation";
 import { useOptionalAccessibility } from "@/contexts/AccessibilityContext";
 import {
   MUGLA_TRANSIT_NODES,
   TRANSIT_NODE_BY_ID,
-  type TransitNode,
   type TransitMode,
 } from "@/utils/muglaTransitData";
 import {
-  planRoute,
+  planPlaceRoute,
   nearestNode,
-  searchTransitNodes,
   formatDurationTR,
+  deduplicateDisruptions,
+  deduplicateWarningStrings,
   type RoutePlan,
   type RouteLeg,
   type TransitProvenance,
   type TravelMode,
 } from "@/utils/muglaTransitGraph";
+import {
+  getOfflineGeoCatalog,
+  searchOfflinePlaces,
+  searchTurkeyNominatim,
+  fetchNearbyAccommodations,
+  type GeoPlace,
+  type NearbyAccommodation,
+} from "@/utils/geo";
 import { fetchTransitDisruptions } from "@/utils/transitLive";
 
 type Lang = "tr" | "en" | "de";
-type TimeChoice = "now" | "tomorrow8" | "custom";
 
 const MODE_META: Record<TransitMode, { tr: string; en: string; Icon: typeof Bus }> = {
-  bus: { tr: "Şehirlerarası Otobüs", en: "Intercity Bus", Icon: Bus },
+  bus: { tr: "Otobüs / İlçe Hattı", en: "Bus / Intercity", Icon: Bus },
   dolmus: { tr: "Minibüs / Dolmuş", en: "Minibus", Icon: Bus },
   ferry: { tr: "Feribot", en: "Ferry", Icon: Ship },
-  road: { tr: "Karayolu", en: "Road", Icon: Car },
+  road: { tr: "Özel Araç (Karayolu)", en: "Driving (Road)", Icon: Car },
+  walk: { tr: "Yürüme", en: "Walk", Icon: Footprints },
+  flight: { tr: "İç Hat Uçuş", en: "Domestic Flight", Icon: Plane },
 };
+
+function isSafeExternalUrl(raw?: string): boolean {
+  if (!raw || typeof raw !== "string") return false;
+  try {
+    const parsed = new URL(raw);
+    return parsed.protocol === "https:" || parsed.protocol === "http:";
+  } catch {
+    return false;
+  }
+}
 
 function provenanceClass(p: TransitProvenance): string {
   switch (p) {
@@ -80,94 +104,38 @@ function provenanceLabel(p: TransitProvenance, lang: Lang): string {
   return p;
 }
 
-// ── Kalkış saati yardımcıları (Europe/Istanbul = sabit UTC+3) ────────────────
-interface WallParts {
-  y: number;
-  mo: number;
-  d: number;
+function formatIstanbulTimeFromIso(baseIso: string, offsetMin: number): string {
+  const dt = new Date(new Date(baseIso).getTime() + Math.round(offsetMin) * 60_000);
+  try {
+    return new Intl.DateTimeFormat("tr-TR", {
+      timeZone: "Europe/Istanbul",
+      hour: "2-digit",
+      minute: "2-digit",
+      hourCycle: "h23",
+    }).format(dt);
+  } catch {
+    const m = ((Math.round(offsetMin) % 1440) + 1440) % 1440;
+    return `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
+  }
 }
 
-function istanbulTodayParts(): WallParts {
-  const parts = new Intl.DateTimeFormat("en-CA", {
-    timeZone: "Europe/Istanbul",
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-  }).formatToParts(new Date());
-  const get = (t: string) => Number(parts.find((p) => p.type === t)?.value ?? "0");
-  return { y: get("year"), mo: get("month"), d: get("day") };
+function getDefaultPlace(nodeId: string): GeoPlace {
+  const catalog = getOfflineGeoCatalog();
+  return catalog.find((p) => p.graphNodeId === nodeId) ?? catalog[0];
 }
 
-/** İstanbul duvar saatini UTC Date'e çevirir (İstanbul sabit UTC+3). */
-function istanbulWallToDate(y: number, mo: number, d: number, h: number, mi: number): Date {
-  return new Date(Date.UTC(y, mo - 1, d, h - 3, mi, 0, 0));
+function resolveLegEndpointName(
+  nodeId: string,
+  customLabel: string | undefined,
+  lang: Lang
+): string {
+  if (customLabel) return customLabel;
+  const node = TRANSIT_NODE_BY_ID[nodeId];
+  if (!node) return nodeId;
+  return lang === "en" ? node.nameEn : node.name;
 }
 
-/** datetime-local girdisi için "YYYY-MM-DDTHH:MM" (İstanbul duvar saati). */
-function istanbulInputValue(offsetDays: number, hour: number, minute: number): string {
-  const { y, mo, d } = istanbulTodayParts();
-  const base = new Date(Date.UTC(y, mo - 1, d + offsetDays, hour, minute));
-  const pad = (n: number) => String(n).padStart(2, "0");
-  return `${base.getUTCFullYear()}-${pad(base.getUTCMonth() + 1)}-${pad(base.getUTCDate())}T${pad(
-    base.getUTCHours()
-  )}:${pad(base.getUTCMinutes())}`;
-}
-
-/** "YYYY-MM-DDTHH:MM" (İstanbul duvar saati) → Date; geçersizse null. */
-function parseIstanbulInput(value: string): Date | null {
-  const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/.exec(value);
-  if (!m) return null;
-  return istanbulWallToDate(Number(m[1]), Number(m[2]), Number(m[3]), Number(m[4]), Number(m[5]));
-}
-
-interface CandidateNode {
-  id: string;
-  name: string;
-  nameEn: string;
-  lat: number;
-  lon: number;
-  source: "graph" | "nominatim";
-}
-
-/**
- * Sınırlandırılmış Muğla Nominatim araması (yalnızca Muğla viewbox). Ağ
- * erişilemezse çevrimdışı grafik düğüm aramasına düşer — teknik hata gösterilmez.
- */
-async function searchNominatim(query: string, signal: AbortSignal): Promise<CandidateNode[]> {
-  const url = new URL("https://nominatim.openstreetmap.org/search");
-  url.searchParams.set("q", query);
-  url.searchParams.set("format", "jsonv2");
-  url.searchParams.set("limit", "6");
-  url.searchParams.set("countrycodes", "tr");
-  url.searchParams.set("viewbox", "27.0,36.3,29.5,37.6"); // Muğla sınırları
-  url.searchParams.set("bounded", "1");
-  const resp = await fetch(url.toString(), {
-    signal,
-    headers: { Accept: "application/json" },
-  });
-  if (!resp.ok) return [];
-  const json = (await resp.json()) as unknown;
-  if (!Array.isArray(json)) return [];
-  return json
-    .map((raw): CandidateNode | null => {
-      const item = raw as Record<string, unknown>;
-      const lat = Number(item.lat);
-      const lon = Number(item.lon);
-      if (!Number.isFinite(lat) || !Number.isFinite(lon)) return null;
-      const name = String(item.display_name ?? "").split(",")[0] || String(item.name ?? "Konum");
-      return {
-        id: `nominatim-${String(item.place_id ?? `${lat},${lon}`)}`,
-        name,
-        nameEn: name,
-        lat,
-        lon,
-        source: "nominatim" as const,
-      };
-    })
-    .filter((v): v is CandidateNode => v !== null);
-}
-
-const NodePicker = ({
+const PlacePicker = ({
   label,
   placeholder,
   value,
@@ -177,45 +145,33 @@ const NodePicker = ({
 }: {
   label: string;
   placeholder: string;
-  value: string;
-  onChange: (nodeId: string, label?: string) => void;
+  value: GeoPlace;
+  onChange: (place: GeoPlace) => void;
   lang: Lang;
   testId: string;
 }) => {
   const [query, setQuery] = useState("");
   const [open, setOpen] = useState(false);
-  const [remote, setRemote] = useState<CandidateNode[]>([]);
+  const [remote, setRemote] = useState<GeoPlace[]>([]);
   const containerRef = useRef<HTMLDivElement>(null);
-  const selected = value ? TRANSIT_NODE_BY_ID[value] : null;
 
-  const local = useMemo<CandidateNode[]>(
-    () =>
-      searchTransitNodes(query, 8).map((n) => ({
-        id: n.id,
-        name: n.name,
-        nameEn: n.nameEn,
-        lat: n.lat,
-        lon: n.lon,
-        source: "graph" as const,
-      })),
-    [query]
-  );
+  const local = useMemo<GeoPlace[]>(() => searchOfflinePlaces(query, 10), [query]);
 
-  // Sınırlandırılmış uzak arama (debounce 600ms, hata olursa sessizce yerelden devam)
+  // Türkiye geneli Nominatim araması (Muğla öncelikli, debounce 500ms)
   useEffect(() => {
-    if (query.trim().length < 3) {
+    if (query.trim().length < 2) {
       setRemote([]);
       return;
     }
     const controller = new AbortController();
     const timer = setTimeout(async () => {
       try {
-        const results = await searchNominatim(query, controller.signal);
+        const results = await searchTurkeyNominatim(query, controller.signal);
         setRemote(results);
       } catch {
         setRemote([]);
       }
-    }, 600);
+    }, 500);
     return () => {
       controller.abort();
       clearTimeout(timer);
@@ -230,14 +186,19 @@ const NodePicker = ({
     return () => document.removeEventListener("mousedown", onClickOutside);
   }, []);
 
-  const merged = useMemo<CandidateNode[]>(() => {
-    const byId = new Map<string, CandidateNode>();
-    for (const n of local) byId.set(n.id, n);
-    for (const n of remote) if (!byId.has(n.id)) byId.set(n.id, n);
-    return Array.from(byId.values()).slice(0, 10);
+  const merged = useMemo<GeoPlace[]>(() => {
+    const seen = new Set<string>();
+    const out: GeoPlace[] = [];
+    for (const p of [...local, ...remote]) {
+      const key = `${p.name.toLocaleLowerCase("tr-TR")}|${p.province || ""}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push(p);
+    }
+    return out.slice(0, 12);
   }, [local, remote]);
 
-  const displayName = selected ? (lang === "en" ? selected.nameEn : selected.name) : "";
+  const displayName = lang === "en" ? value.nameEn : value.name;
 
   return (
     <div className="relative" ref={containerRef}>
@@ -259,25 +220,22 @@ const NodePicker = ({
         />
       </div>
       {open && merged.length > 0 && (
-        <div className="absolute z-[1200] mt-1 w-full max-h-56 overflow-y-auto rounded border border-border bg-popover shadow-lg">
-          {merged.map((n) => (
+        <div className="absolute z-[1200] mt-1 w-full max-h-60 overflow-y-auto rounded border border-border bg-popover shadow-lg">
+          {merged.map((p) => (
             <button
-              key={n.id}
+              key={p.id}
               type="button"
               onClick={() => {
-                // Nominatim sonucu grafik düğümüne en yakın noktaya oturtulur
-                const nodeId =
-                  n.source === "graph" ? n.id : nearestNode(n.lat, n.lon).id;
-                onChange(nodeId, lang === "en" ? n.nameEn : n.name);
+                onChange(p);
                 setOpen(false);
                 setQuery("");
               }}
               className="w-full text-left px-2 py-1.5 text-[11px] font-mono hover:bg-muted/50 text-foreground/90 flex items-center gap-1.5"
             >
               <MapPin size={10} className="text-primary shrink-0" />
-              <span className="truncate">{lang === "en" ? n.nameEn : n.name}</span>
+              <span className="truncate">{lang === "en" ? p.nameEn : p.name}</span>
               <span className="ml-auto text-[8px] text-muted-foreground shrink-0">
-                {n.source === "nominatim" ? "OSM" : TRANSIT_NODE_BY_ID[n.id]?.type === "district" ? "İlçe" : "Transit"}
+                {p.subtitle || (p.province === "Muğla" ? "Muğla" : "Türkiye")}
               </span>
             </button>
           ))}
@@ -292,14 +250,16 @@ export const MultimodalRoutePlanner = () => {
   const accessibility = useOptionalAccessibility();
   const isSade = accessibility?.isCitizenMode ?? false;
 
-  const [fromId, setFromId] = useState("mentese");
-  const [toId, setToId] = useState("fethiye");
+  const [fromPlace, setFromPlace] = useState<GeoPlace>(() => getDefaultPlace("mentese"));
+  const [toPlace, setToPlace] = useState<GeoPlace>(() => getDefaultPlace("fethiye"));
   const [travelMode, setTravelMode] = useState<TravelMode>("transit");
-  const [timeChoice, setTimeChoice] = useState<TimeChoice>("now");
-  const [customTime, setCustomTime] = useState<string>(() => istanbulInputValue(1, 8, 0));
+  const [departTimeInput, setDepartTimeInput] = useState<string>("");
   const [plan, setPlan] = useState<RoutePlan | null>(null);
+  const [stays, setStays] = useState<NearbyAccommodation[]>([]);
+  const [staysLoading, setStaysLoading] = useState(false);
   const [loading, setLoading] = useState(false);
   const [geoNotice, setGeoNotice] = useState<string | null>(null);
+  const hasPlannedRef = useRef(false);
 
   const mapElRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<L.Map | null>(null);
@@ -307,26 +267,15 @@ export const MultimodalRoutePlanner = () => {
 
   const tr = useCallback((en: string, trText: string) => (lang === "en" ? en : trText), [lang]);
 
-  const resolveDepartAt = useCallback((): Date => {
-    if (timeChoice === "now") return new Date();
-    if (timeChoice === "tomorrow8") {
-      const { y, mo, d } = istanbulTodayParts();
-      return istanbulWallToDate(y, mo, d + 1, 8, 0);
-    }
-    return parseIstanbulInput(customTime) ?? new Date();
-  }, [timeChoice, customTime]);
-
-  // Leaflet haritası (yalnızca bir kez) — ücretsiz OpenStreetMap karoları.
+  // Leaflet haritası (yalnızca bir kez)
   useEffect(() => {
     if (!mapElRef.current || mapRef.current) return;
-    const map = L.map(mapElRef.current, { zoomControl: true, attributionControl: true }).setView(
+    const map = L.map(mapElRef.current, { zoomControl: true, attributionControl: false }).setView(
       [37.0, 28.3],
       8
     );
-    L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
-      maxZoom: 19,
-      attribution:
-        '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> katkıda bulunanlar',
+    L.tileLayer("https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png", {
+      maxZoom: 18,
     }).addTo(map);
     layerRef.current = L.layerGroup().addTo(map);
     mapRef.current = map;
@@ -337,79 +286,155 @@ export const MultimodalRoutePlanner = () => {
     };
   }, []);
 
-  const drawRoute = useCallback(async (result: RoutePlan) => {
-    const map = mapRef.current;
-    const layer = layerRef.current;
-    if (!map || !layer) return;
-    layer.clearLayers();
+  const drawRoute = useCallback(
+    async (result: RoutePlan) => {
+      const map = mapRef.current;
+      const layer = layerRef.current;
+      if (!map || !layer) return;
+      layer.clearLayers();
 
-    const waypoints = [
-      TRANSIT_NODE_BY_ID[result.fromNodeId],
-      ...result.legs.map((l) => TRANSIT_NODE_BY_ID[l.toNodeId]),
-    ].filter((n): n is TransitNode => Boolean(n));
+      interface Waypoint {
+        lat: number;
+        lon: number;
+        label: string;
+      }
 
-    if (waypoints.length === 0) return;
+      const waypoints: Waypoint[] = [];
+      const pushPoint = (lat: number, lon: number, label: string) => {
+        const last = waypoints[waypoints.length - 1];
+        if (last && Math.abs(last.lat - lat) < 0.0005 && Math.abs(last.lon - lon) < 0.0005) return;
+        waypoints.push({ lat, lon, label });
+      };
 
-    // Ham düğüm koordinatlarıyla çiz (çevrimdışı güvenli başlangıç)
-    let line: [number, number][] = waypoints.map((n) => [n.lat, n.lon]);
-    L.polyline(line, { color: "#22d3ee", weight: 4, opacity: 0.85, dashArray: "6 6" }).addTo(layer);
-
-    // Free OSRM ile gerçek güzergâh geometrisini dene (başarısızsa düz çizgi kalır)
-    try {
-      const coords = waypoints.map((n) => `${n.lon},${n.lat}`).join(";");
-      const resp = await fetch(
-        `https://router.project-osrm.org/route/v1/driving/${coords}?overview=full&geometries=geojson`
-      );
-      if (resp.ok) {
-        const json = (await resp.json()) as {
-          routes?: { geometry?: { coordinates?: [number, number][] } }[];
-        };
-        const geometry = json.routes?.[0]?.geometry?.coordinates;
-        if (Array.isArray(geometry) && geometry.length > 1) {
-          layer.clearLayers();
-          line = geometry.map(([lon, lat]) => [lat, lon]);
-          L.polyline(line, { color: "#22c55e", weight: 4, opacity: 0.9 }).addTo(layer);
+      for (const leg of result.legs) {
+        const fromNode = TRANSIT_NODE_BY_ID[leg.fromNodeId];
+        const toNode = TRANSIT_NODE_BY_ID[leg.toNodeId];
+        if (leg.fromCoord) {
+          pushPoint(leg.fromCoord[0], leg.fromCoord[1], resolveLegEndpointName(leg.fromNodeId, leg.fromLabel, lang));
+        } else if (fromNode) {
+          pushPoint(fromNode.lat, fromNode.lon, resolveLegEndpointName(leg.fromNodeId, leg.fromLabel, lang));
+        }
+        if (leg.toCoord) {
+          pushPoint(leg.toCoord[0], leg.toCoord[1], resolveLegEndpointName(leg.toNodeId, leg.toLabel, lang));
+        } else if (toNode) {
+          pushPoint(toNode.lat, toNode.lon, resolveLegEndpointName(leg.toNodeId, leg.toLabel, lang));
         }
       }
-    } catch {
-      /* OSRM yoksa düz çizgi yeterli */
-    }
 
-    waypoints.forEach((n, i) => {
-      const isEnd = i === 0 || i === waypoints.length - 1;
-      L.circleMarker([n.lat, n.lon], {
-        radius: isEnd ? 7 : 5,
-        color: isEnd ? "#f59e0b" : "#22d3ee",
-        fillColor: isEnd ? "#f59e0b" : "#0f172a",
-        fillOpacity: 1,
-        weight: 2,
-      })
-        .bindTooltip(lang === "en" ? n.nameEn : n.name, { direction: "top" })
-        .addTo(layer);
-    });
+      if (waypoints.length === 0) return;
 
-    map.fitBounds(L.latLngBounds(line), { padding: [24, 24] });
-  }, [lang]);
+      // Ham düğüm koordinatlarıyla anında çiz (çevrimdışı güvenli başlangıç)
+      let line: [number, number][] = waypoints.map((w) => [w.lat, w.lon]);
+      L.polyline(line, { color: "#22d3ee", weight: 4, opacity: 0.85, dashArray: "6 6" }).addTo(layer);
 
-  const handlePlan = useCallback(async () => {
-    if (!fromId || !toId || fromId === toId) return;
-    setLoading(true);
-    setGeoNotice(null);
-    try {
-      const disruptions = await fetchTransitDisruptions();
-      const result = planRoute({
-        fromNodeId: fromId,
-        toNodeId: toId,
-        departAt: resolveDepartAt(),
-        travelMode,
-        disruptions,
+      // Uçuş veya feribot içermiyorsa ücretsiz OSRM ile gerçek yol geometrisini dene
+      const hasWaterOrAir = result.legs.some((l) => l.mode === "ferry" || l.mode === "flight");
+      if (!hasWaterOrAir && waypoints.length >= 2) {
+        try {
+          const coords = waypoints.map((w) => `${w.lon},${w.lat}`).join(";");
+          const resp = await fetch(
+            `https://router.project-osrm.org/route/v1/driving/${coords}?overview=full&geometries=geojson`
+          );
+          if (resp.ok) {
+            const json = (await resp.json()) as {
+              routes?: { geometry?: { coordinates?: [number, number][] } }[];
+            };
+            const geometry = json.routes?.[0]?.geometry?.coordinates;
+            if (Array.isArray(geometry) && geometry.length > 1) {
+              layer.clearLayers();
+              line = geometry.map(([lon, lat]) => [lat, lon]);
+              L.polyline(line, { color: "#22c55e", weight: 4, opacity: 0.9 }).addTo(layer);
+            }
+          }
+        } catch {
+          /* OSRM erişilemezse düz çizgi kalır */
+        }
+      }
+
+      waypoints.forEach((w, i) => {
+        const isEnd = i === 0 || i === waypoints.length - 1;
+        L.circleMarker([w.lat, w.lon], {
+          radius: isEnd ? 7 : 5,
+          color: isEnd ? "#f59e0b" : "#22d3ee",
+          fillColor: isEnd ? "#f59e0b" : "#0f172a",
+          fillOpacity: 1,
+          weight: 2,
+        })
+          .bindTooltip(w.label, { direction: "top" })
+          .addTo(layer);
       });
-      setPlan(result);
-      if (result.found) await drawRoute(result);
-    } finally {
-      setLoading(false);
-    }
-  }, [fromId, toId, travelMode, resolveDepartAt, drawRoute]);
+
+      map.fitBounds(L.latLngBounds(line), { padding: [24, 24] });
+    },
+    [lang]
+  );
+
+  const resolveDepartDate = useCallback((): Date => {
+    if (!departTimeInput) return new Date();
+    const match = /^(\d{1,2}):(\d{2})$/.exec(departTimeInput.trim());
+    if (!match) return new Date();
+    const now = new Date();
+    const d = new Date(now);
+    d.setHours(Number(match[1]), Number(match[2]), 0, 0);
+    return d;
+  }, [departTimeInput]);
+
+  const executePlan = useCallback(
+    async (origin: GeoPlace, dest: GeoPlace, mode: TravelMode) => {
+      if (!origin || !dest || origin.id === dest.id) return;
+      hasPlannedRef.current = true;
+      setLoading(true);
+      setGeoNotice(null);
+      setStays([]);
+      try {
+        const disruptions = await fetchTransitDisruptions();
+        const result = planPlaceRoute({
+          fromPlace: origin,
+          toPlace: dest,
+          departAt: resolveDepartDate(),
+          disruptions,
+          travelMode: mode,
+        });
+        setPlan(result);
+        if (result.found) {
+          await drawRoute(result);
+
+          // Gece beklemesi >3 saat ise Overpass API'den 5 km konaklama alternatiflerini çek
+          if (result.isOvernightWait) {
+            const hubNode = result.waitHubNodeId ? TRANSIT_NODE_BY_ID[result.waitHubNodeId] : undefined;
+            const stayLat = hubNode?.lat ?? origin.lat;
+            const stayLon = hubNode?.lon ?? origin.lon;
+            setStaysLoading(true);
+            try {
+              const foundStays = await fetchNearbyAccommodations(stayLat, stayLon, hubNode?.id);
+              setStays(foundStays);
+            } finally {
+              setStaysLoading(false);
+            }
+          }
+        }
+      } finally {
+        setLoading(false);
+      }
+    },
+    [drawRoute, resolveDepartDate]
+  );
+
+  const handlePlan = useCallback(() => {
+    void executePlan(fromPlace, toPlace, travelMode);
+  }, [executePlan, fromPlace, toPlace, travelMode]);
+
+  // Konum veya mod değiştiğinde daha önce planlama yapıldıysa haritayı ve rotayı anında güncelle
+  useEffect(() => {
+    if (!hasPlannedRef.current) return;
+    if (fromPlace.id === toPlace.id) return;
+    void executePlan(fromPlace, toPlace, travelMode);
+  }, [fromPlace, toPlace, travelMode, executePlan]);
+
+  const handleSwap = useCallback(() => {
+    setFromPlace(toPlace);
+    setToPlace(fromPlace);
+  }, [fromPlace, toPlace]);
 
   const useMyLocation = useCallback(() => {
     setGeoNotice(null);
@@ -420,49 +445,103 @@ export const MultimodalRoutePlanner = () => {
     navigator.geolocation.getCurrentPosition(
       (pos) => {
         const node = nearestNode(pos.coords.latitude, pos.coords.longitude);
-        setFromId(node.id);
-        setGeoNotice(
-          tr(`Nearest stop: ${node.nameEn}`, `En yakın durak: ${node.name}`)
-        );
+        setFromPlace(getDefaultPlace(node.id));
+        setGeoNotice(tr(`Nearest stop: ${node.nameEn}`, `En yakın durak: ${node.name}`));
       },
       () => setGeoNotice(tr("Location permission denied.", "Konum izni verilmedi.")),
       { timeout: 8000 }
     );
   }, [tr]);
 
-  const fromName = TRANSIT_NODE_BY_ID[fromId] ? (lang === "en" ? TRANSIT_NODE_BY_ID[fromId].nameEn : TRANSIT_NODE_BY_ID[fromId].name) : "—";
-  const toName = TRANSIT_NODE_BY_ID[toId] ? (lang === "en" ? TRANSIT_NODE_BY_ID[toId].nameEn : TRANSIT_NODE_BY_ID[toId].name) : "—";
+  const uniqueWarnings = useMemo(
+    () => (plan ? deduplicateDisruptions(plan.warnings) : []),
+    [plan]
+  );
+
+  const fromName = lang === "en" ? fromPlace.nameEn : fromPlace.name;
+  const toName = lang === "en" ? toPlace.nameEn : toPlace.name;
 
   return (
     <DashboardPanel
       title={tr("Route Planner", "Rota Planlayıcı")}
-      subtitle={tr(
-        "Public transit · bus · minibus · ferry · transfer",
-        "Toplu taşıma · otobüs · minibüs · feribot · aktarma"
-      )}
+      subtitle={tr("Multimodal · bus · ferry · last-mile", "Multimodal · otobüs · feribot · son mil")}
       icon={<Route size={14} />}
       badge={tr("LIVE GRAPH", "CANLI GRAFİK")}
       badgeVariant="info"
       helpText={tr(
-        "Time-dependent shortest path over the official MUTTAŞ + ferry network. Choose Public Transit (bus/minibus/ferry only) or Car, pick a departure time, and get step-by-step boarding/transfer instructions. No fake bus GPS.",
-        "Resmî MUTTAŞ + feribot ağı üzerinde zaman-bağımlı en kısa yol. Toplu Taşıma (yalnızca otobüs/minibüs/feribot) veya Özel Araç seçin, kalkış saati belirleyin ve adım adım biniş/aktarma talimatı alın. Uydurma otobüs GPS'i yoktur."
+        "Time-dependent shortest path over the official MUTTAŞ + ferry network. Supports neighborhoods, marinas, external entry gates and overnight fallback.",
+        "Resmî MUTTAŞ + feribot ağı üzerinde zaman-bağımlı en kısa yol. Mahalleler, marinalar, il dışı giriş kapıları ve gece ilk sefer yedeği desteklenir."
       )}
     >
+      {/* Ulaşım modu & kalkış saati şeridi */}
+      <div className="flex items-center justify-between gap-2 flex-wrap mb-2">
+        <div className="inline-flex rounded border border-border overflow-hidden text-[10px] font-mono" role="group" aria-label={tr("Travel mode", "Ulaşım modu")}>
+          <button
+            type="button"
+            data-testid="mode-transit"
+            onClick={() => setTravelMode("transit")}
+            className={`px-2.5 py-1 flex items-center gap-1 transition-colors ${
+              travelMode === "transit"
+                ? "bg-primary/20 text-primary font-semibold"
+                : "text-muted-foreground hover:text-foreground"
+            }`}
+          >
+            <Bus size={11} /> {tr("Public Transit", "Toplu Taşıma")}
+          </button>
+          <button
+            type="button"
+            data-testid="mode-driving"
+            onClick={() => setTravelMode("driving")}
+            className={`px-2.5 py-1 flex items-center gap-1 border-l border-border transition-colors ${
+              travelMode === "driving"
+                ? "bg-primary/20 text-primary font-semibold"
+                : "text-muted-foreground hover:text-foreground"
+            }`}
+          >
+            <Car size={11} /> {tr("Private Car", "Özel Araç")}
+          </button>
+        </div>
+
+        <label className="inline-flex items-center gap-1.5 text-[9px] font-mono text-muted-foreground">
+          <Clock size={10} />
+          <span>{tr("Departure", "Kalkış")}:</span>
+          <input
+            type="time"
+            data-testid="transit-depart-time"
+            value={departTimeInput}
+            onChange={(e) => setDepartTimeInput(e.target.value)}
+            aria-label={tr("Departure time", "Kalkış saati")}
+            className="rounded border border-border bg-background/60 px-1.5 py-0.5 text-[10px] font-mono text-foreground"
+          />
+        </label>
+      </div>
+
       {/* Girdi satırı */}
-      <div className="grid grid-cols-1 sm:grid-cols-[1fr_1fr_auto] gap-2 mb-2">
-        <NodePicker
+      <div className="grid grid-cols-1 sm:grid-cols-[1fr_auto_1fr_auto] gap-2 mb-2">
+        <PlacePicker
           label={tr("From", "Nereden")}
-          placeholder={tr("District, airport, pier…", "İlçe, havalimanı, iskele…")}
-          value={fromId}
-          onChange={setFromId}
+          placeholder={tr("District, neighborhood, Didim, Izmir…", "İlçe, mahalle, marina, Didim, İzmir…")}
+          value={fromPlace}
+          onChange={setFromPlace}
           lang={lang}
           testId="transit-from"
         />
-        <NodePicker
+        <div className="flex items-end justify-center">
+          <button
+            type="button"
+            onClick={handleSwap}
+            aria-label={tr("Swap origin and destination", "Nereden / Nereye değiştir")}
+            title={tr("Swap", "Değiştir")}
+            className="h-[34px] px-2 rounded border border-border text-muted-foreground hover:text-foreground hover:bg-muted/40"
+          >
+            <ArrowRightLeft size={12} />
+          </button>
+        </div>
+        <PlacePicker
           label={tr("To", "Nereye")}
-          placeholder={tr("District, airport, pier…", "İlçe, havalimanı, iskele…")}
-          value={toId}
-          onChange={setToId}
+          placeholder={tr("District, neighborhood, pier…", "İlçe, mahalle, iskele…")}
+          value={toPlace}
+          onChange={setToPlace}
           lang={lang}
           testId="transit-to"
         />
@@ -478,8 +557,9 @@ export const MultimodalRoutePlanner = () => {
           </button>
           <button
             type="button"
+            data-testid="transit-plan-btn"
             onClick={handlePlan}
-            disabled={loading || fromId === toId}
+            disabled={loading || fromPlace.id === toPlace.id}
             className="h-[34px] px-3 rounded bg-primary/20 text-primary border border-primary/30 text-[11px] font-mono font-semibold hover:bg-primary/30 disabled:opacity-50 flex items-center gap-1.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
           >
             {loading ? <Loader2 size={12} className="animate-spin" /> : <Navigation size={12} />}
@@ -488,86 +568,16 @@ export const MultimodalRoutePlanner = () => {
         </div>
       </div>
 
-      {/* Mod seçimi (Toplu Taşıma / Özel Araç) + kalkış saati seçici */}
-      <div className="flex flex-wrap items-center gap-2 mb-2">
-        <div
-          className="inline-flex rounded border border-border overflow-hidden"
-          role="group"
-          aria-label={tr("Travel mode", "Seyahat modu")}
-        >
-          {([
-            { id: "transit" as const, tr: "Toplu Taşıma", en: "Public Transit", Icon: Bus },
-            { id: "car" as const, tr: "Özel Araç", en: "Car", Icon: Car },
-          ]).map((m) => {
-            const active = travelMode === m.id;
-            return (
-              <button
-                key={m.id}
-                type="button"
-                data-testid={`transit-mode-${m.id}`}
-                aria-pressed={active}
-                onClick={() => setTravelMode(m.id)}
-                className={cn(
-                  "h-[30px] px-2.5 text-[10px] font-mono flex items-center gap-1.5 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary",
-                  active ? "bg-primary/25 text-primary" : "text-muted-foreground hover:bg-muted/40"
-                )}
-              >
-                <m.Icon size={12} /> {lang === "en" ? m.en : m.tr}
-              </button>
-            );
-          })}
-        </div>
-
-        <div
-          className="inline-flex rounded border border-border overflow-hidden"
-          role="group"
-          aria-label={tr("Departure time", "Kalkış saati")}
-        >
-          {([
-            { id: "now" as const, tr: "Şimdi", en: "Now" },
-            { id: "tomorrow8" as const, tr: "Yarın 08:00", en: "Tomorrow 08:00" },
-            { id: "custom" as const, tr: "Özel", en: "Custom" },
-          ]).map((t) => {
-            const active = timeChoice === t.id;
-            return (
-              <button
-                key={t.id}
-                type="button"
-                data-testid={`transit-time-${t.id}`}
-                aria-pressed={active}
-                onClick={() => setTimeChoice(t.id)}
-                className={cn(
-                  "h-[30px] px-2.5 text-[10px] font-mono transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary",
-                  active ? "bg-accent/25 text-accent" : "text-muted-foreground hover:bg-muted/40"
-                )}
-              >
-                {lang === "en" ? t.en : t.tr}
-              </button>
-            );
-          })}
-        </div>
-
-        {timeChoice === "custom" && (
-          <input
-            type="datetime-local"
-            data-testid="transit-time-custom"
-            value={customTime}
-            onChange={(e) => setCustomTime(e.target.value)}
-            className="h-[30px] px-2 rounded border border-border bg-background/60 text-[10px] font-mono text-foreground focus:outline-none focus:ring-1 focus:ring-primary"
-          />
-        )}
-      </div>
-
       {geoNotice && (
         <p className="text-[9px] font-mono text-primary/80 mb-2 flex items-center gap-1">
           <LocateFixed size={10} /> {geoNotice}
         </p>
       )}
 
-      {/* Harita — ücretsiz OSM karoları, koyu tema CSS filtresiyle (API anahtarı yok) */}
+      {/* Harita */}
       <div
         ref={mapElRef}
-        className="transit-map-dark w-full rounded border border-border mb-2 overflow-hidden"
+        className="w-full rounded border border-border mb-2"
         style={{ height: 220, background: "#0f172a" }}
         aria-label={tr("Route map", "Rota haritası")}
       />
@@ -580,46 +590,51 @@ export const MultimodalRoutePlanner = () => {
       )}
 
       {plan && plan.found && (
-        <div>
-          <div className="flex items-center gap-3 flex-wrap mb-2 text-[10px] font-mono">
+        <div className="space-y-2.5">
+          <div className="flex items-center gap-3 flex-wrap text-[10px] font-mono">
             <span className="text-foreground/85 flex items-center gap-1">
               <MapPin size={11} className="text-muted-foreground" />
               {fromName} → {toName}
             </span>
-            <span className="flex items-center gap-1 text-primary">
+            <span className="flex items-center gap-1 text-primary font-semibold">
               <Clock size={11} /> {formatDurationTR(plan.totalDurationMin, lang === "en" ? "en" : "tr")}
             </span>
-            <span className="flex items-center gap-1 text-muted-foreground">
-              {plan.legs[0].departClock} → {plan.legs[plan.legs.length - 1].arriveClock}
-            </span>
+            {plan.legs.length > 0 && (
+              <span className="flex items-center gap-1 text-muted-foreground">
+                {plan.nextDayDeparture ? `${tr("Tomorrow", "Yarın")} ` : ""}
+                {formatIstanbulTimeFromIso(plan.departAtIso, plan.legs[0].departMinAbs)} →{" "}
+                {formatIstanbulTimeFromIso(
+                  plan.departAtIso,
+                  plan.legs[plan.legs.length - 1].arriveMinAbs
+                )}
+              </span>
+            )}
             {plan.totalWaitMin > 0 && (
               <span className="text-muted-foreground">
                 {tr("wait", "bekleme")} {formatDurationTR(plan.totalWaitMin, lang === "en" ? "en" : "tr")}
               </span>
             )}
             {plan.totalFareTRY > 0 && (
-              <span className="flex items-center gap-1 text-success">
+              <span className="flex items-center gap-1 text-success font-semibold">
                 <Ticket size={11} /> ≈ {plan.totalFareTRY} ₺
               </span>
             )}
           </div>
 
-          {/* Gece/erken arama: ilk sabah seferini vurgula (gece beklemesi süreye eklenmez) */}
-          {plan.initialWaitMin >= 60 && plan.firstDepartureClock && (
-            <p
-              data-testid="transit-first-morning"
-              className="mb-2 rounded border border-accent/30 bg-accent/5 px-2 py-1.5 text-[10px] font-mono text-accent flex items-center gap-1.5 flex-wrap"
+          {/* Ertesi gün ilk sefer bilgilendirmesi */}
+          {plan.nextDayDeparture && (
+            <div
+              data-testid="overnight-first-departure-banner"
+              className="rounded border border-primary/30 bg-primary/10 px-2.5 py-1.5 text-[10px] font-mono text-foreground/90 flex items-start gap-1.5"
             >
-              <Sunrise size={12} className="shrink-0" />
-              <span className="font-semibold">
-                {tr("First morning departure", "İlk Sabah Seferi")}: {plan.firstDepartureClock}
-              </span>
-              <span className="text-muted-foreground">|</span>
+              <Moon size={12} className="text-primary mt-0.5 shrink-0" />
               <span>
-                {tr("Travel time", "Yolculuk Süresi")}: ~
-                {formatDurationTR(plan.totalDurationMin, lang === "en" ? "en" : "tr")}
+                {tr(
+                  `Night hours: regular departures resume tomorrow morning at ${formatIstanbulTimeFromIso(plan.departAtIso, plan.legs[0]?.departMinAbs ?? 0)}.`,
+                  `Gece saatleri nedeniyle toplu taşıma seferi yarın sabah ilk sefer (${formatIstanbulTimeFromIso(plan.departAtIso, plan.legs[0]?.departMinAbs ?? 0)}) üzerinden planlandı.`
+                )}
               </span>
-            </p>
+            </div>
           )}
 
           {/* Dikey zaman çizelgesi */}
@@ -628,6 +643,7 @@ export const MultimodalRoutePlanner = () => {
               <TimelineLeg
                 key={`${leg.fromNodeId}-${leg.toNodeId}-${idx}`}
                 leg={leg}
+                baseIso={plan.departAtIso}
                 lang={lang}
                 isSade={isSade}
                 tr={tr}
@@ -635,16 +651,94 @@ export const MultimodalRoutePlanner = () => {
             ))}
           </ol>
 
-          {/* Rota uyarıları (resmî kaynak bağlantılı) */}
-          {plan.warnings.length > 0 && (
-            <div className="mt-2 rounded border border-warning/30 bg-warning/5 p-2 space-y-1">
+          {/* İkincil Taksi / Özel Transfer Tahmin Kartı (Muğla UKOME tarifesi) */}
+          <div
+            data-testid="taxi-estimate-card"
+            className="rounded border border-border/70 bg-muted/20 p-2.5 flex items-center justify-between gap-2 flex-wrap text-[10px] font-mono"
+          >
+            <div className="space-y-0.5">
+              <div className="font-semibold text-foreground flex items-center gap-1.5">
+                <Car size={12} className="text-amber-400" />
+                <span>{tr("Taxi / Private Transfer Estimate", "Taksi / Özel Transfer Tahmini")}</span>
+              </div>
+              <div className="text-[9px] text-muted-foreground">
+                {lang === "en" ? plan.taxiEstimate.tariffNoteEn : plan.taxiEstimate.tariffNote} · ~
+                {plan.taxiEstimate.distanceKm} km · ~
+                {formatDurationTR(plan.taxiEstimate.durationMin, lang === "en" ? "en" : "tr")}
+              </div>
+            </div>
+            <div className="text-right">
+              <div className="text-[11px] font-bold text-amber-400">
+                {plan.taxiEstimate.minFareTRY.toLocaleString("tr-TR")}–
+                {plan.taxiEstimate.maxFareTRY.toLocaleString("tr-TR")} ₺
+              </div>
+              <div className="text-[8px] text-muted-foreground">
+                {tr("24/7 direct option", "7/24 doğrudan seçenek")}
+              </div>
+            </div>
+          </div>
+
+          {/* Gece Beklemesi (>3 saat, 22:30–05:30) → Yakın Konaklama Alternatifleri */}
+          {plan.isOvernightWait && (
+            <div
+              data-testid="overnight-stays-card"
+              className="rounded border border-indigo-500/35 bg-indigo-500/10 p-2.5 space-y-2 text-[10px] font-mono"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-semibold text-indigo-300 flex items-center gap-1.5">
+                  <BedDouble size={13} />
+                  {tr("Overnight Stay Alternatives (5 km)", "Gece Konaklama Alternatifleri (5 km)")}
+                </span>
+                {staysLoading && <Loader2 size={11} className="animate-spin text-indigo-300" />}
+              </div>
+              <p className="text-[9px] text-muted-foreground leading-relaxed">
+                {tr(
+                  "Overnight transfer wait exceeds 3 hours (22:30–05:30). Bus terminal waiting lounges may have limited facilities overnight.",
+                  "Gece bekleme süresi 3 saati aşıyor (22:30–05:30). Otogar/terminal bekleme alanları gece saatlerinde sınırlı olabilir; çevredeki konaklama seçeneklerini değerlendirebilirsiniz."
+                )}
+              </p>
+              {stays.length > 0 && (
+                <ul className="space-y-1">
+                  {stays.map((stay) => (
+                    <li
+                      key={stay.id}
+                      className="flex items-center justify-between gap-2 text-[10px] text-foreground/90"
+                    >
+                      <span className="truncate">
+                        • {stay.name}{" "}
+                        <span className="text-muted-foreground">({stay.distanceKm} km)</span>
+                      </span>
+                      {isSafeExternalUrl(stay.mapUrl) && (
+                        <a
+                          href={stay.mapUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="text-accent hover:underline inline-flex items-center gap-0.5 shrink-0 text-[9px]"
+                        >
+                          {stay.source === "overpass" ? "OSM" : tr("Ref", "Ref")}{" "}
+                          <ExternalLink size={9} />
+                        </a>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          )}
+
+          {/* Tekilleştirilmiş Canlı Uyarılar (resmî kaynak bağlantılı) */}
+          {uniqueWarnings.length > 0 && (
+            <div
+              data-testid="live-warnings-box"
+              className="rounded border border-warning/30 bg-warning/5 p-2 space-y-1"
+            >
               <p className="text-[9px] font-mono uppercase tracking-wider text-warning flex items-center gap-1">
                 <AlertTriangle size={10} /> {tr("Live advisories", "Canlı uyarılar")}
               </p>
-              {plan.warnings.map((w) => (
+              {uniqueWarnings.map((w) => (
                 <div key={w.id} className="text-[10px] font-mono text-foreground/80 flex items-start gap-1">
                   <span className="flex-1">{w.message}</span>
-                  {w.sourceUrl && (
+                  {isSafeExternalUrl(w.sourceUrl) && (
                     <a
                       href={w.sourceUrl}
                       target="_blank"
@@ -659,10 +753,10 @@ export const MultimodalRoutePlanner = () => {
             </div>
           )}
 
-          <p className="text-[8px] font-mono text-muted-foreground mt-2 leading-relaxed">
+          <p className="text-[8px] font-mono text-muted-foreground leading-relaxed">
             {tr(
-              "Official timetable reference (MUTTAŞ / operator). Live advisories from TomTom & press verification. No real-time bus GPS is shown.",
-              "Resmî tarife referansı (MUTTAŞ / operatör). Canlı uyarılar TomTom & basın teyidinden. Gerçek zamanlı otobüs GPS'i gösterilmez."
+              "Official timetable reference (MUTTAŞ / operator). Live traffic delay capped at +40%. No real-time bus GPS is fabricated.",
+              "Resmî tarife referansı (MUTTAŞ / operatör). Canlı trafik gecikmesi en fazla +%40 ile sınırlandırılır. Uydurma otobüs GPS'i gösterilmez."
             )}
           </p>
         </div>
@@ -672,8 +766,8 @@ export const MultimodalRoutePlanner = () => {
         <p className="text-[10px] font-mono text-muted-foreground flex items-center gap-1.5">
           <Flag size={11} />
           {tr(
-            "Pick an origin and destination, then press Plan. The engine discovers the optimal bus, minibus, ferry and road combination automatically.",
-            "Başlangıç ve varış seçin, ardından Planla'ya basın. Motor en uygun otobüs, minibüs, feribot ve karayolu kombinasyonunu otomatik keşfeder."
+            "Pick an origin and destination (districts, neighborhoods, marinas or external cities like Didim/Izmir) and press Plan.",
+            "Başlangıç ve varış seçin (ilçe, mahalle, marina veya Didim/İzmir gibi il dışı şehirler), ardından Planla'ya basın."
           )}
         </p>
       )}
@@ -683,17 +777,23 @@ export const MultimodalRoutePlanner = () => {
 
 const TimelineLeg = ({
   leg,
+  baseIso,
   lang,
   isSade,
   tr,
 }: {
   leg: RouteLeg;
+  baseIso: string;
   lang: Lang;
   isSade: boolean;
   tr: (en: string, trText: string) => string;
 }) => {
   const meta = MODE_META[leg.mode];
   const Icon = meta.Icon;
+  const fromTitle = resolveLegEndpointName(leg.fromNodeId, leg.fromLabel, lang);
+  const toTitle = resolveLegEndpointName(leg.toNodeId, leg.toLabel, lang);
+  const uniqueNotes = deduplicateWarningStrings(leg.disruptionNotes);
+
   return (
     <li className="relative">
       <span className="absolute -left-[22px] top-1 w-3.5 h-3.5 rounded-full bg-background border-2 border-primary flex items-center justify-center">
@@ -702,6 +802,9 @@ const TimelineLeg = ({
       <div className="flex items-center gap-2 flex-wrap">
         <span className="text-[11px] font-mono font-semibold text-foreground">
           {lang === "en" ? meta.en : meta.tr}
+        </span>
+        <span className="text-[10px] font-mono text-muted-foreground">
+          {fromTitle} → {toTitle}
         </span>
         {!isSade && leg.lineCode && (
           <span className="text-[9px] font-mono px-1.5 py-0.5 rounded bg-muted text-muted-foreground">
@@ -718,7 +821,8 @@ const TimelineLeg = ({
       </div>
       <div className="text-[9px] font-mono text-muted-foreground mt-0.5 flex items-center gap-2 flex-wrap">
         <span>
-          {leg.departClock} → {leg.arriveClock}
+          {formatIstanbulTimeFromIso(baseIso, leg.departMinAbs)} →{" "}
+          {formatIstanbulTimeFromIso(baseIso, leg.arriveMinAbs)}
         </span>
         <span>{formatDurationTR(leg.durationMin, lang === "en" ? "en" : "tr")}</span>
         {leg.waitMin > 0 && (
@@ -727,8 +831,10 @@ const TimelineLeg = ({
           </span>
         )}
         {!isSade && leg.operator && <span className="truncate">{leg.operator}</span>}
-        {typeof leg.fareTRY === "number" && <span className="text-success">{leg.fareTRY} ₺</span>}
-        {!isSade && leg.url && (
+        {typeof leg.fareTRY === "number" && leg.fareTRY > 0 && (
+          <span className="text-success">{leg.fareTRY} ₺</span>
+        )}
+        {!isSade && isSafeExternalUrl(leg.url) && (
           <a
             href={leg.url}
             target="_blank"
@@ -739,14 +845,9 @@ const TimelineLeg = ({
           </a>
         )}
       </div>
-      {(leg.instructionTr || leg.instructionEn) && (
-        <p className="text-[9.5px] font-mono text-foreground/80 mt-1 leading-relaxed">
-          {lang === "en" ? leg.instructionEn : leg.instructionTr}
-        </p>
-      )}
-      {leg.disruptionNotes.length > 0 && (
+      {uniqueNotes.length > 0 && (
         <div className="text-[9px] font-mono text-warning/90 mt-0.5 space-y-0.5">
-          {leg.disruptionNotes.map((note, i) => (
+          {uniqueNotes.map((note, i) => (
             <div key={i} className="flex items-start gap-1">
               <AlertTriangle size={9} className="mt-0.5 shrink-0" />
               <span>{note}</span>

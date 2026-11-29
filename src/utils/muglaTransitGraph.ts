@@ -3,9 +3,16 @@
 //
 // Genel çözücüdür: Herhangi bir başlangıç–varış çifti için OPTİMAL otobüs/dolmuş
 // hattı, karayolu aktarma kavşağı ve mevsimsel feribot kombinasyonunu otomatik
-// keşfeder. Gereksiz terminal dolanması veya geri dönüş (backtracking) üretmez.
+// keşfeder.
 //
-// Zaman dilimi: Europe/Istanbul. Tarifeler yerel saate göre yorumlanır.
+// Özellikler:
+// • travelMode="transit" → ASLA "road" (özel araç) bacağı üretmez.
+// • Canlı trafik gecikme cezası kenar başına en fazla +%40 ile sınırlandırılır.
+// • Gece saatlerinde (22:45 vb.) yarınki ilk seferi otomatik hesaplar ve >3s
+//   gece beklemesini (22:30–05:30) işaretler.
+// • Muğla dışı başlangıç noktalarını en uygun giriş kapısına (Milas/Yatağan/
+//   Menteşe/Seydikemer/Fethiye veya >250 km için BJV/DLM) bağlar.
+// • Uyarıları normalize ederek tekilleştirir.
 
 import {
   MUGLA_TRANSIT_NODES,
@@ -15,8 +22,16 @@ import {
   type TransitMode,
   type TransitNode,
 } from "./muglaTransitData";
+import {
+  calculateMuglaTaxiEstimate,
+  isInsideMugla,
+  resolveExternalEntryGate,
+  type GeoPlace,
+  type TaxiEstimate,
+} from "./geo";
 
 export type TransitProvenance = "Resmi Tarife" | "Canlı Uyarı" | "Tahmini Süre";
+export type TravelMode = "transit" | "driving" | "all";
 
 export interface TransitDisruption {
   id: string;
@@ -44,56 +59,52 @@ export interface TransitDisruption {
 export interface RouteLeg {
   fromNodeId: string;
   toNodeId: string;
+  /** Özel yer / il dışı şehir / mahalle adı (varsa UI doğrudan bunu gösterir) */
+  fromLabel?: string;
+  toLabel?: string;
   mode: TransitMode;
   lineCode?: string;
   operator?: string;
-  /** Aynı fiziksel hat/koridor kimliği (ardışık bacakları birleştirmek için) */
-  corridorId?: string;
   /** Başlangıç anına göre mutlak dakika */
   departMinAbs: number;
   arriveMinAbs: number;
-  /** Yerel (Europe/Istanbul) "HH:MM" biniş saati */
-  departClock: string;
-  /** Yerel (Europe/Istanbul) "HH:MM" iniş saati */
-  arriveClock: string;
   durationMin: number;
   waitMin: number;
   fareTRY?: number;
   distanceKm?: number;
   url?: string;
-  /** Bu bacaktaki ara duraklar (yalnızca talimat için) */
-  via?: string[];
-  /** Yolcuya yönelik biniş/aktarma/iniş talimatı (Türkçe) */
-  instructionTr: string;
-  /** Yolcuya yönelik biniş/aktarma/iniş talimatı (İngilizce) */
-  instructionEn: string;
   provenance: TransitProvenance;
-  /** Bu bacağı etkileyen canlı uyarı mesajları */
+  /** Bu bacağı etkileyen canlı uyarı mesajları (tekilleştirilmiş) */
   disruptionNotes: string[];
   disruptionSources: { source: string; url?: string }[];
+  /** Harita çizimi için özel koordinatlar (grafik dışı düğüm varsa) */
+  fromCoord?: [number, number];
+  toCoord?: [number, number];
 }
 
 export interface RoutePlan {
   found: boolean;
   fromNodeId: string;
   toNodeId: string;
+  fromLabel?: string;
+  toLabel?: string;
+  travelMode: TravelMode;
   /** ISO 8601 (Europe/Istanbul yerel saatinden üretilir) */
   departAtIso: string;
   arriveAtIso: string;
-  /**
-   * Yolculuk süresi (araçta geçen + aktarma beklemeleri). İlk kalkışa kadar
-   * gece boyu bekleme DAHİL EDİLMEZ — aksi hâlde süre yapay şişer.
-   */
   totalDurationMin: number;
-  /** İlk binişe kadar bekleme (örn. gece 22:00 aramasında ertesi sabah 07:00'e kadar) */
-  initialWaitMin: number;
-  /** Aktarmalardaki bekleme toplamı (ilk bekleme hariç) */
   totalWaitMin: number;
   totalFareTRY: number;
-  /** İlk seferin yerel saat etiketi "HH:MM" */
-  firstDepartureClock?: string;
+  totalDistanceKm: number;
+  taxiEstimate: TaxiEstimate;
+  /** İlk sefer ertesi güne sarkıyorsa true (ör. 22:45 gece araması) */
+  nextDayDeparture: boolean;
+  /** 22:30–05:30 aralığında 3 saatten uzun gece beklemesi varsa true */
+  isOvernightWait: boolean;
+  /** Gece beklemesinin gerçekleştiği aktarma/kalkış düğümü */
+  waitHubNodeId?: string;
   legs: RouteLeg[];
-  /** Rotayı kesen aktif uyarılar (resmi kaynak bağlantılı) */
+  /** Rotayı kesen aktif uyarılar (tekilleştirilmiş, resmi kaynak bağlantılı) */
   warnings: TransitDisruption[];
   /** Rota bulunamadıysa insan-dili neden */
   reason?: string;
@@ -101,88 +112,8 @@ export interface RoutePlan {
 
 const TRANSFER_BUFFER_MIN = 10;
 const MAX_DAY_OFFSET = 14;
-
-/**
- * Seyahat modu:
- *  • "transit" → yalnızca toplu taşıma (otobüs/minibüs/feribot); özel araç
- *    ("road") bacakları ASLA üretilmez.
- *  • "car" → karayolu dahil tüm modlar.
- */
-export type TravelMode = "transit" | "car";
-
-const MODE_LABEL_TR: Record<TransitMode, string> = {
-  bus: "otobüs",
-  dolmus: "minibüs",
-  ferry: "feribot",
-  road: "özel araç",
-};
-
-const MODE_LABEL_EN: Record<TransitMode, string> = {
-  bus: "bus",
-  dolmus: "minibus",
-  ferry: "ferry",
-  road: "car",
-};
-
-/** Mutlak (başlangıca göre) dakikayı yerel "HH:MM" duvar saatine çevirir. */
-function clockFromAbs(absMin: number, startMod: number): string {
-  const m = ((Math.round(startMod + absMin) % 1440) + 1440) % 1440;
-  return `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
-}
-
-/** Durak etiketi: toplu taşımada binilen ilçe durağı için "X Otogar" biçimi. */
-function stationLabel(nodeId: string, forTransit: boolean, lang: "tr" | "en"): string {
-  const node = TRANSIT_NODE_BY_ID[nodeId];
-  if (!node) return nodeId;
-  const base = lang === "en" ? node.nameEn : node.name;
-  if (forTransit && node.type === "district") {
-    return lang === "en" ? `${base} Bus Terminal` : `${base} Otogar`;
-  }
-  return base;
-}
-
-/** Her bacağa yolcu-dili biniş/aktarma/iniş talimatı yazar (TR + EN). */
-function buildInstructions(legs: RouteLeg[]): void {
-  for (let i = 0; i < legs.length; i += 1) {
-    const leg = legs[i];
-    const next = i + 1 < legs.length ? legs[i + 1] : null;
-    const isTransit = leg.mode !== "road";
-    const boardTr = stationLabel(leg.fromNodeId, isTransit, "tr");
-    const alightTr = stationLabel(leg.toNodeId, isTransit, "tr");
-    const boardEn = stationLabel(leg.fromNodeId, isTransit, "en");
-    const alightEn = stationLabel(leg.toNodeId, isTransit, "en");
-
-    if (isTransit) {
-      const lineTr = leg.lineCode ?? `${leg.operator ?? ""} ${MODE_LABEL_TR[leg.mode]}`.trim();
-      const lineEn = leg.lineCode
-        ? `line ${leg.lineCode}`
-        : `${leg.operator ?? ""} ${MODE_LABEL_EN[leg.mode]}`.trim();
-      const viaTr =
-        leg.via && leg.via.length > 0
-          ? ` (${leg.via.map((v) => TRANSIT_NODE_BY_ID[v]?.name ?? v).join(" → ")} üzerinden)`
-          : "";
-      const viaEn =
-        leg.via && leg.via.length > 0
-          ? ` (via ${leg.via.map((v) => TRANSIT_NODE_BY_ID[v]?.nameEn ?? v).join(" → ")})`
-          : "";
-      let tr = `${boardTr} durağından «${lineTr}» seferine bin → ${alightTr} durağında in${viaTr}.`;
-      let en = `Board «${lineEn}» at ${boardEn} → get off at ${alightEn}${viaEn}.`;
-      if (next) {
-        const nextBoardTr = stationLabel(next.fromNodeId, next.mode !== "road", "tr");
-        const nextBoardEn = stationLabel(next.fromNodeId, next.mode !== "road", "en");
-        const nextLineTr = next.lineCode ? `${next.lineCode} hattına` : "aktarma aracına";
-        const nextLineEn = next.lineCode ? `line ${next.lineCode}` : "the connecting service";
-        tr += ` Ardından ${nextBoardTr} durağından ${nextLineTr} aktarma yap.`;
-        en += ` Then transfer at ${nextBoardEn} to ${nextLineEn}.`;
-      }
-      leg.instructionTr = tr;
-      leg.instructionEn = en;
-    } else {
-      leg.instructionTr = `Kendi aracınızla ${boardTr} → ${alightTr} güzergâhını izleyin.`;
-      leg.instructionEn = `Drive from ${boardEn} to ${alightEn}.`;
-    }
-  }
-}
+/** Canlı trafik/yol gecikmesi herhangi bir kenarın temel süresinin en fazla %40'ı kadar olabilir */
+export const MAX_TRAFFIC_PENALTY_RATIO = 0.4;
 
 // ── Zaman dilimi yardımcıları ────────────────────────────────────────────────
 const ISTANBUL_DTF = new Intl.DateTimeFormat("en-GB", {
@@ -206,7 +137,7 @@ export interface IstanbulClock {
   year: number;
 }
 
-/** Bir Date için Europe/Istanbul yerel saatini (gün/mini/ay/yıl) döndürür. */
+/** Bir Date için Europe/Istanbul yerel saatini (gün/dakika/ay/yıl) döndürür. */
 export function getIstanbulClock(date: Date): IstanbulClock {
   const parts = ISTANBUL_DTF.formatToParts(date);
   const get = (t: string) => parts.find((p) => p.type === t)?.value ?? "";
@@ -222,6 +153,72 @@ function parseHHMM(value: string): number {
   const m = /^(\d{1,2}):(\d{2})$/.exec(String(value).trim());
   if (!m) return NaN;
   return Number(m[1]) * 60 + Number(m[2]);
+}
+
+// ── Uyarı normalizasyonu & tekilleştirme ─────────────────────────────────────
+const SEVERITY_RANK: Record<TransitDisruption["severity"], number> = {
+  high: 3,
+  medium: 2,
+  low: 1,
+};
+
+export function normalizeWarningText(message: string): string {
+  return String(message || "")
+    .replace(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]|\uFE0F/gu, " ")
+    .replace(/^\s*(?:uyarı|uyari|trafik|canlı uyarı|canli uyari)\s*[:\-–—]\s*/i, "")
+    .toLocaleLowerCase("tr-TR")
+    .replace(/[^\p{L}\p{N}\s]/gu, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+export function normalizeWarningKey(d: Pick<TransitDisruption, "kind" | "districtIds" | "edgeIds" | "message">): string {
+  const districtKey = (d.districtIds ?? []).slice().sort().join(",");
+  const edgeKey = (d.edgeIds ?? []).slice().sort().join(",");
+  const normMsg = normalizeWarningText(d.message);
+
+  // Aynı ilçe için birden fazla "trafik / yoğunluk" uyarısını tekilleştir (örn. "⚠️ Trafik: Bodrum")
+  if (
+    d.kind === "road" &&
+    districtKey &&
+    /(trafik|yoğunluk|yogunluk|sıkışık|sikisik|yavaşlama|yavaslama|bodrum|fethiye|marmaris|milas|menteşe|mentese|dalaman|ortaca|datça|datca)/i.test(
+      normMsg
+    ) &&
+    !/çalışma|calisma|heyelan|kapalı|kapali|kaza/i.test(normMsg)
+  ) {
+    return `road-traffic:${districtKey}`;
+  }
+
+  return `${d.kind}|${districtKey}|${edgeKey}|${normMsg}`;
+}
+
+/**
+ * Tekrar eden uyarıları (ör. birden fazla "⚠️ Trafik: Bodrum" veya aynı kaynak metni)
+ * normalize ederek tekilleştirir; yüksek şiddetli kayıt korunur.
+ */
+export function deduplicateDisruptions(disruptions: TransitDisruption[]): TransitDisruption[] {
+  const byKey = new Map<string, TransitDisruption>();
+  for (const d of disruptions) {
+    if (!d || !d.message) continue;
+    const key = normalizeWarningKey(d);
+    const existing = byKey.get(key);
+    if (!existing || SEVERITY_RANK[d.severity] > SEVERITY_RANK[existing.severity]) {
+      byKey.set(key, d);
+    }
+  }
+  return Array.from(byKey.values());
+}
+
+export function deduplicateWarningStrings(notes: string[]): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const note of notes) {
+    const key = normalizeWarningText(note);
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    out.push(note.trim());
+  }
+  return out;
 }
 
 // ── Grafik genişletme (çift yönlü kenarlar) ──────────────────────────────────
@@ -280,6 +277,7 @@ function candidateTimes(edge: DirectedEdge): number[] {
 /**
  * Verilen kenar için `cursorAbs`'ten sonraki ilk kalkış zamanını (mutlak dk)
  * döndürür. Gün ve sezon (ay) kısıtları Europe/Istanbul saatine göre uygulanır.
+ * Gece 22:45 gibi saatlerde otomatik olarak ertesi günün ilk seferini bulur.
  */
 export function nextDepartureAbs(edge: DirectedEdge, cursorAbs: number, ctx: ScheduleContext): number | null {
   const times = candidateTimes(edge);
@@ -297,10 +295,9 @@ export function nextDepartureAbs(edge: DirectedEdge, cursorAbs: number, ctx: Sch
       const abs = midnightAbs + t;
       if (abs < cursorAbs) continue;
       if (best === null || abs < best) best = abs;
-      break; // times artan sıralı; bu gün için ilk uygun aday yeterli
+      break;
     }
     if (best !== null && dayOffset > 0) {
-      // İlk uygun gün bulunduğunda daha ileri günler daha geç olacağından dur.
       break;
     }
   }
@@ -383,36 +380,93 @@ export interface PlanRouteOptions {
   departAt?: Date;
   disruptions?: TransitDisruption[];
   /**
-   * "transit" → yalnızca toplu taşıma (otobüs/minibüs/feribot); karayolu ("road")
-   * bacakları ASLA üretilmez. "car" → karayolu dahil tüm modlar. Varsayılan "car".
+   * "transit": yalnızca toplu taşıma (bus, dolmus, ferry, walk) — ASLA "road" üretmez.
+   * "driving": yalnızca özel araç karayolu ("road").
+   * "all": tüm kenarlar üzerinden en kısa süre (varsayılan, geriye dönük uyumlu).
    */
   travelMode?: TravelMode;
+}
+
+function isEdgeAllowedForMode(edge: DirectedEdge, travelMode: TravelMode): boolean {
+  if (travelMode === "transit") {
+    return edge.mode !== "road";
+  }
+  if (travelMode === "driving") {
+    return edge.mode === "road";
+  }
+  return true;
+}
+
+/** Verilen bekleme aralığının gece (22:30–05:30) içinde >180 dk olup olmadığını tespit eder. */
+export function detectOvernightWait(
+  startMod: number,
+  legs: RouteLeg[],
+  originNodeId: string
+): { isOvernightWait: boolean; nextDayDeparture: boolean; waitHubNodeId?: string } {
+  if (legs.length === 0) {
+    return { isOvernightWait: false, nextDayDeparture: false };
+  }
+  const firstDepartMod = startMod + legs[0].departMinAbs;
+  const nextDayDeparture = firstDepartMod >= 1440;
+
+  for (let i = 0; i < legs.length; i += 1) {
+    const leg = legs[i];
+    if (leg.waitMin < 180) continue;
+    const waitStartAbs = i === 0 ? 0 : legs[i - 1].arriveMinAbs;
+    const waitStartClock = ((startMod + waitStartAbs) % 1440 + 1440) % 1440;
+    const waitEndAbs = leg.departMinAbs;
+    const crossesNightWindow =
+      waitStartClock >= 22 * 60 + 30 ||
+      waitStartClock < 5 * 60 + 30 ||
+      waitEndAbs - waitStartAbs >= 300 ||
+      startMod + waitStartAbs < 1440 && startMod + waitEndAbs >= 1440 + 5 * 60;
+    if (crossesNightWindow) {
+      return {
+        isOvernightWait: true,
+        nextDayDeparture,
+        waitHubNodeId: i === 0 ? originNodeId : leg.fromNodeId,
+      };
+    }
+  }
+
+  return { isOvernightWait: false, nextDayDeparture };
 }
 
 /** Zaman-bağımlı Dijkstra ile multimodal rota planlar. */
 export function planRoute(options: PlanRouteOptions): RoutePlan {
   const departAt = options.departAt ?? new Date();
-  const disruptions = options.disruptions ?? [];
-  const travelMode: TravelMode = options.travelMode ?? "car";
+  const travelMode: TravelMode = options.travelMode ?? "all";
+  const disruptions = deduplicateDisruptions(options.disruptions ?? []);
   const clock = getIstanbulClock(departAt);
   const ctx: ScheduleContext = { startDow: clock.dow, startMod: clock.minutes, startDate: departAt };
+
+  const fromNode = TRANSIT_NODE_BY_ID[options.fromNodeId];
+  const toNode = TRANSIT_NODE_BY_ID[options.toNodeId];
+  const fallbackDistKm =
+    fromNode && toNode
+      ? Math.max(2, Math.round(haversineKm(fromNode.lat, fromNode.lon, toNode.lat, toNode.lon) * 1.25))
+      : 10;
 
   const emptyPlan = (reason: string): RoutePlan => ({
     found: false,
     fromNodeId: options.fromNodeId,
     toNodeId: options.toNodeId,
+    travelMode,
     departAtIso: departAt.toISOString(),
     arriveAtIso: departAt.toISOString(),
     totalDurationMin: 0,
-    initialWaitMin: 0,
     totalWaitMin: 0,
     totalFareTRY: 0,
+    totalDistanceKm: fallbackDistKm,
+    taxiEstimate: calculateMuglaTaxiEstimate(fallbackDistKm),
+    nextDayDeparture: false,
+    isOvernightWait: false,
     legs: [],
     warnings: [],
     reason,
   });
 
-  if (!TRANSIT_NODE_BY_ID[options.fromNodeId] || !TRANSIT_NODE_BY_ID[options.toNodeId]) {
+  if (!fromNode || !toNode) {
     return emptyPlan("Geçersiz başlangıç veya varış noktası.");
   }
   if (options.fromNodeId === options.toNodeId) {
@@ -435,9 +489,9 @@ export function planRoute(options: PlanRouteOptions): RoutePlan {
 
     const outgoing = adjacency.get(u) ?? [];
     for (const edge of outgoing) {
-      // Mod ayrımı: toplu taşıma modunda özel araç ("road") bacakları üretilmez.
-      if (travelMode === "transit" && edge.mode === "road") continue;
-      let penalty = 0;
+      if (!isEdgeAllowedForMode(edge, travelMode)) continue;
+
+      let rawPenalty = 0;
       let disabled = false;
       const notes: string[] = [];
       const sources: { source: string; url?: string }[] = [];
@@ -445,11 +499,15 @@ export function planRoute(options: PlanRouteOptions): RoutePlan {
         if (!disruptionAffectsEdge(d, edge)) continue;
         matchedWarnings.set(d.id, d);
         if (d.disabled) disabled = true;
-        penalty += d.penaltyMin ?? 0;
+        rawPenalty += d.penaltyMin ?? 0;
         notes.push(d.message);
         sources.push({ source: d.source, url: d.sourceUrl });
       }
       if (disabled) continue;
+
+      // Gerçekçi trafik gecikme sınırı: kenar süresinin en fazla +%40'ı
+      const maxPenalty = Math.max(1, Math.round(edge.durationMin * MAX_TRAFFIC_PENALTY_RATIO));
+      const penalty = rawPenalty > 0 ? Math.min(rawPenalty, maxPenalty) : 0;
 
       const isTransitEdge = Boolean(edge.departures?.length || edge.frequency);
       let departAbs: number;
@@ -469,7 +527,7 @@ export function planRoute(options: PlanRouteOptions): RoutePlan {
           edge,
           departAbs,
           arriveAbs,
-          disruptionNotes: notes,
+          disruptionNotes: deduplicateWarningStrings(notes),
           disruptionSources: sources,
           penalty,
         });
@@ -501,19 +559,13 @@ export function planRoute(options: PlanRouteOptions): RoutePlan {
       mode: entry.edge.mode,
       lineCode: entry.edge.lineCode,
       operator: entry.edge.operator,
-      corridorId: entry.edge.corridorId,
       departMinAbs: entry.departAbs,
       arriveMinAbs: entry.arriveAbs,
-      departClock: clockFromAbs(entry.departAbs, ctx.startMod),
-      arriveClock: clockFromAbs(entry.arriveAbs, ctx.startMod),
       durationMin: entry.arriveAbs - entry.departAbs,
       waitMin: 0,
       fareTRY: entry.edge.fareTRY,
       distanceKm: entry.edge.distanceKm,
       url: entry.edge.url,
-      via: entry.edge.via,
-      instructionTr: "",
-      instructionEn: "",
       provenance,
       disruptionNotes: entry.disruptionNotes,
       disruptionSources: entry.disruptionSources,
@@ -522,64 +574,37 @@ export function planRoute(options: PlanRouteOptions): RoutePlan {
   }
   legs.reverse();
 
-  // Ardışık aynı hat/koridor bacaklarını tek bacakta birleştir (parçalanmayı önler).
-  const grouped: RouteLeg[] = [];
-  for (const leg of legs) {
-    const prevLeg = grouped[grouped.length - 1];
-    const sameCorridor =
-      prevLeg !== undefined &&
-      prevLeg.mode === leg.mode &&
-      leg.mode !== "road" &&
-      ((leg.lineCode !== undefined && prevLeg.lineCode === leg.lineCode) ||
-        (leg.corridorId !== undefined && prevLeg.corridorId === leg.corridorId));
-    if (sameCorridor && prevLeg) {
-      prevLeg.toNodeId = leg.toNodeId;
-      prevLeg.arriveMinAbs = leg.arriveMinAbs;
-      prevLeg.arriveClock = leg.arriveClock;
-      prevLeg.durationMin = prevLeg.arriveMinAbs - prevLeg.departMinAbs;
-      prevLeg.distanceKm = (prevLeg.distanceKm ?? 0) + (leg.distanceKm ?? 0);
-      prevLeg.disruptionNotes = [...prevLeg.disruptionNotes, ...leg.disruptionNotes];
-      prevLeg.disruptionSources = [...prevLeg.disruptionSources, ...leg.disruptionSources];
-      continue;
-    }
-    grouped.push(leg);
-  }
-
-  // Bekleme süreleri: ilk bacak = ilk kalkışa kadar bekleme; sonrakiler aktarma.
-  let transferWait = 0;
-  for (let i = 0; i < grouped.length; i += 1) {
-    const startCursor = i === 0 ? 0 : grouped[i - 1].arriveMinAbs;
-    grouped[i].waitMin = Math.max(0, grouped[i].departMinAbs - startCursor);
-    if (i > 0) transferWait += grouped[i].waitMin;
-  }
-  const initialWait = grouped[0].waitMin;
-
-  // Yolculuk süresi = araçta geçen süre + aktarma beklemeleri (gece beklemesi hariç).
-  const travelDuration = grouped.reduce((sum, l) => sum + l.durationMin, 0) + transferWait;
-
-  // Her bacağa yolcu-dili biniş/aktarma/iniş talimatı ekle.
-  buildInstructions(grouped);
-
+  let totalWait = 0;
   let totalFare = 0;
-  for (const leg of grouped) {
-    if (typeof leg.fareTRY === "number" && Number.isFinite(leg.fareTRY)) totalFare += leg.fareTRY;
+  let totalDistanceKm = 0;
+  for (let i = 0; i < legs.length; i += 1) {
+    const startCursor = i === 0 ? 0 : legs[i - 1].arriveMinAbs;
+    legs[i].waitMin = Math.max(0, legs[i].departMinAbs - startCursor);
+    totalWait += legs[i].waitMin;
+    if (typeof legs[i].fareTRY === "number" && Number.isFinite(legs[i].fareTRY)) {
+      totalFare += legs[i].fareTRY!;
+    }
+    if (typeof legs[i].distanceKm === "number" && Number.isFinite(legs[i].distanceKm)) {
+      totalDistanceKm += legs[i].distanceKm!;
+    }
   }
+  if (totalDistanceKm <= 0) totalDistanceKm = fallbackDistKm;
 
   const arriveAbs = prev.get(options.toNodeId)!.arriveAbs;
   const routeNodeIds = new Set<string>([options.fromNodeId, options.toNodeId]);
   const routeEdgeIds = new Set<string>();
-  for (const leg of grouped) {
+  for (const leg of legs) {
     routeNodeIds.add(leg.fromNodeId);
     routeNodeIds.add(leg.toNodeId);
   }
-  for (const leg of grouped) {
+  for (const leg of legs) {
     const outgoing = adjacency.get(leg.fromNodeId) ?? [];
     for (const edge of outgoing) {
       if (edge.to === leg.toNodeId) routeEdgeIds.add(edge.baseId);
     }
   }
 
-  const warnings = Array.from(matchedWarnings.values()).filter((d) =>
+  const rawWarnings = Array.from(matchedWarnings.values()).filter((d) =>
     (d.edgeIds && d.edgeIds.some((id) => routeEdgeIds.has(id))) ||
     (d.nodeIds && d.nodeIds.some((id) => routeNodeIds.has(id))) ||
     (d.districtIds &&
@@ -591,19 +616,277 @@ export function planRoute(options: PlanRouteOptions): RoutePlan {
       }))
   );
 
+  const warnings = deduplicateDisruptions(rawWarnings);
+  const overnight = detectOvernightWait(clock.minutes, legs, options.fromNodeId);
+
   return {
     found: true,
     fromNodeId: options.fromNodeId,
     toNodeId: options.toNodeId,
+    travelMode,
     departAtIso: departAt.toISOString(),
     arriveAtIso: new Date(departAt.getTime() + arriveAbs * 60_000).toISOString(),
-    totalDurationMin: travelDuration,
-    initialWaitMin: initialWait,
-    totalWaitMin: transferWait,
+    totalDurationMin: arriveAbs,
+    totalWaitMin: totalWait,
     totalFareTRY: totalFare,
-    firstDepartureClock: grouped[0]?.departClock,
-    legs: grouped,
+    totalDistanceKm: Math.round(totalDistanceKm * 10) / 10,
+    taxiEstimate: calculateMuglaTaxiEstimate(totalDistanceKm),
+    nextDayDeparture: overnight.nextDayDeparture,
+    isOvernightWait: overnight.isOvernightWait,
+    waitHubNodeId: overnight.waitHubNodeId,
+    legs,
     warnings,
+  };
+}
+
+export interface PlanPlaceRouteOptions {
+  fromPlace: GeoPlace;
+  toPlace: GeoPlace;
+  departAt?: Date;
+  disruptions?: TransitDisruption[];
+  travelMode?: TravelMode;
+}
+
+/**
+ * Herhangi bir Muğla mahallesi, oteli, marinası veya il dışı şehri (Didim, İzmir,
+ * Antalya, İstanbul vb.) doğrudan Muğla transit ağına bağlayarak uçtan uca rota üretir.
+ */
+export function planPlaceRoute(options: PlanPlaceRouteOptions): RoutePlan {
+  const { fromPlace, toPlace } = options;
+  const departAt = options.departAt ?? new Date();
+  const travelMode: TravelMode = options.travelMode ?? "transit";
+  const disruptions = deduplicateDisruptions(options.disruptions ?? []);
+
+  const fromIsInside =
+    Boolean(fromPlace.graphNodeId && TRANSIT_NODE_BY_ID[fromPlace.graphNodeId]) ||
+    isInsideMugla(fromPlace.lat, fromPlace.lon, `${fromPlace.name} ${fromPlace.province || ""}`);
+  const toIsInside =
+    Boolean(toPlace.graphNodeId && TRANSIT_NODE_BY_ID[toPlace.graphNodeId]) ||
+    isInsideMugla(toPlace.lat, toPlace.lon, `${toPlace.name} ${toPlace.province || ""}`);
+
+  let preLeg: RouteLeg | null = null;
+  let postLeg: RouteLeg | null = null;
+  let coreFromId: string;
+  let coreToId: string;
+
+  // Hedef düğümü önce belirle (il dışı giriş kapısı seçimi hedefe göre optimize edilir)
+  if (toPlace.graphNodeId && TRANSIT_NODE_BY_ID[toPlace.graphNodeId]) {
+    coreToId = toPlace.graphNodeId;
+  } else if (toIsInside) {
+    const hub = nearestNode(toPlace.lat, toPlace.lon);
+    coreToId = hub.id;
+    const dKm = Math.round(haversineKm(hub.lat, hub.lon, toPlace.lat, toPlace.lon) * 10) / 10;
+    if (dKm >= 0.3) {
+      const isWalk = dKm <= 1.5;
+      const mode: TransitMode = travelMode === "driving" ? "road" : isWalk ? "walk" : "dolmus";
+      const durMin = isWalk ? Math.max(5, Math.round(dKm * 13)) : Math.max(8, Math.round(dKm * 2.1));
+      postLeg = {
+        fromNodeId: hub.id,
+        toNodeId: toPlace.id,
+        fromLabel: hub.name,
+        toLabel: toPlace.name,
+        mode,
+        operator: isWalk ? "Yürüme" : `${hub.name} Bölge Dolmuşu`,
+        departMinAbs: 0,
+        arriveMinAbs: durMin,
+        durationMin: durMin,
+        waitMin: isWalk || travelMode === "driving" ? 0 : 8,
+        fareTRY: isWalk || travelMode === "driving" ? 0 : 30,
+        distanceKm: dKm,
+        provenance: "Tahmini Süre",
+        disruptionNotes: [],
+        disruptionSources: [],
+        fromCoord: [hub.lat, hub.lon],
+        toCoord: [toPlace.lat, toPlace.lon],
+      };
+    }
+  } else {
+    const gate = resolveExternalEntryGate(toPlace);
+    coreToId = gate.gateNodeId;
+    postLeg = {
+      fromNodeId: gate.gateNodeId,
+      toNodeId: toPlace.id,
+      fromLabel: gate.gateName,
+      toLabel: toPlace.name,
+      mode: travelMode === "driving" ? "road" : gate.mode,
+      operator: gate.mode === "flight" ? "İç Hat Uçuş" : "Şehirlerarası Otobüs",
+      departMinAbs: 0,
+      arriveMinAbs: gate.durationMin,
+      durationMin: gate.durationMin,
+      waitMin: 15,
+      fareTRY: travelMode === "driving" ? 0 : gate.fareTRY,
+      distanceKm: gate.distanceKm,
+      provenance: "Tahmini Süre",
+      disruptionNotes: [],
+      disruptionSources: [],
+      fromCoord: [TRANSIT_NODE_BY_ID[gate.gateNodeId].lat, TRANSIT_NODE_BY_ID[gate.gateNodeId].lon],
+      toCoord: [toPlace.lat, toPlace.lon],
+    };
+  }
+
+  // Başlangıç düğümünü belirle (il dışı ise Muğla giriş kapısına bağla)
+  if (fromPlace.graphNodeId && TRANSIT_NODE_BY_ID[fromPlace.graphNodeId]) {
+    coreFromId = fromPlace.graphNodeId;
+  } else if (fromIsInside) {
+    const hub = nearestNode(fromPlace.lat, fromPlace.lon);
+    coreFromId = hub.id;
+    const dKm = Math.round(haversineKm(fromPlace.lat, fromPlace.lon, hub.lat, hub.lon) * 10) / 10;
+    if (dKm >= 0.3) {
+      const isWalk = dKm <= 1.5;
+      const mode: TransitMode = travelMode === "driving" ? "road" : isWalk ? "walk" : "dolmus";
+      const durMin = isWalk ? Math.max(5, Math.round(dKm * 13)) : Math.max(8, Math.round(dKm * 2.1));
+      preLeg = {
+        fromNodeId: fromPlace.id,
+        toNodeId: hub.id,
+        fromLabel: fromPlace.name,
+        toLabel: hub.name,
+        mode,
+        operator: isWalk ? "Yürüme" : `${hub.name} Bölge Dolmuşu`,
+        departMinAbs: 0,
+        arriveMinAbs: durMin,
+        durationMin: durMin,
+        waitMin: 0,
+        fareTRY: isWalk || travelMode === "driving" ? 0 : 30,
+        distanceKm: dKm,
+        provenance: "Tahmini Süre",
+        disruptionNotes: [],
+        disruptionSources: [],
+        fromCoord: [fromPlace.lat, fromPlace.lon],
+        toCoord: [hub.lat, hub.lon],
+      };
+    }
+  } else {
+    const gate = resolveExternalEntryGate(fromPlace, coreToId);
+    coreFromId = gate.gateNodeId;
+    preLeg = {
+      fromNodeId: fromPlace.id,
+      toNodeId: gate.gateNodeId,
+      fromLabel: fromPlace.name,
+      toLabel: gate.gateName,
+      mode: travelMode === "driving" ? "road" : gate.mode,
+      operator: gate.mode === "flight" ? "İç Hat Uçuş / Giriş Kapısı" : "Şehirlerarası Otobüs / Giriş Kapısı",
+      departMinAbs: 0,
+      arriveMinAbs: gate.durationMin,
+      durationMin: gate.durationMin,
+      waitMin: 0,
+      fareTRY: travelMode === "driving" ? 0 : gate.fareTRY,
+      distanceKm: gate.distanceKm,
+      provenance: "Tahmini Süre",
+      disruptionNotes: [],
+      disruptionSources: [],
+      fromCoord: [fromPlace.lat, fromPlace.lon],
+      toCoord: [TRANSIT_NODE_BY_ID[gate.gateNodeId].lat, TRANSIT_NODE_BY_ID[gate.gateNodeId].lon],
+    };
+  }
+
+  // Ön bacak süresi varsa Muğla içi bağlantının kalkış saatini ona göre kaydır
+  const preOffsetMin = preLeg ? preLeg.arriveMinAbs + (coreFromId !== coreToId ? TRANSFER_BUFFER_MIN : 0) : 0;
+  const innerDepartAt = new Date(departAt.getTime() + preOffsetMin * 60_000);
+
+  let innerPlan: RoutePlan;
+  if (coreFromId === coreToId) {
+    const directKm = Math.max(
+      1,
+      Math.round(haversineKm(fromPlace.lat, fromPlace.lon, toPlace.lat, toPlace.lon) * 1.25 * 10) / 10
+    );
+    innerPlan = {
+      found: Boolean(preLeg || postLeg),
+      fromNodeId: coreFromId,
+      toNodeId: coreToId,
+      travelMode,
+      departAtIso: innerDepartAt.toISOString(),
+      arriveAtIso: innerDepartAt.toISOString(),
+      totalDurationMin: 0,
+      totalWaitMin: 0,
+      totalFareTRY: 0,
+      totalDistanceKm: directKm,
+      taxiEstimate: calculateMuglaTaxiEstimate(directKm),
+      nextDayDeparture: false,
+      isOvernightWait: false,
+      legs: [],
+      warnings: [],
+      reason: preLeg || postLeg ? undefined : "Başlangıç ve varış aynı.",
+    };
+  } else {
+    innerPlan = planRoute({
+      fromNodeId: coreFromId,
+      toNodeId: coreToId,
+      departAt: innerDepartAt,
+      disruptions,
+      travelMode,
+    });
+  }
+
+  if (!innerPlan.found) {
+    return {
+      ...innerPlan,
+      fromLabel: fromPlace.name,
+      toLabel: toPlace.name,
+    };
+  }
+
+  const combinedLegs: RouteLeg[] = [];
+  if (preLeg) combinedLegs.push(preLeg);
+
+  for (const leg of innerPlan.legs) {
+    combinedLegs.push({
+      ...leg,
+      departMinAbs: leg.departMinAbs + preOffsetMin,
+      arriveMinAbs: leg.arriveMinAbs + preOffsetMin,
+    });
+  }
+
+  if (postLeg) {
+    const lastArrive = combinedLegs.length > 0 ? combinedLegs[combinedLegs.length - 1].arriveMinAbs : 0;
+    const postDepart = lastArrive + postLeg.waitMin;
+    combinedLegs.push({
+      ...postLeg,
+      departMinAbs: postDepart,
+      arriveMinAbs: postDepart + postLeg.durationMin,
+    });
+  }
+
+  const totalDurationMin =
+    combinedLegs.length > 0 ? combinedLegs[combinedLegs.length - 1].arriveMinAbs : 0;
+  let totalWaitMin = 0;
+  let totalFareTRY = 0;
+  let totalDistanceKm = 0;
+  for (let i = 0; i < combinedLegs.length; i += 1) {
+    const startCursor = i === 0 ? 0 : combinedLegs[i - 1].arriveMinAbs;
+    combinedLegs[i].waitMin = Math.max(0, combinedLegs[i].departMinAbs - startCursor);
+    totalWaitMin += combinedLegs[i].waitMin;
+    totalFareTRY += combinedLegs[i].fareTRY ?? 0;
+    totalDistanceKm += combinedLegs[i].distanceKm ?? 0;
+  }
+  if (totalDistanceKm <= 0) {
+    totalDistanceKm = Math.max(
+      2,
+      Math.round(haversineKm(fromPlace.lat, fromPlace.lon, toPlace.lat, toPlace.lon) * 1.25)
+    );
+  }
+
+  const startClock = getIstanbulClock(departAt);
+  const overnight = detectOvernightWait(startClock.minutes, combinedLegs, coreFromId);
+
+  return {
+    found: true,
+    fromNodeId: coreFromId,
+    toNodeId: coreToId,
+    fromLabel: fromPlace.name,
+    toLabel: toPlace.name,
+    travelMode,
+    departAtIso: departAt.toISOString(),
+    arriveAtIso: new Date(departAt.getTime() + totalDurationMin * 60_000).toISOString(),
+    totalDurationMin,
+    totalWaitMin,
+    totalFareTRY,
+    totalDistanceKm: Math.round(totalDistanceKm * 10) / 10,
+    taxiEstimate: calculateMuglaTaxiEstimate(totalDistanceKm),
+    nextDayDeparture: overnight.nextDayDeparture,
+    isOvernightWait: overnight.isOvernightWait,
+    waitHubNodeId: overnight.waitHubNodeId,
+    legs: combinedLegs,
+    warnings: deduplicateDisruptions(innerPlan.warnings),
   };
 }
 
