@@ -28,7 +28,6 @@ import {
   SecurityOverviewPanel,
   RadarTrafficMapPanel,
   EmergencyPanel,
-  LocalGovQuickPanel,
 } from "@/components/dashboard/sections/SecuritySection";
 import { SocialIntelSection } from "@/components/dashboard/sections/SocialIntelSection";
 import { GastronomySection } from "@/components/dashboard/sections/GastronomySection";
@@ -123,7 +122,6 @@ export const getTwoColumnTabContent = (
         ],
         col2: [
           <SmartCard key="sec-radar" category="security"><RadarTrafficMapPanel /></SmartCard>,
-          <SmartCard key="sec-localgov" category="economy"><LocalGovQuickPanel /></SmartCard>,
         ],
       };
     case "enerji":

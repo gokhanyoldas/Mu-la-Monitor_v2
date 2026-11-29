@@ -5,7 +5,8 @@ import { subscribeToRealtimeTable } from "@/lib/supabase-realtime-singleton";
 export type DataCategory =
   | "weather" | "economy" | "tourism" | "environment"
   | "transport" | "social" | "security" | "energy"
-  | "demographics" | "health" | "agriculture" | "culture";
+  | "demographics" | "health" | "agriculture" | "culture"
+  | "air_quality" | "dams" | "protocol";
 
 // Veri kökeni sözleşmesi: hiçbir türetilmiş çıktı, gerçek kaynağı olmadan
 // "canlı istihbarat" gibi sunulmaz. Boşluklar açıkça "unavailable" işaretlenir.
@@ -168,6 +169,9 @@ class IntelligenceHub {
     health: 60 * 60 * 1000,
     agriculture: 60 * 60 * 1000,
     culture: 24 * 60 * 60 * 1000,
+    air_quality: 30 * 60 * 1000,
+    dams: 60 * 60 * 1000,
+    protocol: 60 * 60 * 1000,
   };
 
   async start() {

@@ -110,7 +110,7 @@ async function searchNominatim(query: string, signal: AbortSignal): Promise<Cand
   const json = (await resp.json()) as unknown;
   if (!Array.isArray(json)) return [];
   return json
-    .map((raw) => {
+    .map((raw): CandidateNode | null => {
       const item = raw as Record<string, unknown>;
       const lat = Number(item.lat);
       const lon = Number(item.lon);

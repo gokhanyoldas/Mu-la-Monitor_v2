@@ -3,62 +3,28 @@ import { Send } from "lucide-react";
 import { useTranslation } from "@/hooks/useTranslation";
 import { DashboardHeader, resolveTelegramChannelUrl, type DashboardTab } from "@/components/dashboard/DashboardHeader";
 import { useMonitorUrlState } from "@/hooks/useMonitorUrlState";
-import {
-  TourismMovementPanel,
-  AccommodationPanel,
-  VisitorProfilePanel,
-} from "@/components/dashboard/sections/TourismSection";
-import {
-  DemographicsPanel,
-  EducationPanel,
-  HealthPanel,
-  LifeQualityPanel,
-} from "@/components/dashboard/sections/SocialSection";
-import {
-  TrafficSummaryPanel,
-  InfrastructureProjectsPanel,
-} from "@/components/dashboard/sections/TransportSection";
-import { FlightTrackerSection } from "@/components/dashboard/sections/FlightTrackerSection";
-import { BusScheduleSection } from "@/components/dashboard/sections/BusScheduleSection";
-import {
-  EnergyConsumptionPanel,
-  RenewableEnergyPanel,
-  SustainabilityPanel,
-} from "@/components/dashboard/sections/EnergySection";
-import {
-  SecurityOverviewPanel,
-  RadarTrafficMapPanel,
-  EmergencyPanel,
-} from "@/components/dashboard/sections/SecuritySection";
-import { SocialIntelSection } from "@/components/dashboard/sections/SocialIntelSection";
-import { GastronomySection } from "@/components/dashboard/sections/GastronomySection";
-import { TrafficDensityMap } from "@/components/dashboard/sections/TrafficDensityMap";
+import { TourismMovementPanel } from "@/components/dashboard/sections/TourismSection";
+import { TrafficSummaryPanel } from "@/components/dashboard/sections/TransportSection";
 import { ProtocolSection } from "@/components/dashboard/sections/ProtocolSection";
-import { TrendTopicsSection } from "@/components/dashboard/sections/TrendTopicsSection";
-import { LocalGovBudgetSection } from "@/components/dashboard/sections/LocalGovBudgetSection";
 import { useLiveData } from "@/hooks/useLiveData";
 import { SmartCard } from "@/components/intelligence/SmartCard";
 // M10: Deprem Erken Uyarı Banner
 import { EarthquakeAlertBanner } from "@/components/EarthquakeAlertBanner";
-// M11: Yangın Risk Göstergesi
-import { FireRiskIndicator } from "@/components/FireRiskIndicator";
-// M9: Turizm Tahmin Modeli
-import { TourismForecastPanel } from "@/components/TourismForecastPanel";
 // Şehir Özeti: güncel şehir durumunu tek kartta toplar
 import { AISummaryCard } from "@/components/AISummaryCard";
 import { NewsletterSignupWidget } from "@/components/dashboard/NewsletterSignupWidget";
 import { InvestigationHub } from "@/components/investigation/InvestigationHub";
 
-import { EconomyOverviewPanel, RealEstatePanel } from "@/components/dashboard/sections/EconomySection";
-import { WeatherClimatePanel, AirQualityPanel, WaterDamsPanel } from "@/components/dashboard/sections/EnvironmentSection";
+import { EconomyOverviewPanel } from "@/components/dashboard/sections/EconomySection";
 import {
   useDamIntelligence,
   useTourismIntelligence,
   useEconomyIntelligence,
   useSecurityIntelligence,
 } from "@/services/topicGroundingService";
-import { AgriculturePanel, CultureEventsPanel, CulturalHeritagePanel } from "@/components/dashboard/sections/CultureAgriSection";
 import { useMonitorStore, selectMonitorTabs, selectEarthquakes } from "@/store/useMonitorStore";
+// Sekme başına iki sütunlu içerik, tek merkezde tanımlı (Ulaşım sekmesi Çok Modlu Rota Planlayıcı içerir)
+import { getTwoColumnTabContent } from "./dashboard/tabContent";
 import {
   DEFAULT_AQI_SNAPSHOT,
   DEFAULT_WEATHER_SNAPSHOT,
@@ -68,92 +34,6 @@ import {
   readMonitorTabMetricNumber,
   readMonitorTabMetricString,
 } from "@/data/officialReferenceData";
-
-// Her sekme yalnızca kendi ana konusunu tekrarsız ve bol boşluklu gösterir
-const getTwoColumnTabContent = (tab: Exclude<DashboardTab, "genel" | "protokol" | "diyagram">): { col1: React.ReactNode[]; col2: React.ReactNode[] } => {
-  switch (tab) {
-    case "ekonomi":
-      return {
-        col1: [
-          <SmartCard key="eco-main" category="economy"><EconomyOverviewPanel /></SmartCard>,
-          <SmartCard key="eco-agri" category="culture"><AgriculturePanel /></SmartCard>,
-        ],
-        col2: [
-          <SmartCard key="eco-re" category="economy"><RealEstatePanel /></SmartCard>,
-          <SmartCard key="eco-budget" category="economy"><LocalGovBudgetSection /></SmartCard>,
-        ],
-      };
-    case "cevre":
-      return {
-        col1: [
-          <SmartCard key="env-weather" category="weather"><WeatherClimatePanel /></SmartCard>,
-          <SmartCard key="env-aq" category="air_quality"><AirQualityPanel /></SmartCard>,
-        ],
-        col2: [
-          <SmartCard key="env-dams" category="dams"><WaterDamsPanel /></SmartCard>,
-          <SmartCard key="env-fire" category="environment"><FireRiskIndicator /></SmartCard>,
-        ],
-      };
-    case "turizm":
-      return {
-        col1: [
-          <SmartCard key="tour-main" category="tourism"><TourismMovementPanel /></SmartCard>,
-          <SmartCard key="tour-acc" category="tourism"><AccommodationPanel /></SmartCard>,
-          <SmartCard key="tour-forecast" category="tourism"><TourismForecastPanel /></SmartCard>,
-        ],
-        col2: [
-          <SmartCard key="tour-visitor" category="tourism"><VisitorProfilePanel /></SmartCard>,
-          <SmartCard key="tour-gastro" category="tourism"><GastronomySection /></SmartCard>,
-          <SmartCard key="tour-heritage" category="culture"><CulturalHeritagePanel /></SmartCard>,
-        ],
-      };
-    case "ulasim":
-      return {
-        col1: [
-          <SmartCard key="trans-traffic" category="transport"><TrafficDensityMap /></SmartCard>,
-          <SmartCard key="trans-works" category="transport"><InfrastructureProjectsPanel /></SmartCard>,
-        ],
-        col2: [
-          <SmartCard key="trans-flight" category="transport"><FlightTrackerSection /></SmartCard>,
-          <SmartCard key="trans-bus" category="transport"><BusScheduleSection /></SmartCard>,
-        ],
-      };
-    case "sosyal":
-      return {
-        col1: [
-          <SmartCard key="soc-intel" category="social"><SocialIntelSection /></SmartCard>,
-          <SmartCard key="soc-trend" category="social"><TrendTopicsSection /></SmartCard>,
-          <SmartCard key="soc-demo" category="demographics"><DemographicsPanel /></SmartCard>,
-        ],
-        col2: [
-          <SmartCard key="soc-edu" category="demographics"><EducationPanel /></SmartCard>,
-          <SmartCard key="soc-health" category="demographics"><HealthPanel /></SmartCard>,
-          <SmartCard key="soc-life" category="demographics"><LifeQualityPanel /></SmartCard>,
-          <SmartCard key="soc-events" category="culture"><CultureEventsPanel /></SmartCard>,
-        ],
-      };
-    case "guvenlik":
-      return {
-        col1: [
-          <SmartCard key="sec-overview" category="security"><SecurityOverviewPanel /></SmartCard>,
-          <SmartCard key="sec-emergency" category="security"><EmergencyPanel /></SmartCard>,
-        ],
-        col2: [
-          <SmartCard key="sec-radar" category="security"><RadarTrafficMapPanel /></SmartCard>,
-        ],
-      };
-    case "enerji":
-      return {
-        col1: [
-          <SmartCard key="en-consumption" category="energy"><EnergyConsumptionPanel /></SmartCard>,
-          <SmartCard key="en-sust" category="energy"><SustainabilityPanel /></SmartCard>,
-        ],
-        col2: [
-          <SmartCard key="en-renew" category="energy"><RenewableEnergyPanel /></SmartCard>,
-        ],
-      };
-  }
-};
 
 // Genel Bakış Yönetici Özeti: yalnızca ilk satırdaki 3 ana özet kartı (kopya alt paneller yok)
 export type ColumnLayout = {
