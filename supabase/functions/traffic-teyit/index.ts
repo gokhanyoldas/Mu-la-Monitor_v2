@@ -7,20 +7,23 @@
 
 import { authorizeRequest, checkRateLimit, buildRateLimitResponse } from "../_shared/auth.ts";
 import { getServiceClient } from "../_shared/cache.ts";
-import { isTrafficNews, toTrafficNewsItem, type TrafficNewsItem } from "../_shared/traffic.ts";
+import {
+  isValidDistrictTrafficCorroboration,
+  toTrafficNewsItem,
+  type TrafficNewsItem,
+} from "../_shared/traffic.ts";
 
 const GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent";
 const CRITICAL_DENSITY = 50;
 
 interface Hotspot { name: string; density: number; speed: number; freeFlow: number; confidence?: number; lat?: number; lon?: number; stale?: boolean }
 
-// Son N saatlik trafikle ilgili haberleri topla
+// Son N saatlik haber/paylaşımları topla (sıkı ilçe + fiziksel trafik doğrulaması aşağıda uygulanır)
 async function fetchTrafficNews(sb: ReturnType<typeof getServiceClient> & object, hours = 24): Promise<TrafficNewsItem[]> {
   const since = new Date(Date.now() - hours * 3600e3).toISOString();
-  const trafficKw = ["trafik", "kaza", "yol", "ulaşım", "araç", "tıkalı", "kapalı", "çalışma", "D400", "D-400", "D550", "geçit", "köprü", "bariyer", "otoyol"];
 
   const { data } = await sb.from("social_posts")
-    .select("content, platform, url, district, published_at")
+    .select("content, platform, url, district, region, published_at")
     .gte("published_at", since)
     .eq("is_duplicate", false)
     .order("published_at", { ascending: false })
@@ -28,7 +31,7 @@ async function fetchTrafficNews(sb: ReturnType<typeof getServiceClient> & object
 
   return (data ?? [])
     .map(toTrafficNewsItem)
-    .filter((item): item is TrafficNewsItem => item !== null && isTrafficNews(item, trafficKw));
+    .filter((item): item is TrafficNewsItem => item !== null);
 }
 
 function norm(s?: string | null) { return (s ?? "").toLowerCase().replace(/\s+/g, "_").trim(); }
@@ -94,10 +97,22 @@ async function pushAlert(
   }, { onConflict: "category,metric_key" });
 
   if (severity === "critical") {
+    const title = `Trafik: ${h.name}`;
+    const hasCorroboration = verifiedSources.length > 0;
+    const { data: existingEvent } = await sb.from("alert_events")
+      .select("id")
+      .eq("type", "traffic")
+      .eq("title", title)
+      .gte("created_at", since)
+      .limit(1);
+    if (existingEvent && existingEvent.length) return;
+
     await sb.from("alert_events").insert({
-      type: "traffic", severity: "high", title: `Trafik: ${h.name}`,
-      body: `${h.name} yoğunluğu %${h.density} — TomTom + sosyal kaynak teyidi.`,
-      source: "traffic-teyit",
+      type: "traffic", severity: "high", title,
+      body: hasCorroboration
+        ? `${h.name} yoğunluğu %${h.density} — TomTom + saha kaynağı teyidi.`
+        : `${h.name} yoğunluğu %${h.density} — TomTom Canlı Akış.`,
+      source: "Canlı Trafik İzleme",
       lat: h.lat ?? null,
       lon: h.lon ?? null,
       metadata: {
@@ -105,10 +120,11 @@ async function pushAlert(
         density: h.density,
         speed: h.speed,
         freeFlow: h.freeFlow,
-        verified: verifiedSources.length > 0,
+        verified: hasCorroboration,
         verified_sources: verifiedSources.slice(0, 5).map((item) => ({
           source: item.source,
           text: item.text,
+          region: item.region ?? null,
           url: item.link,
           published_at: item.published_at,
         })),
@@ -131,20 +147,27 @@ async function runTrafficVerification() {
   const freshHotspots = hotspots.filter((hotspot) => !hotspot.stale);
   if (freshHotspots.length === 0) return { ok: false, error: "no fresh traffic hotspots" };
 
-  // İlçe adına göre haberleri eşleştir (ör. "Menteşe" haber → "menteşe" hotspot)
-  const byDistrict = new Map(freshHotspots.map((h) => [norm(h.name), h]));
-  const trafficNews = news.filter((n) => n.district && byDistrict.has(norm(n.district)));
-  const mentionedDistricts = new Set(trafficNews.map((n) => norm(n.district!)));
+  // Sıkı ilçe + fiziksel yol/trafik koşulu eşleştirmesi (idari ceza/Martı TAG/meclis reddedilir)
+  const verifiedByDistrict = new Map<string, TrafficNewsItem[]>();
+  const trafficNews: TrafficNewsItem[] = [];
+  for (const h of freshHotspots) {
+    const matched = news.filter((item) => isValidDistrictTrafficCorroboration(h.name, item));
+    if (matched.length > 0) {
+      verifiedByDistrict.set(norm(h.name), matched);
+      trafficNews.push(...matched);
+    }
+  }
+  const mentionedDistricts = new Set(verifiedByDistrict.keys());
 
   // Kritik veya %25+ ve düşük konfidanslı anomali noktaları
   const active = freshHotspots.filter((h) => h.density >= CRITICAL_DENSITY || (h.density >= 25 && (h.confidence === undefined || h.confidence > 0.7)));
 
   const aiOk = await buildAiVerification(sb, freshHotspots, trafficNews);
 
-  // A) Mutlak eşik (≥%50) + haber teşidi → kritik/uyarı alarm
+  // A) Mutlak eşik (≥%50) + sıkı fiziksel haber teyidi → kritik/uyarı alarm
   for (const h of active) {
-    const verifiedSources = trafficNews.filter((item) => norm(item.district) === norm(h.name));
-    const hasNews = mentionedDistricts.has(norm(h.name));
+    const verifiedSources = verifiedByDistrict.get(norm(h.name)) ?? [];
+    const hasNews = verifiedSources.length > 0;
     if (h.density >= CRITICAL_DENSITY && hasNews) await pushAlert(sb, h, "critical", verifiedSources);
     else if (h.density >= CRITICAL_DENSITY && !hasNews) await pushAlert(sb, h, "warning", []);
   }
@@ -186,8 +209,8 @@ async function detectSpikeTraffic(sb: ReturnType<typeof getServiceClient> & obje
         (prevCount <= 0 || h.density / prevCount >= TRAFFIC_SPIKE_RATIO)) {
       await sb.from("alert_events").insert({
         type: "traffic", severity: "medium", title: `Trafik anomali: ${h.name}`,
-        body: `${h.name} yoğunluğu %${h.density} (önceki %${prevCount}) — ani artış.`,
-        source: "traffic-teyit",
+        body: `${h.name} yoğunluğu %${h.density} (önceki %${prevCount}) — TomTom Canlı Akış.`,
+        source: "Canlı Trafik İzleme",
         lat: h.lat ?? null,
         lon: h.lon ?? null,
         metadata: { district: h.name, density: h.density, previous_density: prevCount, verified: false },

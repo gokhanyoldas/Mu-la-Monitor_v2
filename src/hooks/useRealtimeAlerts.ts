@@ -9,6 +9,16 @@ import {
   subscribeToRealtimeBroadcast,
   subscribeToRealtimeStatus,
 } from "@/lib/supabase-realtime-singleton";
+import {
+  buildTrafficAlertDedupeKey,
+  extractAlertDistrict,
+  filterValidTrafficSources,
+  formatAlertSourceLabel,
+  isTrafficVerificationAlertSource,
+  normalizeAlertSourceUrl,
+  sanitizeTrafficAlertBody,
+  type TrafficCorroborationCandidate,
+} from "@/utils/trafficVerification";
 
 export type AlertSeverity = "critical" | "high" | "medium" | "info";
 
@@ -32,6 +42,9 @@ export interface RealtimeAlert {
   body: string;
   source: string;
   timestamp: string;
+  district?: string;
+  sourceUrl?: string;
+  hasCorroboration?: boolean;
   lat?: number;
   lon?: number;
   dismissed?: boolean;
@@ -123,17 +136,58 @@ function readDismissedAlertIds(): string[] {
   }
 }
 
-function toSafeRealtimeAlert(row: Record<string, unknown>, fallbackId: string): RealtimeAlert {
+function getAlertDedupeKey(alert: Pick<RealtimeAlert, "district" | "title" | "sourceUrl" | "body">): string {
+  const district = alert.district || extractAlertDistrict({ title: alert.title, body: alert.body });
+  return buildTrafficAlertDedupeKey({
+    district,
+    title: alert.title,
+    sourceUrl: alert.sourceUrl,
+  });
+}
+
+export function toSafeRealtimeAlert(row: Record<string, unknown>, fallbackId: string): RealtimeAlert {
   const rawLat = row.lat != null ? Number(row.lat) : undefined;
   const rawLon = row.lon != null ? Number(row.lon) : undefined;
+  const type = normalizeAlertType(row.type ?? row.category);
+  const meta = (row.metadata && typeof row.metadata === "object"
+    ? (row.metadata as Record<string, unknown>)
+    : null);
+  const title = String(row.title ?? "Uyarı");
+  const rawBody = String(row.body ?? row.description ?? "");
+  const district = extractAlertDistrict({
+    title,
+    body: rawBody,
+    metadata: meta ? { district: meta.district } : null,
+  });
+
+  const isTrafficAlert = type === "transport" || isTrafficVerificationAlertSource(row.source);
+  const rawSources = Array.isArray(meta?.verified_sources)
+    ? (meta.verified_sources as TrafficCorroborationCandidate[])
+    : [];
+  const validSources = isTrafficAlert ? filterValidTrafficSources(district, rawSources) : [];
+  const hasCorroboration = validSources.length > 0;
+  const sourceUrl =
+    validSources[0]?.url ??
+    (normalizeAlertSourceUrl(meta?.source_url ?? meta?.url ?? row.url) || undefined);
+
+  const sanitizedBody = isTrafficAlert
+    ? sanitizeTrafficAlertBody(rawBody, hasCorroboration, "tr")
+    : rawBody;
+  const cleanSource = isTrafficVerificationAlertSource(row.source)
+    ? formatAlertSourceLabel(row.source, "tr")
+    : String(row.source ?? "Sistem");
+
   return {
     id: `evt_${row.id ?? fallbackId}`,
-    type: normalizeAlertType(row.type ?? row.category),
+    type,
     severity: normalizeAlertSeverity(row.severity),
-    title: String(row.title ?? "Uyarı"),
-    body: String(row.body ?? row.description ?? ""),
-    source: String(row.source ?? "Sistem"),
+    title,
+    body: sanitizedBody,
+    source: cleanSource,
     timestamp: String(row.created_at ?? new Date().toISOString()),
+    district: district || undefined,
+    sourceUrl,
+    hasCorroboration: isTrafficAlert ? hasCorroboration : undefined,
     lat: rawLat !== undefined && Number.isFinite(rawLat) ? rawLat : undefined,
     lon: rawLon !== undefined && Number.isFinite(rawLon) ? rawLon : undefined,
   };
@@ -143,6 +197,7 @@ export function useRealtimeAlerts(options: UseRealtimeAlertsOptions = {}) {
   const { minSeverity = "high", maxAlerts = 50, onCritical } = options;
   const [alerts, setAlerts] = useState<RealtimeAlert[]>([]);
   const [isConnected, setIsConnected] = useState(false);
+  const notifiedKeysRef = useRef<Set<string>>(new Set());
 
   const addAlert = useCallback((alert: RealtimeAlert) => {
     const safeSeverity = normalizeAlertSeverity(alert?.severity);
@@ -152,22 +207,39 @@ export function useRealtimeAlerts(options: UseRealtimeAlertsOptions = {}) {
     const minRank = SEVERITY_ORDER[normalizedMin] ?? SEVERITY_ORDER.high;
     if (alertRank < minRank) return;
 
+    const isTrafficAlert = safeType === "transport" || isTrafficVerificationAlertSource(alert?.source);
+    const cleanSource = isTrafficVerificationAlertSource(alert?.source)
+      ? formatAlertSourceLabel(alert?.source, "tr")
+      : String(alert?.source ?? "Sistem");
+    const safeBody = isTrafficAlert
+      ? sanitizeTrafficAlertBody(alert?.body ?? "", Boolean(alert?.hasCorroboration), "tr")
+      : String(alert?.body ?? "");
+
     const safeAlert: RealtimeAlert = {
       ...alert,
       id: String(alert?.id || `alert_${Date.now()}`),
       type: safeType,
       severity: safeSeverity,
       title: String(alert?.title ?? "Uyarı"),
-      body: String(alert?.body ?? ""),
-      source: String(alert?.source ?? "Sistem"),
+      body: safeBody,
+      source: cleanSource,
       timestamp: String(alert?.timestamp ?? new Date().toISOString()),
+      district: alert?.district || extractAlertDistrict({ title: alert?.title, body: safeBody }) || undefined,
+      sourceUrl: normalizeAlertSourceUrl(alert?.sourceUrl) || undefined,
     };
 
+    const incomingKey = getAlertDedupeKey(safeAlert);
+
     setAlerts((prev) => {
-      const deduped = prev.filter((a) => a.id !== safeAlert.id);
+      const deduped = prev.filter(
+        (a) => a.id !== safeAlert.id && getAlertDedupeKey(a) !== incomingKey,
+      );
       return [safeAlert, ...deduped].slice(0, maxAlerts);
     });
-    if (safeSeverity === "critical") onCritical?.(safeAlert);
+    if (safeSeverity === "critical" && !notifiedKeysRef.current.has(incomingKey)) {
+      notifiedKeysRef.current.add(incomingKey);
+      onCritical?.(safeAlert);
+    }
   }, [minSeverity, maxAlerts, onCritical]);
 
   const addAlertRef = useRef(addAlert);

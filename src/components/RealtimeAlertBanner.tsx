@@ -20,7 +20,13 @@ import {
   type RealtimeAlert,
   type RealtimeAlertType,
 } from "@/hooks/useRealtimeAlerts";
+import { useTranslation } from "@/hooks/useTranslation";
 import { cn } from "@/lib/utils";
+import {
+  formatAlertSourceLabel,
+  isTrafficVerificationAlertSource,
+  sanitizeTrafficAlertBody,
+} from "@/utils/trafficVerification";
 
 interface AlertTypeMeta {
   icon: React.ComponentType<{ className?: string }>;
@@ -63,9 +69,20 @@ function formatAlertClock(rawTimestamp: unknown): string {
 }
 
 export function AlertCard({ alert, onDismiss }: { alert: RealtimeAlert; onDismiss: (id: string) => void }) {
+  const { lang } = useTranslation();
+  const isEn = lang === "en";
   const config = resolveAlertTypeConfig(alert?.type);
   const Icon = config?.icon ?? AlertTriangle;
   const isCritical = normalizeAlertSeverity(alert?.severity) === "critical";
+  const isTraffic = normalizeAlertType(alert?.type) === "transport" || isTrafficVerificationAlertSource(alert?.source);
+  const displaySource = isTrafficVerificationAlertSource(alert?.source)
+    ? formatAlertSourceLabel(alert?.source, lang)
+    : (alert?.source || (isEn ? "System" : "Sistem"));
+  const displayBody = alert?.body
+    ? isTraffic
+      ? sanitizeTrafficAlertBody(alert.body, Boolean(alert.hasCorroboration), lang)
+      : alert.body
+    : "";
 
   return (
     <div className={cn("relative flex items-start gap-3 rounded-lg border p-3 shadow-lg backdrop-blur-sm",
@@ -77,16 +94,22 @@ export function AlertCard({ alert, onDismiss }: { alert: RealtimeAlert; onDismis
           <span className="text-[10px] font-mono font-bold uppercase tracking-wider opacity-70">
             {config?.label ?? DEFAULT_TYPE_CONFIG.label}
           </span>
-          {isCritical && <span className="text-[9px] font-mono bg-red-500 text-white px-1 rounded">KRİTİK</span>}
+          {isCritical && (
+            <span className="text-[9px] font-mono bg-red-500 text-white px-1 rounded">
+              {isEn ? "CRITICAL" : "KRİTİK"}
+            </span>
+          )}
           <span className="text-[10px] font-mono opacity-50 ml-auto">
             {formatAlertClock(alert?.timestamp)}
           </span>
         </div>
-        <p className="text-sm font-semibold mt-0.5 leading-snug">{alert?.title || "Uyarı"}</p>
-        {alert?.body && <p className="text-xs opacity-80 mt-0.5 line-clamp-2">{alert.body}</p>}
-        <p className="text-[10px] opacity-50 mt-1">Kaynak: {alert?.source || "Sistem"}</p>
+        <p className="text-sm font-semibold mt-0.5 leading-snug">{alert?.title || (isEn ? "Alert" : "Uyarı")}</p>
+        {displayBody && <p className="text-xs opacity-80 mt-0.5 line-clamp-2">{displayBody}</p>}
+        <p className="text-[10px] opacity-50 mt-1">
+          {isEn ? "Source" : "Kaynak"}: {displaySource}
+        </p>
       </div>
-      <button onClick={() => onDismiss(alert.id)} className="shrink-0 opacity-60 hover:opacity-100 transition-opacity" aria-label="Uyarıyı kapat">
+      <button onClick={() => onDismiss(alert.id)} className="shrink-0 opacity-60 hover:opacity-100 transition-opacity" aria-label={isEn ? "Dismiss alert" : "Uyarıyı kapat"}>
         <X className="h-4 w-4" />
       </button>
     </div>

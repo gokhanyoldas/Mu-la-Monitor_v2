@@ -9,6 +9,12 @@
 import { supabase, isSupabaseClientConfigured } from "@/integrations/supabase/client";
 import { deduplicateDisruptions, type TransitDisruption } from "./muglaTransitGraph";
 import { MUGLA_TRANSIT_NODES } from "./muglaTransitData";
+import {
+  filterValidTrafficSources,
+  formatAlertSourceLabel,
+  isPhysicalTrafficCondition,
+  type TrafficCorroborationCandidate,
+} from "./trafficVerification";
 
 const DISTRICT_NAME_TO_ID: Record<string, string> = (() => {
   const map: Record<string, string> = {};
@@ -168,9 +174,22 @@ export async function fetchTransitDisruptions(): Promise<TransitDisruption[]> {
       for (const row of data) {
         const record = row as Record<string, unknown>;
         const title = String(record.title ?? "");
-        if (!TRAFFIC_KEYWORDS.test(title)) continue;
-        const meta = record.metadata as { district?: unknown } | null;
-        const districtId = isMuglaDistrict(meta?.district ?? null);
+        const body = String(record.body ?? "");
+        const meta = record.metadata as {
+          district?: unknown;
+          density?: unknown;
+          verified_sources?: TrafficCorroborationCandidate[];
+        } | null;
+        const districtName = String(meta?.district ?? "");
+        const districtId = isMuglaDistrict(districtName || null);
+        const validSources = districtName
+          ? filterValidTrafficSources(districtName, meta?.verified_sources)
+          : [];
+        const hasTomTomFlow = typeof meta?.density === "number" && Number.isFinite(meta.density);
+        const isGenuinePhysical =
+          hasTomTomFlow || validSources.length > 0 || isPhysicalTrafficCondition(`${title} ${body}`);
+        if (!isGenuinePhysical) continue;
+        if (!TRAFFIC_KEYWORDS.test(title) && validSources.length === 0) continue;
         add({
           id: `alert-${String(record.id)}`,
           kind: "road",
@@ -179,8 +198,8 @@ export async function fetchTransitDisruptions(): Promise<TransitDisruption[]> {
           appliesToModes: ["road", "bus", "dolmus"],
           penaltyMin: 10,
           message: title,
-          source: String(record.source ?? "Basın teyidi (AI)"),
-          sourceUrl: "https://mugla.gov.tr",
+          source: formatAlertSourceLabel(record.source, "tr"),
+          sourceUrl: validSources[0]?.url ?? "https://mugla.gov.tr",
           updatedAt: typeof record.created_at === "string" ? record.created_at : nowIso(),
         });
       }

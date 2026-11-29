@@ -31,7 +31,7 @@ import {
 } from "./geo";
 
 export type TransitProvenance = "Resmi Tarife" | "Canlı Uyarı" | "Tahmini Süre";
-export type TravelMode = "transit" | "driving" | "all";
+export type TravelMode = "transit" | "driving" | "car" | "all";
 
 export interface TransitDisruption {
   id: string;
@@ -80,6 +80,10 @@ export interface RouteLeg {
   /** Harita çizimi için özel koordinatlar (grafik dışı düğüm varsa) */
   fromCoord?: [number, number];
   toCoord?: [number, number];
+  /** Türkçe biniş / aktarma / iniş talimatı */
+  instructionTr: string;
+  /** İngilizce biniş / aktarma / iniş talimatı */
+  instructionEn: string;
 }
 
 export interface RoutePlan {
@@ -94,6 +98,10 @@ export interface RoutePlan {
   arriveAtIso: string;
   totalDurationMin: number;
   totalWaitMin: number;
+  /** İlk sefere kadar geçen bekleme (gece beklemesi totalDurationMin'e eklenmez) */
+  initialWaitMin: number;
+  /** İlk kalkış saati (Europe/Istanbul HH:MM) */
+  firstDepartureClock: string;
   totalFareTRY: number;
   totalDistanceKm: number;
   taxiEstimate: TaxiEstimate;
@@ -391,10 +399,62 @@ function isEdgeAllowedForMode(edge: DirectedEdge, travelMode: TravelMode): boole
   if (travelMode === "transit") {
     return edge.mode !== "road";
   }
-  if (travelMode === "driving") {
+  if (travelMode === "driving" || travelMode === "car") {
     return edge.mode === "road";
   }
   return true;
+}
+
+function formatClockHHMM(totalMinutesFromMidnight: number): string {
+  const mod = ((Math.round(totalMinutesFromMidnight) % 1440) + 1440) % 1440;
+  const hh = String(Math.floor(mod / 60)).padStart(2, "0");
+  const mm = String(mod % 60).padStart(2, "0");
+  return `${hh}:${mm}`;
+}
+
+function buildLegInstructions(
+  leg: Pick<RouteLeg, "fromNodeId" | "toNodeId" | "fromLabel" | "toLabel" | "mode" | "lineCode" | "operator">,
+  isTransfer: boolean,
+): { instructionTr: string; instructionEn: string } {
+  const fromTr = leg.fromLabel || TRANSIT_NODE_BY_ID[leg.fromNodeId]?.name || leg.fromNodeId;
+  const toTr = leg.toLabel || TRANSIT_NODE_BY_ID[leg.toNodeId]?.name || leg.toNodeId;
+  const fromEn = leg.fromLabel || TRANSIT_NODE_BY_ID[leg.fromNodeId]?.nameEn || fromTr;
+  const toEn = leg.toLabel || TRANSIT_NODE_BY_ID[leg.toNodeId]?.nameEn || toTr;
+  const lineStr = leg.lineCode ? `${leg.lineCode} ` : "";
+  const opStr = leg.operator ? `(${leg.operator}) ` : "";
+
+  if (leg.mode === "road") {
+    return {
+      instructionTr: `${fromTr} çıkışından ${toTr} yönüne karayolunu izleyin.`,
+      instructionEn: `Drive from ${fromEn} toward ${toEn}.`,
+    };
+  }
+  if (leg.mode === "walk") {
+    return {
+      instructionTr: `${fromTr} noktasından ${toTr} yönüne yürüyerek ilerleyin ve hedefe ulaşın.`,
+      instructionEn: `Walk from ${fromEn} to ${toEn} to board or transfer.`,
+    };
+  }
+  if (leg.mode === "ferry") {
+    return {
+      instructionTr: `${fromTr} iskelesinden feribota binin, ${toTr} iskelesinde inin.`,
+      instructionEn: `Board the ferry at ${fromEn} and get off at ${toEn}.`,
+    };
+  }
+  if (leg.mode === "flight") {
+    return {
+      instructionTr: `${fromTr} havalimanından uçağa binin, ${toTr} terminalinde inin.`,
+      instructionEn: `Board your flight from ${fromEn} and get off at ${toEn}.`,
+    };
+  }
+  const vehicleTr = leg.mode === "dolmus" ? "dolmuşa" : "otobüse";
+  const vehicleEn = leg.mode === "dolmus" ? "dolmuş" : "bus";
+  const prefixTr = isTransfer ? `${fromTr} noktasında aktarma yaparak ` : `${fromTr} durağından `;
+  const prefixEn = isTransfer ? `Transfer at ${fromEn} and board ` : `Board `;
+  return {
+    instructionTr: `${prefixTr}${lineStr}${opStr}${vehicleTr} binin, ${toTr} durağında inin.`,
+    instructionEn: `${prefixEn}the ${lineStr}${opStr}${vehicleEn} from ${fromEn} and get off at ${toEn}.`,
+  };
 }
 
 /** Verilen bekleme aralığının gece (22:30–05:30) içinde >180 dk olup olmadığını tespit eder. */
@@ -456,6 +516,8 @@ export function planRoute(options: PlanRouteOptions): RoutePlan {
     arriveAtIso: departAt.toISOString(),
     totalDurationMin: 0,
     totalWaitMin: 0,
+    initialWaitMin: 0,
+    firstDepartureClock: formatClockHHMM(clock.minutes),
     totalFareTRY: 0,
     totalDistanceKm: fallbackDistKm,
     taxiEstimate: calculateMuglaTaxiEstimate(fallbackDistKm),
@@ -553,12 +615,16 @@ export function planRoute(options: PlanRouteOptions): RoutePlan {
       : entry.edge.departures?.length || entry.edge.frequency
         ? "Resmi Tarife"
         : "Tahmini Süre";
-    legs.push({
+    const baseLeg = {
       fromNodeId: departureFrom,
       toNodeId: cursorNode,
       mode: entry.edge.mode,
       lineCode: entry.edge.lineCode,
       operator: entry.edge.operator,
+    };
+    const instr = buildLegInstructions(baseLeg, false);
+    legs.push({
+      ...baseLeg,
       departMinAbs: entry.departAbs,
       arriveMinAbs: entry.arriveAbs,
       durationMin: entry.arriveAbs - entry.departAbs,
@@ -569,6 +635,8 @@ export function planRoute(options: PlanRouteOptions): RoutePlan {
       provenance,
       disruptionNotes: entry.disruptionNotes,
       disruptionSources: entry.disruptionSources,
+      instructionTr: instr.instructionTr,
+      instructionEn: instr.instructionEn,
     });
     cursorNode = departureFrom;
   }
@@ -581,6 +649,9 @@ export function planRoute(options: PlanRouteOptions): RoutePlan {
     const startCursor = i === 0 ? 0 : legs[i - 1].arriveMinAbs;
     legs[i].waitMin = Math.max(0, legs[i].departMinAbs - startCursor);
     totalWait += legs[i].waitMin;
+    const updatedInstr = buildLegInstructions(legs[i], i > 0);
+    legs[i].instructionTr = updatedInstr.instructionTr;
+    legs[i].instructionEn = updatedInstr.instructionEn;
     if (typeof legs[i].fareTRY === "number" && Number.isFinite(legs[i].fareTRY)) {
       totalFare += legs[i].fareTRY!;
     }
@@ -591,6 +662,9 @@ export function planRoute(options: PlanRouteOptions): RoutePlan {
   if (totalDistanceKm <= 0) totalDistanceKm = fallbackDistKm;
 
   const arriveAbs = prev.get(options.toNodeId)!.arriveAbs;
+  const initialWaitMin = legs.length > 0 ? legs[0].waitMin : 0;
+  const activeJourneyMin = Math.max(0, arriveAbs - initialWaitMin);
+  const firstDepartureClock = formatClockHHMM(clock.minutes + (legs[0]?.departMinAbs ?? 0));
   const routeNodeIds = new Set<string>([options.fromNodeId, options.toNodeId]);
   const routeEdgeIds = new Set<string>();
   for (const leg of legs) {
@@ -626,8 +700,10 @@ export function planRoute(options: PlanRouteOptions): RoutePlan {
     travelMode,
     departAtIso: departAt.toISOString(),
     arriveAtIso: new Date(departAt.getTime() + arriveAbs * 60_000).toISOString(),
-    totalDurationMin: arriveAbs,
+    totalDurationMin: activeJourneyMin,
     totalWaitMin: totalWait,
+    initialWaitMin,
+    firstDepartureClock,
     totalFareTRY: totalFare,
     totalDistanceKm: Math.round(totalDistanceKm * 10) / 10,
     taxiEstimate: calculateMuglaTaxiEstimate(totalDistanceKm),
@@ -678,49 +754,63 @@ export function planPlaceRoute(options: PlanPlaceRouteOptions): RoutePlan {
     const dKm = Math.round(haversineKm(hub.lat, hub.lon, toPlace.lat, toPlace.lon) * 10) / 10;
     if (dKm >= 0.3) {
       const isWalk = dKm <= 1.5;
-      const mode: TransitMode = travelMode === "driving" ? "road" : isWalk ? "walk" : "dolmus";
+      const isDriving = travelMode === "driving" || travelMode === "car";
+      const mode: TransitMode = isDriving ? "road" : isWalk ? "walk" : "dolmus";
       const durMin = isWalk ? Math.max(5, Math.round(dKm * 13)) : Math.max(8, Math.round(dKm * 2.1));
-      postLeg = {
+      const postBase = {
         fromNodeId: hub.id,
         toNodeId: toPlace.id,
         fromLabel: hub.name,
         toLabel: toPlace.name,
         mode,
         operator: isWalk ? "Yürüme" : `${hub.name} Bölge Dolmuşu`,
+      };
+      const postInstr = buildLegInstructions(postBase, true);
+      postLeg = {
+        ...postBase,
         departMinAbs: 0,
         arriveMinAbs: durMin,
         durationMin: durMin,
-        waitMin: isWalk || travelMode === "driving" ? 0 : 8,
-        fareTRY: isWalk || travelMode === "driving" ? 0 : 30,
+        waitMin: isWalk || isDriving ? 0 : 8,
+        fareTRY: isWalk || isDriving ? 0 : 30,
         distanceKm: dKm,
         provenance: "Tahmini Süre",
         disruptionNotes: [],
         disruptionSources: [],
         fromCoord: [hub.lat, hub.lon],
         toCoord: [toPlace.lat, toPlace.lon],
+        instructionTr: postInstr.instructionTr,
+        instructionEn: postInstr.instructionEn,
       };
     }
   } else {
     const gate = resolveExternalEntryGate(toPlace);
     coreToId = gate.gateNodeId;
-    postLeg = {
+    const isDriving = travelMode === "driving" || travelMode === "car";
+    const postBase = {
       fromNodeId: gate.gateNodeId,
       toNodeId: toPlace.id,
       fromLabel: gate.gateName,
       toLabel: toPlace.name,
-      mode: travelMode === "driving" ? "road" : gate.mode,
+      mode: isDriving ? "road" as TransitMode : gate.mode,
       operator: gate.mode === "flight" ? "İç Hat Uçuş" : "Şehirlerarası Otobüs",
+    };
+    const postInstr = buildLegInstructions(postBase, true);
+    postLeg = {
+      ...postBase,
       departMinAbs: 0,
       arriveMinAbs: gate.durationMin,
       durationMin: gate.durationMin,
       waitMin: 15,
-      fareTRY: travelMode === "driving" ? 0 : gate.fareTRY,
+      fareTRY: isDriving ? 0 : gate.fareTRY,
       distanceKm: gate.distanceKm,
       provenance: "Tahmini Süre",
       disruptionNotes: [],
       disruptionSources: [],
       fromCoord: [TRANSIT_NODE_BY_ID[gate.gateNodeId].lat, TRANSIT_NODE_BY_ID[gate.gateNodeId].lon],
       toCoord: [toPlace.lat, toPlace.lon],
+      instructionTr: postInstr.instructionTr,
+      instructionEn: postInstr.instructionEn,
     };
   }
 
@@ -733,55 +823,70 @@ export function planPlaceRoute(options: PlanPlaceRouteOptions): RoutePlan {
     const dKm = Math.round(haversineKm(fromPlace.lat, fromPlace.lon, hub.lat, hub.lon) * 10) / 10;
     if (dKm >= 0.3) {
       const isWalk = dKm <= 1.5;
-      const mode: TransitMode = travelMode === "driving" ? "road" : isWalk ? "walk" : "dolmus";
+      const isDriving = travelMode === "driving" || travelMode === "car";
+      const mode: TransitMode = isDriving ? "road" : isWalk ? "walk" : "dolmus";
       const durMin = isWalk ? Math.max(5, Math.round(dKm * 13)) : Math.max(8, Math.round(dKm * 2.1));
-      preLeg = {
+      const preBase = {
         fromNodeId: fromPlace.id,
         toNodeId: hub.id,
         fromLabel: fromPlace.name,
         toLabel: hub.name,
         mode,
         operator: isWalk ? "Yürüme" : `${hub.name} Bölge Dolmuşu`,
+      };
+      const preInstr = buildLegInstructions(preBase, false);
+      preLeg = {
+        ...preBase,
         departMinAbs: 0,
         arriveMinAbs: durMin,
         durationMin: durMin,
         waitMin: 0,
-        fareTRY: isWalk || travelMode === "driving" ? 0 : 30,
+        fareTRY: isWalk || isDriving ? 0 : 30,
         distanceKm: dKm,
         provenance: "Tahmini Süre",
         disruptionNotes: [],
         disruptionSources: [],
         fromCoord: [fromPlace.lat, fromPlace.lon],
         toCoord: [hub.lat, hub.lon],
+        instructionTr: preInstr.instructionTr,
+        instructionEn: preInstr.instructionEn,
       };
     }
   } else {
     const gate = resolveExternalEntryGate(fromPlace, coreToId);
     coreFromId = gate.gateNodeId;
-    preLeg = {
+    const isDriving = travelMode === "driving" || travelMode === "car";
+    const preBase = {
       fromNodeId: fromPlace.id,
       toNodeId: gate.gateNodeId,
       fromLabel: fromPlace.name,
       toLabel: gate.gateName,
-      mode: travelMode === "driving" ? "road" : gate.mode,
+      mode: isDriving ? "road" as TransitMode : gate.mode,
       operator: gate.mode === "flight" ? "İç Hat Uçuş / Giriş Kapısı" : "Şehirlerarası Otobüs / Giriş Kapısı",
+    };
+    const preInstr = buildLegInstructions(preBase, false);
+    preLeg = {
+      ...preBase,
       departMinAbs: 0,
       arriveMinAbs: gate.durationMin,
       durationMin: gate.durationMin,
       waitMin: 0,
-      fareTRY: travelMode === "driving" ? 0 : gate.fareTRY,
+      fareTRY: isDriving ? 0 : gate.fareTRY,
       distanceKm: gate.distanceKm,
       provenance: "Tahmini Süre",
       disruptionNotes: [],
       disruptionSources: [],
       fromCoord: [fromPlace.lat, fromPlace.lon],
       toCoord: [TRANSIT_NODE_BY_ID[gate.gateNodeId].lat, TRANSIT_NODE_BY_ID[gate.gateNodeId].lon],
+      instructionTr: preInstr.instructionTr,
+      instructionEn: preInstr.instructionEn,
     };
   }
 
   // Ön bacak süresi varsa Muğla içi bağlantının kalkış saatini ona göre kaydır
   const preOffsetMin = preLeg ? preLeg.arriveMinAbs + (coreFromId !== coreToId ? TRANSFER_BUFFER_MIN : 0) : 0;
   const innerDepartAt = new Date(departAt.getTime() + preOffsetMin * 60_000);
+  const startClock = getIstanbulClock(departAt);
 
   let innerPlan: RoutePlan;
   if (coreFromId === coreToId) {
@@ -798,6 +903,8 @@ export function planPlaceRoute(options: PlanPlaceRouteOptions): RoutePlan {
       arriveAtIso: innerDepartAt.toISOString(),
       totalDurationMin: 0,
       totalWaitMin: 0,
+      initialWaitMin: 0,
+      firstDepartureClock: formatClockHHMM(startClock.minutes),
       totalFareTRY: 0,
       totalDistanceKm: directKm,
       taxiEstimate: calculateMuglaTaxiEstimate(directKm),
@@ -846,7 +953,7 @@ export function planPlaceRoute(options: PlanPlaceRouteOptions): RoutePlan {
     });
   }
 
-  const totalDurationMin =
+  const endArriveAbs =
     combinedLegs.length > 0 ? combinedLegs[combinedLegs.length - 1].arriveMinAbs : 0;
   let totalWaitMin = 0;
   let totalFareTRY = 0;
@@ -865,7 +972,9 @@ export function planPlaceRoute(options: PlanPlaceRouteOptions): RoutePlan {
     );
   }
 
-  const startClock = getIstanbulClock(departAt);
+  const initialWaitMin = combinedLegs.length > 0 ? combinedLegs[0].waitMin : 0;
+  const totalDurationMin = Math.max(0, endArriveAbs - initialWaitMin);
+  const firstDepartureClock = formatClockHHMM(startClock.minutes + (combinedLegs[0]?.departMinAbs ?? 0));
   const overnight = detectOvernightWait(startClock.minutes, combinedLegs, coreFromId);
 
   return {
@@ -876,9 +985,11 @@ export function planPlaceRoute(options: PlanPlaceRouteOptions): RoutePlan {
     toLabel: toPlace.name,
     travelMode,
     departAtIso: departAt.toISOString(),
-    arriveAtIso: new Date(departAt.getTime() + totalDurationMin * 60_000).toISOString(),
+    arriveAtIso: new Date(departAt.getTime() + endArriveAbs * 60_000).toISOString(),
     totalDurationMin,
     totalWaitMin,
+    initialWaitMin,
+    firstDepartureClock,
     totalFareTRY,
     totalDistanceKm: Math.round(totalDistanceKm * 10) / 10,
     taxiEstimate: calculateMuglaTaxiEstimate(totalDistanceKm),

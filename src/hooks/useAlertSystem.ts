@@ -1,6 +1,7 @@
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useRef } from "react";
 import { useToast } from "@/hooks/use-toast";
 import { supabase } from "@/integrations/supabase/client";
+import { buildTrafficAlertDedupeKey, extractAlertDistrict } from "@/utils/trafficVerification";
 
 export interface AlertRule {
   id: string;
@@ -37,6 +38,7 @@ export function useAlertSystem() {
   });
   const [activeAlerts, setActiveAlerts] = useState<ActiveAlert[]>([]);
   const [lastCheck, setLastCheck] = useState<number>(0);
+  const shownAlertKeysRef = useRef<Set<string>>(new Set());
   const { toast } = useToast();
 
   // Save rules to localStorage
@@ -154,8 +156,23 @@ export function useAlertSystem() {
       console.error("Alert check failed:", e);
     }
 
-    // Show toasts for new alerts
+    // Deduplicate by normalized (district + title + sourceUrl) so identical toasts never repeat
+    const uniqueNewAlerts: ActiveAlert[] = [];
+    const batchKeys = new Set<string>();
     for (const alert of newAlerts) {
+      const key = buildTrafficAlertDedupeKey({
+        district: extractAlertDistrict({ title: alert.message }),
+        title: alert.message,
+        sourceUrl: "",
+      });
+      if (batchKeys.has(key) || shownAlertKeysRef.current.has(key)) continue;
+      batchKeys.add(key);
+      shownAlertKeysRef.current.add(key);
+      uniqueNewAlerts.push(alert);
+    }
+
+    // Show toasts only for deduplicated new alerts
+    for (const alert of uniqueNewAlerts) {
       toast({
         title: alert.severity === "critical" ? "⚠️ KRİTİK UYARI" : "⚡ Uyarı",
         description: alert.message,
@@ -163,8 +180,29 @@ export function useAlertSystem() {
       });
     }
 
-    if (newAlerts.length > 0) {
-      setActiveAlerts(prev => [...newAlerts, ...prev].slice(0, 50));
+    if (uniqueNewAlerts.length > 0) {
+      setActiveAlerts((prev) => {
+        const seen = new Set(
+          uniqueNewAlerts.map((a) =>
+            buildTrafficAlertDedupeKey({
+              district: extractAlertDistrict({ title: a.message }),
+              title: a.message,
+              sourceUrl: "",
+            }),
+          ),
+        );
+        const filteredPrev = prev.filter(
+          (a) =>
+            !seen.has(
+              buildTrafficAlertDedupeKey({
+                district: extractAlertDistrict({ title: a.message }),
+                title: a.message,
+                sourceUrl: "",
+              }),
+            ),
+        );
+        return [...uniqueNewAlerts, ...filteredPrev].slice(0, 50);
+      });
     }
     setLastCheck(Date.now());
   }, [rules, toast]);

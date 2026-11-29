@@ -2,7 +2,7 @@ import { DashboardPanel } from "../DashboardPanel";
 import { StatCard } from "../StatCard";
 import { StatusList } from "../StatusList";
 import { Car, PlaneTakeoff, Loader2, RefreshCw } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useLiveData } from "@/hooks/useLiveData";
 import { supabase } from "@/integrations/supabase/client";
 import { useOptionalUnifiedIntelligence } from "@/contexts/UnifiedIntelligenceContext";
@@ -11,6 +11,12 @@ import {
   useTransportTopicGrounding,
   formatShortTurkishDate,
 } from "@/services/topicGroundingService";
+import {
+  isTrafficVerificationAlertSource,
+  normalizeTurkishText,
+  processTrafficVerificationAlerts,
+  type RawTrafficVerificationAlert,
+} from "@/utils/trafficVerification";
 
 type RoadWorksProject = {
   name: string;
@@ -38,27 +44,13 @@ const typeLabel: Record<string, string> = {
   trafik: "TRAFİK",
 };
 
-type TrafficVerificationAlert = {
-  id: number;
-  title: string;
-  body: string | null;
-  severity: string;
-  source: string | null;
-  created_at: string;
-  metadata: {
-    verified?: boolean;
-    district?: string;
-    verified_sources?: { source?: string; text?: string; url?: string | null; published_at?: string }[];
-  } | null;
-};
-
 export const TrafficSummaryPanel = () => {
   const { lang, t, translate } = useTranslation();
   const isEn = lang === "en";
   const { data: trafficData, isLoading: tLoading } = useLiveData<any>("traffic_density", { refetchInterval: 10 * 60 * 1000 });
   const { data: roadWorks, isLoading: rLoading } = useLiveData<any>("road_works", { refetchInterval: 15 * 60 * 1000 });
   const { incidents: topicIncidents, refresh: refreshTopicGrounding } = useTransportTopicGrounding();
-  const [trafficAlerts, setTrafficAlerts] = useState<TrafficVerificationAlert[]>([]);
+  const [rawTrafficAlerts, setRawTrafficAlerts] = useState<RawTrafficVerificationAlert[]>([]);
   const [groundingRefreshing, setGroundingRefreshing] = useState(false);
 
   const refreshGrounding = async () => {
@@ -83,14 +75,15 @@ export const TrafficSummaryPanel = () => {
           .eq("type", "traffic")
           .gte("created_at", since)
           .order("created_at", { ascending: false })
-          .limit(20);
+          .limit(30);
         if (!active) return;
-        setTrafficAlerts(
-          ((data ?? []) as unknown as TrafficVerificationAlert[]).filter((alert) =>
-            alert.source === "traffic-teyit" &&
-            (alert.metadata?.verified === true || alert.body?.toLocaleLowerCase("tr-TR").includes("basın teyidi"))
-          ),
+        const rows = ((data ?? []) as unknown as RawTrafficVerificationAlert[]).filter(
+          (alert) =>
+            isTrafficVerificationAlertSource(alert.source) ||
+            alert.metadata?.verified === true ||
+            Boolean(alert.metadata?.verified_sources?.length),
         );
+        setRawTrafficAlerts(rows);
       } catch {
         // Keep transport usable when alerts are unavailable or the query client is mocked.
       }
@@ -102,6 +95,11 @@ export const TrafficSummaryPanel = () => {
       clearInterval(interval);
     };
   }, []);
+
+  const trafficAlerts = useMemo(
+    () => processTrafficVerificationAlerts(rawTrafficAlerts, lang),
+    [rawTrafficAlerts, lang],
+  );
 
   const hotspots = trafficData?.hotspots ?? trafficData?.zones ?? [];
   const avgDensity =
@@ -220,34 +218,71 @@ export const TrafficSummaryPanel = () => {
       </div>
 
       {trafficAlerts.length > 0 && (
-        <div className="mb-3 space-y-1">
+        <div className="mb-3 space-y-1.5" data-testid="verified-traffic-alerts">
           <span className="text-[9px] font-mono text-muted-foreground uppercase block">
             {isEn ? "Verified traffic alerts (last 24h)" : "Teyitli trafik uyarıları (son 24 saat)"}
           </span>
-          {trafficAlerts.slice(0, 4).map((alert) => (
-            <div key={alert.id} className="rounded border border-warning/30 bg-warning/5 px-2 py-1.5">
-              <div className="text-[10px] font-mono font-semibold text-foreground">
-                {alert.metadata?.district ? `${alert.metadata.district}: ` : ""}{alert.title}
+          {trafficAlerts.slice(0, 4).map((alert) => {
+            const titleHasDistrict =
+              Boolean(alert.district) &&
+              normalizeTurkishText(alert.title).includes(normalizeTurkishText(alert.district));
+            const heading = alert.district && !titleHasDistrict
+              ? `${alert.district}: ${alert.title}`
+              : alert.title;
+            return (
+              <div
+                key={alert.dedupeKey}
+                data-testid="verified-traffic-alert-card"
+                className="rounded border border-warning/30 bg-warning/5 px-2 py-1.5"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-1.5">
+                  <div className="text-[10px] font-mono font-semibold text-foreground">
+                    {heading}
+                  </div>
+                  <span
+                    className={`text-[8px] font-mono px-1.5 py-0.5 rounded border ${
+                      alert.hasGenuineCorroboration
+                        ? "border-success/40 bg-success/10 text-success"
+                        : "border-primary/30 bg-primary/10 text-primary"
+                    }`}
+                  >
+                    {alert.attributionLabel}
+                  </span>
+                </div>
+                <p className="text-[9px] text-muted-foreground mt-0.5">{alert.body}</p>
+                {alert.verifiedSources.slice(0, 2).map((source, index) => (
+                  source.url ? (
+                    <a
+                      key={`${alert.id}-${index}`}
+                      href={source.url}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="block text-[8px] text-primary hover:underline truncate mt-0.5"
+                      title={source.text}
+                    >
+                      {source.source}
+                      {source.published_at && !Number.isNaN(new Date(source.published_at).getTime())
+                        ? ` · ${new Date(source.published_at).toLocaleString(isEn ? "en-US" : "tr-TR")}`
+                        : ""}
+                      {source.text ? ` — ${source.text}` : ""}
+                    </a>
+                  ) : (
+                    <span
+                      key={`${alert.id}-${index}`}
+                      className="block text-[8px] text-muted-foreground truncate mt-0.5"
+                      title={source.text}
+                    >
+                      {source.source}
+                      {source.text ? ` — ${source.text}` : ""}
+                    </span>
+                  )
+                ))}
+                <div className="text-[8px] font-mono text-muted-foreground/70 mt-0.5">
+                  {isEn ? "Monitor" : "İzleme"}: {alert.sourceLabel}
+                </div>
               </div>
-              <p className="text-[9px] text-muted-foreground">{alert.body}</p>
-              {alert.metadata?.verified_sources?.slice(0, 2).map((source, index) => (
-                <a
-                  key={`${alert.id}-${index}`}
-                  href={source.url || undefined}
-                  target={source.url ? "_blank" : undefined}
-                  rel={source.url ? "noreferrer" : undefined}
-                  className="block text-[8px] text-primary hover:underline truncate"
-                  title={source.text}
-                >
-                  {source.source ?? (isEn ? "Source" : "Kaynak")}
-                  {source.published_at && !Number.isNaN(new Date(source.published_at).getTime())
-                    ? ` · ${new Date(source.published_at).toLocaleString(isEn ? "en-US" : "tr-TR")}`
-                    : ""}
-                  {source.text ? ` — ${source.text}` : ""}
-                </a>
-              ))}
-            </div>
-          ))}
+            );
+          })}
         </div>
       )}
 
