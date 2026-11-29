@@ -363,4 +363,49 @@ html.high-contrast-mode .panel-border {
   font-variant-numeric: tabular-nums;
 }
 
+/* ═══════════════════════════════════════════════════════════
+   Ulaşım: Rota Planlayıcı haritası — ücretsiz OSM karoları,
+   koyu tema CSS filtresiyle (herhangi bir API anahtarı/watermark YOK)
+   ═══════════════════════════════════════════════════════════ */
+.transit-map-dark {
+  background: #0f172a;
+}
+
+.transit-map-dark .leaflet-tile-pane {
+  filter: grayscale(0.4) invert(1) brightness(0.95) contrast(0.92) hue-rotate(185deg);
+}
+
+.transit-map-dark .leaflet-container {
+  background: #0f172a;
+  font-family: var(--font-mono);
+}
+
+.transit-map-dark .leaflet-control-attribution {
+  background: hsl(var(--card) / 0.85);
+  color: hsl(var(--muted-foreground));
+  font-size: 8px;
+}
+
+.transit-map-dark .leaflet-control-attribution a {
+  color: hsl(var(--accent));
+}
+
+.transit-map-dark .leaflet-control-zoom a {
+  background: hsl(var(--card));
+  color: hsl(var(--foreground));
+  border-color: hsl(var(--border));
+}
+
+.transit-map-dark .leaflet-control-zoom a:hover {
+  background: hsl(var(--muted));
+}
+
+.transit-map-dark .leaflet-tooltip {
+  background: hsl(var(--popover));
+  color: hsl(var(--popover-foreground));
+  border: 1px solid hsl(var(--border));
+  font-family: var(--font-mono);
+  font-size: 10px;
+}
+
 
