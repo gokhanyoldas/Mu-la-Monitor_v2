@@ -27,7 +27,9 @@ import {
   ExternalLink,
   Search,
   LocateFixed,
+  Sunrise,
 } from "lucide-react";
+import { cn } from "@/lib/utils";
 import { useTranslation } from "@/hooks/useTranslation";
 import { useOptionalAccessibility } from "@/contexts/AccessibilityContext";
 import {
@@ -44,10 +46,12 @@ import {
   type RoutePlan,
   type RouteLeg,
   type TransitProvenance,
+  type TravelMode,
 } from "@/utils/muglaTransitGraph";
 import { fetchTransitDisruptions } from "@/utils/transitLive";
 
 type Lang = "tr" | "en" | "de";
+type TimeChoice = "now" | "tomorrow8" | "custom";
 
 const MODE_META: Record<TransitMode, { tr: string; en: string; Icon: typeof Bus }> = {
   bus: { tr: "Şehirlerarası Otobüs", en: "Intercity Bus", Icon: Bus },
@@ -76,9 +80,44 @@ function provenanceLabel(p: TransitProvenance, lang: Lang): string {
   return p;
 }
 
-function formatClock(absMin: number): string {
-  const m = ((Math.round(absMin) % 1440) + 1440) % 1440;
-  return `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
+// ── Kalkış saati yardımcıları (Europe/Istanbul = sabit UTC+3) ────────────────
+interface WallParts {
+  y: number;
+  mo: number;
+  d: number;
+}
+
+function istanbulTodayParts(): WallParts {
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Europe/Istanbul",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).formatToParts(new Date());
+  const get = (t: string) => Number(parts.find((p) => p.type === t)?.value ?? "0");
+  return { y: get("year"), mo: get("month"), d: get("day") };
+}
+
+/** İstanbul duvar saatini UTC Date'e çevirir (İstanbul sabit UTC+3). */
+function istanbulWallToDate(y: number, mo: number, d: number, h: number, mi: number): Date {
+  return new Date(Date.UTC(y, mo - 1, d, h - 3, mi, 0, 0));
+}
+
+/** datetime-local girdisi için "YYYY-MM-DDTHH:MM" (İstanbul duvar saati). */
+function istanbulInputValue(offsetDays: number, hour: number, minute: number): string {
+  const { y, mo, d } = istanbulTodayParts();
+  const base = new Date(Date.UTC(y, mo - 1, d + offsetDays, hour, minute));
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${base.getUTCFullYear()}-${pad(base.getUTCMonth() + 1)}-${pad(base.getUTCDate())}T${pad(
+    base.getUTCHours()
+  )}:${pad(base.getUTCMinutes())}`;
+}
+
+/** "YYYY-MM-DDTHH:MM" (İstanbul duvar saati) → Date; geçersizse null. */
+function parseIstanbulInput(value: string): Date | null {
+  const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/.exec(value);
+  if (!m) return null;
+  return istanbulWallToDate(Number(m[1]), Number(m[2]), Number(m[3]), Number(m[4]), Number(m[5]));
 }
 
 interface CandidateNode {
@@ -255,6 +294,9 @@ export const MultimodalRoutePlanner = () => {
 
   const [fromId, setFromId] = useState("mentese");
   const [toId, setToId] = useState("fethiye");
+  const [travelMode, setTravelMode] = useState<TravelMode>("transit");
+  const [timeChoice, setTimeChoice] = useState<TimeChoice>("now");
+  const [customTime, setCustomTime] = useState<string>(() => istanbulInputValue(1, 8, 0));
   const [plan, setPlan] = useState<RoutePlan | null>(null);
   const [loading, setLoading] = useState(false);
   const [geoNotice, setGeoNotice] = useState<string | null>(null);
@@ -265,15 +307,26 @@ export const MultimodalRoutePlanner = () => {
 
   const tr = useCallback((en: string, trText: string) => (lang === "en" ? en : trText), [lang]);
 
-  // Leaflet haritası (yalnızca bir kez)
+  const resolveDepartAt = useCallback((): Date => {
+    if (timeChoice === "now") return new Date();
+    if (timeChoice === "tomorrow8") {
+      const { y, mo, d } = istanbulTodayParts();
+      return istanbulWallToDate(y, mo, d + 1, 8, 0);
+    }
+    return parseIstanbulInput(customTime) ?? new Date();
+  }, [timeChoice, customTime]);
+
+  // Leaflet haritası (yalnızca bir kez) — ücretsiz OpenStreetMap karoları.
   useEffect(() => {
     if (!mapElRef.current || mapRef.current) return;
-    const map = L.map(mapElRef.current, { zoomControl: true, attributionControl: false }).setView(
+    const map = L.map(mapElRef.current, { zoomControl: true, attributionControl: true }).setView(
       [37.0, 28.3],
       8
     );
-    L.tileLayer("https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png", {
-      maxZoom: 18,
+    L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
+      maxZoom: 19,
+      attribution:
+        '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> katkıda bulunanlar',
     }).addTo(map);
     layerRef.current = L.layerGroup().addTo(map);
     mapRef.current = map;
@@ -344,13 +397,19 @@ export const MultimodalRoutePlanner = () => {
     setGeoNotice(null);
     try {
       const disruptions = await fetchTransitDisruptions();
-      const result = planRoute({ fromNodeId: fromId, toNodeId: toId, disruptions });
+      const result = planRoute({
+        fromNodeId: fromId,
+        toNodeId: toId,
+        departAt: resolveDepartAt(),
+        travelMode,
+        disruptions,
+      });
       setPlan(result);
       if (result.found) await drawRoute(result);
     } finally {
       setLoading(false);
     }
-  }, [fromId, toId, drawRoute]);
+  }, [fromId, toId, travelMode, resolveDepartAt, drawRoute]);
 
   const useMyLocation = useCallback(() => {
     setGeoNotice(null);
@@ -377,13 +436,16 @@ export const MultimodalRoutePlanner = () => {
   return (
     <DashboardPanel
       title={tr("Route Planner", "Rota Planlayıcı")}
-      subtitle={tr("Multimodal · bus · ferry · road", "Multimodal · otobüs · feribot · karayolu")}
+      subtitle={tr(
+        "Public transit · bus · minibus · ferry · transfer",
+        "Toplu taşıma · otobüs · minibüs · feribot · aktarma"
+      )}
       icon={<Route size={14} />}
       badge={tr("LIVE GRAPH", "CANLI GRAFİK")}
       badgeVariant="info"
       helpText={tr(
-        "Time-dependent shortest path over the official MUTTAŞ + ferry network. Live disruptions penalize affected edges. No fake bus GPS.",
-        "Resmî MUTTAŞ + feribot ağı üzerinde zaman-bağımlı en kısa yol. Canlı uyarılar etkilenen kenarları cezalandırır. Uydurma otobüs GPS'i yoktur."
+        "Time-dependent shortest path over the official MUTTAŞ + ferry network. Choose Public Transit (bus/minibus/ferry only) or Car, pick a departure time, and get step-by-step boarding/transfer instructions. No fake bus GPS.",
+        "Resmî MUTTAŞ + feribot ağı üzerinde zaman-bağımlı en kısa yol. Toplu Taşıma (yalnızca otobüs/minibüs/feribot) veya Özel Araç seçin, kalkış saati belirleyin ve adım adım biniş/aktarma talimatı alın. Uydurma otobüs GPS'i yoktur."
       )}
     >
       {/* Girdi satırı */}
@@ -426,16 +488,86 @@ export const MultimodalRoutePlanner = () => {
         </div>
       </div>
 
+      {/* Mod seçimi (Toplu Taşıma / Özel Araç) + kalkış saati seçici */}
+      <div className="flex flex-wrap items-center gap-2 mb-2">
+        <div
+          className="inline-flex rounded border border-border overflow-hidden"
+          role="group"
+          aria-label={tr("Travel mode", "Seyahat modu")}
+        >
+          {([
+            { id: "transit" as const, tr: "Toplu Taşıma", en: "Public Transit", Icon: Bus },
+            { id: "car" as const, tr: "Özel Araç", en: "Car", Icon: Car },
+          ]).map((m) => {
+            const active = travelMode === m.id;
+            return (
+              <button
+                key={m.id}
+                type="button"
+                data-testid={`transit-mode-${m.id}`}
+                aria-pressed={active}
+                onClick={() => setTravelMode(m.id)}
+                className={cn(
+                  "h-[30px] px-2.5 text-[10px] font-mono flex items-center gap-1.5 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary",
+                  active ? "bg-primary/25 text-primary" : "text-muted-foreground hover:bg-muted/40"
+                )}
+              >
+                <m.Icon size={12} /> {lang === "en" ? m.en : m.tr}
+              </button>
+            );
+          })}
+        </div>
+
+        <div
+          className="inline-flex rounded border border-border overflow-hidden"
+          role="group"
+          aria-label={tr("Departure time", "Kalkış saati")}
+        >
+          {([
+            { id: "now" as const, tr: "Şimdi", en: "Now" },
+            { id: "tomorrow8" as const, tr: "Yarın 08:00", en: "Tomorrow 08:00" },
+            { id: "custom" as const, tr: "Özel", en: "Custom" },
+          ]).map((t) => {
+            const active = timeChoice === t.id;
+            return (
+              <button
+                key={t.id}
+                type="button"
+                data-testid={`transit-time-${t.id}`}
+                aria-pressed={active}
+                onClick={() => setTimeChoice(t.id)}
+                className={cn(
+                  "h-[30px] px-2.5 text-[10px] font-mono transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary",
+                  active ? "bg-accent/25 text-accent" : "text-muted-foreground hover:bg-muted/40"
+                )}
+              >
+                {lang === "en" ? t.en : t.tr}
+              </button>
+            );
+          })}
+        </div>
+
+        {timeChoice === "custom" && (
+          <input
+            type="datetime-local"
+            data-testid="transit-time-custom"
+            value={customTime}
+            onChange={(e) => setCustomTime(e.target.value)}
+            className="h-[30px] px-2 rounded border border-border bg-background/60 text-[10px] font-mono text-foreground focus:outline-none focus:ring-1 focus:ring-primary"
+          />
+        )}
+      </div>
+
       {geoNotice && (
         <p className="text-[9px] font-mono text-primary/80 mb-2 flex items-center gap-1">
           <LocateFixed size={10} /> {geoNotice}
         </p>
       )}
 
-      {/* Harita */}
+      {/* Harita — ücretsiz OSM karoları, koyu tema CSS filtresiyle (API anahtarı yok) */}
       <div
         ref={mapElRef}
-        className="w-full rounded border border-border mb-2"
+        className="transit-map-dark w-full rounded border border-border mb-2 overflow-hidden"
         style={{ height: 220, background: "#0f172a" }}
         aria-label={tr("Route map", "Rota haritası")}
       />
@@ -458,7 +590,7 @@ export const MultimodalRoutePlanner = () => {
               <Clock size={11} /> {formatDurationTR(plan.totalDurationMin, lang === "en" ? "en" : "tr")}
             </span>
             <span className="flex items-center gap-1 text-muted-foreground">
-              {formatClock(0 + plan.legs[0].departMinAbs)} → {formatClock(plan.legs[plan.legs.length - 1].arriveMinAbs)}
+              {plan.legs[0].departClock} → {plan.legs[plan.legs.length - 1].arriveClock}
             </span>
             {plan.totalWaitMin > 0 && (
               <span className="text-muted-foreground">
@@ -471,6 +603,24 @@ export const MultimodalRoutePlanner = () => {
               </span>
             )}
           </div>
+
+          {/* Gece/erken arama: ilk sabah seferini vurgula (gece beklemesi süreye eklenmez) */}
+          {plan.initialWaitMin >= 60 && plan.firstDepartureClock && (
+            <p
+              data-testid="transit-first-morning"
+              className="mb-2 rounded border border-accent/30 bg-accent/5 px-2 py-1.5 text-[10px] font-mono text-accent flex items-center gap-1.5 flex-wrap"
+            >
+              <Sunrise size={12} className="shrink-0" />
+              <span className="font-semibold">
+                {tr("First morning departure", "İlk Sabah Seferi")}: {plan.firstDepartureClock}
+              </span>
+              <span className="text-muted-foreground">|</span>
+              <span>
+                {tr("Travel time", "Yolculuk Süresi")}: ~
+                {formatDurationTR(plan.totalDurationMin, lang === "en" ? "en" : "tr")}
+              </span>
+            </p>
+          )}
 
           {/* Dikey zaman çizelgesi */}
           <ol className="relative border-l border-border/60 ml-2 pl-4 space-y-2">
@@ -568,7 +718,7 @@ const TimelineLeg = ({
       </div>
       <div className="text-[9px] font-mono text-muted-foreground mt-0.5 flex items-center gap-2 flex-wrap">
         <span>
-          {formatClock(leg.departMinAbs)} → {formatClock(leg.arriveMinAbs)}
+          {leg.departClock} → {leg.arriveClock}
         </span>
         <span>{formatDurationTR(leg.durationMin, lang === "en" ? "en" : "tr")}</span>
         {leg.waitMin > 0 && (
@@ -589,6 +739,11 @@ const TimelineLeg = ({
           </a>
         )}
       </div>
+      {(leg.instructionTr || leg.instructionEn) && (
+        <p className="text-[9.5px] font-mono text-foreground/80 mt-1 leading-relaxed">
+          {lang === "en" ? leg.instructionEn : leg.instructionTr}
+        </p>
+      )}
       {leg.disruptionNotes.length > 0 && (
         <div className="text-[9px] font-mono text-warning/90 mt-0.5 space-y-0.5">
           {leg.disruptionNotes.map((note, i) => (
