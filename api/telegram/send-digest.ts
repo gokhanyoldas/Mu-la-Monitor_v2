@@ -11,6 +11,7 @@ import {
   buildDailyDigestHtml,
   escapeTelegramHtml,
   formatTurkishDateHeader,
+  getFreshnessCutoffIso,
   getIstanbulDateKey,
   type AiSummaryRow,
   type AlertEventRow,
@@ -260,19 +261,21 @@ export async function sendDailyTelegramDigest(options?: {
     }
   }
 
+  // Yalnızca son 48 saat içindeki taze kayıtlar (aylar önceki arşiv uyarıları hariç)
+  const freshnessCutoff = getFreshnessCutoffIso(now);
   const [monitorData, alerts, protocolMembers, aiSummaries] = await Promise.all([
     supabaseRestGet<MonitorDataRow>(
       supabaseUrl,
       supabaseKey,
       "monitor_data",
-      "select=source,district_name,content,sentiment,category,created_at&order=created_at.desc&limit=30",
+      `select=source,district_name,content,sentiment,category,created_at&created_at=gte.${freshnessCutoff}&order=created_at.desc&limit=30`,
       fetchImpl
     ),
     supabaseRestGet<AlertEventRow>(
       supabaseUrl,
       supabaseKey,
       "alert_events",
-      "select=*&order=created_at.desc&limit=15",
+      `select=*&created_at=gte.${freshnessCutoff}&order=created_at.desc&limit=15`,
       fetchImpl
     ),
     supabaseRestGet<ProtocolMemberRow>(
@@ -286,7 +289,7 @@ export async function sendDailyTelegramDigest(options?: {
       supabaseUrl,
       supabaseKey,
       "ai_summaries",
-      "select=*&order=date.desc&limit=5",
+      `select=*&generated_at=gte.${freshnessCutoff}&order=date.desc&limit=5`,
       fetchImpl
     ),
   ]);

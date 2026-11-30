@@ -56,6 +56,7 @@ const INTERNAL_SOURCE_LABELS = {
   "otonom-ajan": "Muğla Monitör",
   "traffic-teyit": "Canlı Trafik İzleme",
   "spike-scan": "Şehir Nabzı",
+  "spike scanner": "Şehir Nabzı",
   "news-scrape": "Yerel Basın",
   "twitter-collect": "Sosyal Akış",
   "executive-report": "Muğla Monitör",
@@ -88,6 +89,52 @@ const BLOCKED_GOVERNOR_NAME_RE = /\bseddar\s+yavuz\b/i;
 
 const INACTIVE_STATUS_RE = /^(?:inactive|passive|pasif|eski|archived|arsiv|removed|deleted|false|0)$/i;
 
+// Günlük bültende (Telegram + E-Posta) kabul edilen en fazla veri yaşı.
+export const DIGEST_FRESHNESS_HOURS = 48;
+
+// Dahili telemetri / kod etiketlerini vatandaş dostu Türkçeye çeviren kural listesi.
+// (Örn. `fire_disaster`, `tourism`, `Spike Scanner`, `baseline ~0.3/sa`, `0 kayıt işlendi`)
+const TELEMETRY_LABEL_RULES = [
+  [/\bfire[_ ]?disaster\b/gi, "Yangın/Afet"],
+  [/\binfrastructure[_ ]?transport\b/gi, "Ulaşım/Altyapı"],
+  [/\btourism\b/gi, "Turizm"],
+  [/\bgovernance\b/gi, "Yönetişim"],
+  [/\bcrisis\b/gi, "Acil Durum"],
+  [/\bspike[ _-]?scanner\b/gi, "Şehir Nabzı"],
+  [/\bspike[ _-]?scan\b/gi, "Şehir Nabzı"],
+  // "(baseline ~0.3/sa, ×4.0 artış)" gibi dahili tarayıcı parantezlerini tümden kaldır
+  [/\s*\(\s*baseline\b[^)]*\)/gi, ""],
+  [/\bbaseline\s*~?\s*[\d.,]+\s*\/?\s*(?:sa|saat)\b/gi, ""],
+  [/\b×\s*[\d.,]+\s*artış\b/gi, ""],
+  [/\b\d+\s+(?:kayıt|sinyal)\s+işlendi\b/gi, ""],
+  [/\bkayıt\s+işlendi\b/gi, ""],
+];
+
+// Telegram/HTML çıktısında ham görünmemesi gereken yaygın HTML varlıkları (entity).
+const NAMED_HTML_ENTITIES = {
+  nbsp: " ",
+  amp: "&",
+  quot: '"',
+  apos: "'",
+  lt: "<",
+  gt: ">",
+  hellip: "…",
+  mdash: "—",
+  ndash: "–",
+  laquo: "«",
+  raquo: "»",
+  lsquo: "‘",
+  rsquo: "’",
+  ldquo: "“",
+  rdquo: "”",
+  middot: "·",
+  bull: "•",
+  euro: "€",
+  deg: "°",
+  times: "×",
+  shy: "",
+};
+
 export function getIstanbulDateKey(now = new Date()) {
   try {
     return new Intl.DateTimeFormat("en-CA", {
@@ -115,16 +162,114 @@ export function formatTurkishDateHeader(now = new Date()) {
   }
 }
 
+/**
+ * Ham metindeki HTML varlıklarını (`&nbsp;`, `&amp;`, `&quot;`, `&#39;`, `&#x27;` ...)
+ * kaçışlamadan ÖNCE temiz karakterlere/boşluklara çözer. Böylece Telegram/E-Posta
+ * çıktısında ham `&nbsp;&nbsp;` asla görünmez.
+ */
+export function decodeHtmlEntities(input) {
+  let text = String(input ?? "");
+  if (!text || !text.includes("&")) return text;
+
+  // Çift kodlanmış varlıkları da (`&amp;nbsp;`) yakalamak için sınırlı döngü
+  for (let pass = 0; pass < 3 && text.includes("&"); pass += 1) {
+    const before = text;
+    text = text
+      .replace(/&#x([0-9a-fA-F]+);/g, (match, hex) => {
+        const code = Number.parseInt(hex, 16);
+        return Number.isFinite(code) && code > 0 && code <= 0x10ffff
+          ? String.fromCodePoint(code)
+          : match;
+      })
+      .replace(/&#(\d+);/g, (match, dec) => {
+        const code = Number.parseInt(dec, 10);
+        return Number.isFinite(code) && code > 0 && code <= 0x10ffff
+          ? String.fromCodePoint(code)
+          : match;
+      })
+      .replace(/&([a-zA-Z][a-zA-Z0-9]*);/g, (match, name) => {
+        const key = name.toLowerCase();
+        return Object.prototype.hasOwnProperty.call(NAMED_HTML_ENTITIES, key)
+          ? NAMED_HTML_ENTITIES[key]
+          : match;
+      });
+    if (text === before) break;
+  }
+  return text;
+}
+
+/**
+ * Dahili telemetri/kod etiketlerini (`fire_disaster`, `tourism`, `Spike Scanner`,
+ * `baseline ~0.3/sa`, `N kayıt işlendi`) vatandaş dostu Türkçeye çevirir veya kaldırır.
+ */
+export function sanitizeTelemetryText(input) {
+  let text = decodeHtmlEntities(input);
+  if (!text) return "";
+  for (const [pattern, replacement] of TELEMETRY_LABEL_RULES) {
+    text = text.replace(pattern, replacement);
+  }
+  return text
+    .replace(/\s{2,}/g, " ")
+    .replace(/\s+([.,;:!?])/g, "$1")
+    .replace(/\(\s*[,;]?\s*\)/g, "")
+    .trim();
+}
+
 export function escapeTelegramHtml(input) {
-  return String(input ?? "")
+  return decodeHtmlEntities(input)
     .replace(/&/g, "&amp;")
     .replace(/</g, "&lt;")
     .replace(/>/g, "&gt;")
     .replace(/"/g, "&quot;");
 }
 
+/**
+ * Günlük bültende kabul edilen en fazla veri yaşına göre ISO kesim zamanı üretir
+ * (varsayılan 48 saat). Supabase sorgularında `created_at=gte.<cutoff>` olarak kullanılır.
+ */
+export function getFreshnessCutoffIso(now = new Date(), hours = DIGEST_FRESHNESS_HOURS) {
+  const base = now instanceof Date ? now.getTime() : Date.parse(String(now));
+  const safeBase = Number.isFinite(base) ? base : Date.now();
+  return new Date(safeBase - hours * 3600 * 1000).toISOString();
+}
+
+function readRowFreshnessMs(row, fields) {
+  for (const field of fields) {
+    const raw = row?.[field];
+    if (!raw) continue;
+    const value = String(raw).trim();
+    if (!value) continue;
+    // Yalnızca tarih (`YYYY-MM-DD`) ise günün sonuna kadar geçerli say
+    if (/^\d{4}-\d{2}-\d{2}$/.test(value)) {
+      const ms = Date.parse(`${value}T23:59:59.999Z`);
+      if (Number.isFinite(ms)) return ms;
+      continue;
+    }
+    const ms = Date.parse(value);
+    if (Number.isFinite(ms)) return ms;
+  }
+  return null;
+}
+
+/**
+ * Satırları zaman damgasına göre son `hours` saatle sınırlar:
+ * - Zaman damgası olan ve kesimden eski satırlar (örn. aylar önceki yangın arşivi) ELENİR.
+ * - Zaman damgası hiç olmayan satırlar (eski şema / canlı fallback) korunur.
+ */
+export function filterRowsByFreshness(rows, fields, now = new Date(), hours = DIGEST_FRESHNESS_HOURS) {
+  const list = Array.isArray(rows) ? rows : [];
+  const base = now instanceof Date ? now.getTime() : Date.parse(String(now));
+  const safeBase = Number.isFinite(base) ? base : Date.now();
+  const cutoff = safeBase - hours * 3600 * 1000;
+  return list.filter((row) => {
+    const ms = readRowFreshnessMs(row, fields);
+    if (ms === null) return true;
+    return ms >= cutoff;
+  });
+}
+
 export function sanitizePublicSiteUrl(raw) {
-  const fallback = "https://mugla-monitor.vercel.app";
+  const fallback = "https://muglamonitor.vercel.app";
   if (!raw || typeof raw !== "string") return fallback;
   const trimmed = raw.trim();
   try {
@@ -269,7 +414,25 @@ function parseInlineMarkdownTokens(rawLine) {
  * ve güvenli Telegram HTML (`<b>`, `<i>`) olarak derler.
  */
 function renderTokensToTelegramHtml(tokens, maxVisibleChars, preferSentence = true) {
-  const fullPlain = tokens.map((t) => t.text).join("").replace(/\s+/g, " ").trim();
+  // Token metinlerini, düz metin konumlarını token'a geri eşleyecek şekilde normalleştir.
+  const plainChars = [];
+  for (let ti = 0; ti < tokens.length; ti += 1) {
+    const txt = tokens[ti].text;
+    for (let oi = 0; oi < txt.length; oi += 1) {
+      const ch = txt[oi];
+      if (/\s/.test(ch)) {
+        if (plainChars.length > 0 && plainChars[plainChars.length - 1].ch !== " ") {
+          plainChars.push({ ti, ch: " " });
+        }
+      } else {
+        plainChars.push({ ti, ch });
+      }
+    }
+  }
+  while (plainChars.length > 0 && plainChars[plainChars.length - 1].ch === " ") plainChars.pop();
+  while (plainChars.length > 0 && plainChars[0].ch === " ") plainChars.shift();
+
+  const fullPlain = plainChars.map((c) => c.ch).join("");
   if (!fullPlain) return { html: "", plainLength: 0, truncated: false };
 
   if (fullPlain.length <= maxVisibleChars) {
@@ -286,27 +449,38 @@ function renderTokensToTelegramHtml(tokens, maxVisibleChars, preferSentence = tr
     return { html, plainLength: fullPlain.length, truncated: false };
   }
 
-  // Sınırı aşıyorsa düz metni cümle/kelime sınırında kes ve kesilen uzunluk kadar tokenları koru
+  // Sınırı aşıyorsa düz metni cümle/kelime sınırında kes.
   const truncatedPlain = truncateAtBoundary(fullPlain, maxVisibleChars, { preferSentence });
   const hasEllipsis = truncatedPlain.endsWith("…");
-  const targetChars = hasEllipsis ? truncatedPlain.length - 1 : truncatedPlain.length;
+  const keepLen = hasEllipsis ? truncatedPlain.length - 1 : truncatedPlain.length;
 
-  let remaining = targetChars;
+  // Kesilen düz metni token bazında (bold/italic koruyarak) yeniden kur.
+  // Karakter sayımı yerine gerçek eşleme kullanılır; bu sayede kelime asla ortadan kesilmez.
   const parts = [];
-  for (const tok of tokens) {
-    if (remaining <= 0) break;
-    const chunk = tok.text.length <= remaining ? tok.text : tok.text.slice(0, remaining);
-    remaining -= chunk.length;
-    if (!chunk) continue;
-    const escaped = escapeTelegramHtml(chunk);
-    if (tok.style === "bold") parts.push(`<b>${escaped}</b>`);
-    else if (tok.style === "italic") parts.push(`<i>${escaped}</i>`);
+  let currentTi = -1;
+  let buffer = "";
+  const flush = () => {
+    if (currentTi === -1 || !buffer) return;
+    const escaped = escapeTelegramHtml(buffer);
+    const style = tokens[currentTi]?.style;
+    if (style === "bold") parts.push(`<b>${escaped}</b>`);
+    else if (style === "italic") parts.push(`<i>${escaped}</i>`);
     else parts.push(escaped);
+  };
+  for (let i = 0; i < keepLen && i < plainChars.length; i += 1) {
+    const c = plainChars[i];
+    if (c.ti !== currentTi) {
+      flush();
+      currentTi = c.ti;
+      buffer = c.ch;
+    } else {
+      buffer += c.ch;
+    }
   }
+  flush();
 
   let html = parts.join("").replace(/[ \t]{2,}/g, " ").trimEnd();
   if (hasEllipsis) {
-    // Kapanan etiketin hemen öncesindeki artık noktalama/boşluğu temizlemeden dışına ekle
     html = html.replace(/([\s,;:—–\-/(]+)(<\/(?:b|i)>)?$/g, "$2").trimEnd();
     html = `${html}…`;
   }
@@ -318,7 +492,7 @@ function renderTokensToTelegramHtml(tokens, maxVisibleChars, preferSentence = tr
  */
 export function stripMarkdownPlain(input) {
   if (!input || typeof input !== "string") return "";
-  return input
+  return decodeHtmlEntities(input)
     .replace(/```[\s\S]*?```/g, " ")
     .replace(/!\[([^\]]*)\]\([^)]*\)/g, "$1")
     .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
@@ -341,7 +515,7 @@ export function stripMarkdownPlain(input) {
 export function formatMarkdownToTelegramHtml(rawMarkdown, maxVisibleChars = SUMMARY_MAX_VISIBLE_LENGTH) {
   if (!rawMarkdown || typeof rawMarkdown !== "string") return "";
 
-  const normalized = rawMarkdown
+  const normalized = sanitizeTelemetryText(rawMarkdown)
     .replace(/\r\n?/g, "\n")
     .replace(/```[a-zA-Z0-9_-]*\n?/g, "")
     .replace(/```/g, "")
@@ -440,7 +614,7 @@ function cleanSourceLabel(rawSource, metadata) {
         continue;
       }
     }
-    return stripMarkdownPlain(trimmed).slice(0, 42);
+    return stripMarkdownPlain(sanitizeTelemetryText(trimmed)).slice(0, 42);
   }
   return "";
 }
@@ -482,7 +656,7 @@ function extractDistrictForAlert(alert, rawTitle, rawBody) {
 }
 
 function stripRedundantPrefixesFromTitle(rawTitle, district, sourceLabel) {
-  let title = stripMarkdownPlain(rawTitle);
+  let title = stripMarkdownPlain(sanitizeTelemetryText(rawTitle));
   let prev = "";
 
   // Kaynak ve köşeli ilçe öneklerini yinelemeli temizle (örn. "AFAD: [Bodrum] Bodrum: ...")
@@ -740,7 +914,7 @@ function buildCitizenMetricSummary(catKey, metrics) {
 }
 
 function sanitizeCitizenMonitorText(rawText) {
-  let text = stripMarkdownPlain(rawText);
+  let text = sanitizeTelemetryText(stripMarkdownPlain(rawText));
   if (!text) return "";
 
   // Cümle/madde sonlarındaki sıfır-sinyal ve dahili senkronizasyon eklerini buda
@@ -1033,6 +1207,19 @@ export function buildDailyDigestHtml({
       : formatTurkishDateHeader(now);
   const safeSiteUrl = sanitizePublicSiteUrl(siteUrl);
 
+  // 0. Tazelik koruması: 48 saatten eski (arşiv) kayıtlar bültene asla girmez
+  const freshAlerts = filterRowsByFreshness(
+    alerts,
+    ["created_at", "published_at", "detected_at", "occurred_at", "timestamp"],
+    now
+  );
+  const freshMonitorData = filterRowsByFreshness(monitorData, ["created_at", "updated_at"], now);
+  const freshAiSummaries = filterRowsByFreshness(
+    aiSummaries,
+    ["generated_at", "created_at", "date"],
+    now
+  );
+
   const lines = [
     `<b>📍 MUĞLA GÜNLÜK ŞEHİR BÜLTENİ</b>`,
     `<i>${escapeTelegramHtml(resolvedDateHeader)}</i>`,
@@ -1040,7 +1227,7 @@ export function buildDailyDigestHtml({
   ];
 
   // 1. Günün Özeti (ai_summaries — temiz Telegram HTML, ham Markdown ve yarım kelime yok)
-  const rawSummary = selectPrimaryAiSummary(aiSummaries);
+  const rawSummary = selectPrimaryAiSummary(freshAiSummaries);
   const formattedSummary = formatMarkdownToTelegramHtml(rawSummary, SUMMARY_MAX_VISIBLE_LENGTH);
   if (formattedSummary) {
     lines.push(`<b>🧭 Günün Özeti</b>`);
@@ -1049,7 +1236,7 @@ export function buildDailyDigestHtml({
   }
 
   // 2. Güncel Uyarılar (alert_events — tekilleştirilmiş, kaynak öneki temizlenmiş, ≤140 karakter)
-  const alertLines = formatAlertsForTelegram(alerts, 4);
+  const alertLines = formatAlertsForTelegram(freshAlerts, 4);
   lines.push(`<b>🚨 Güncel Uyarılar (${alertLines.length})</b>`);
   if (alertLines.length > 0) {
     lines.push(...alertLines);
@@ -1059,7 +1246,7 @@ export function buildDailyDigestHtml({
   lines.push("");
 
   // 3. Sekme & İlçe Özetleri (monitor_data — vatandaş dostu, 0-sinyal & dahili senkronizasyon yok)
-  const monitorItems = extractCitizenMonitorItems(monitorData, 6);
+  const monitorItems = extractCitizenMonitorItems(freshMonitorData, 6);
   const sectorLines = monitorItems.map((item) => {
     const districtTag = item.district ? ` (${item.district})` : "";
     return `• <b>${escapeTelegramHtml(item.label)}${escapeTelegramHtml(districtTag)}:</b> ${escapeTelegramHtml(item.snippet)}`;

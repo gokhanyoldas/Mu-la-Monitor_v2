@@ -19,6 +19,7 @@ import crypto from "node:crypto";
 import {
   buildDailyDigestHtml,
   escapeTelegramHtml,
+  getFreshnessCutoffIso,
   getIstanbulDateKey,
 } from "../api/_lib/telegramDigestFormatter.mjs";
 import {
@@ -2276,6 +2277,8 @@ export async function fetchOpenSourceRssFallback(group, fetchImpl = globalThis.f
       const parsedDate = rawPubDate && !Number.isNaN(Date.parse(rawPubDate))
         ? new Date(rawPubDate).toISOString()
         : now.toISOString();
+      // 24–48 saat tazelik sınırı: eski/arşiv RSS haberleri günlük bültene girmesin
+      if (Date.parse(parsedDate) < Date.parse(getFreshnessCutoffIso(now))) continue;
       items.push({
         id: `rss-${deterministicUuid("rss_item", rawTitle).slice(0, 12)}`,
         platform: "rss_fallback",
@@ -2922,13 +2925,16 @@ export function buildBridgeTablePayloads({
           .join(", ")
       : group.districts.join(", ");
 
+  const urgentAlertTotal = derivedAlertRows.length + (findings?.alerts?.length ?? 0);
   const dailySummaryText = [
-    `Muğla Monitör ${dateOnly} Günlük Özeti (Grup ${group.id} — ${group.districts.join(", ")}):`,
+    `Muğla Monitör ${dateOnly} Günlük Özeti (${group.districts.join(", ")} bölgesi):`,
     `${signals.totalPostsAnalyzed} güncel haber/sosyal gönderi analiz edildi; en yoğun ilçeler: ${topDistrictLabel}.`,
     `Ekonomi: ${ecoBudgetTotal} Milyar ₺ yerel yönetim bütçesi (${ecoBudgetYear}).`,
     `Çevre: ${OFFICIAL_MUGLA_DAMS_SEED.length} resmi baraj izleniyor${avgDamOccupancy !== null ? ` (ort. %${avgDamOccupancy})` : ""}.`,
-    `Protokol: Muğla Valisi ${activeGovernor} ve ${protocolMemberRows.length} protokol kaydı senkronize edildi.`,
-    `Acil uyarılar: ${derivedAlertRows.length + (findings?.alerts?.length ?? 0)} kayıt işlendi.`,
+    `Protokol: Muğla Valisi ${activeGovernor} ve ${protocolMemberRows.length} protokol kaydı doğrulandı.`,
+    urgentAlertTotal > 0
+      ? `Acil uyarılar: bugün ${urgentAlertTotal} güncel uyarı yayınlandı.`
+      : "Acil uyarılar: bugün için güncel uyarı bulunmuyor.",
   ].join(" ");
 
   const pulseSummaryText = [
@@ -3037,21 +3043,30 @@ export async function sendDailyTelegramDigestFromAgent({
       // Cache kontrolü başarısız olsa bile gönderim denenebilir
     }
 
+    // 24–48 saat tazelik sınırı: eski/arşiv kayıtlar günlük bültene girmesin
+    const freshnessCutoff = getFreshnessCutoffIso(now);
+
     const [monitorRes, alertRes, protocolRes, summaryRes] = await Promise.all([
       supabase
         .select(
           "monitor_data",
-          "select=source,district_name,content,sentiment,category,created_at&order=created_at.desc&limit=30"
+          `select=source,district_name,content,sentiment,category,created_at&order=created_at.desc&created_at=gte.${freshnessCutoff}&limit=30`
         )
         .catch(() => ({ data: [] })),
       supabase
-        .select("alert_events", "select=*&order=created_at.desc&limit=15")
+        .select(
+          "alert_events",
+          `select=*&order=created_at.desc&created_at=gte.${freshnessCutoff}&limit=15`
+        )
         .catch(() => ({ data: [] })),
       supabase
         .select("protocol_members", "select=*&order=updated_at.desc&limit=500")
         .catch(() => ({ data: [] })),
       supabase
-        .select("ai_summaries", "select=*&order=date.desc&limit=5")
+        .select(
+          "ai_summaries",
+          `select=*&order=date.desc&generated_at=gte.${freshnessCutoff}&limit=5`
+        )
         .catch(() => ({ data: [] })),
     ]);
 
@@ -3408,9 +3423,11 @@ export async function runAutonomousAgent(options = {}) {
   let recentSocialPosts = [];
   let existingUrls = [];
   try {
+    // 24–48 saat tazelik sınırı: yalnızca güncel haber/sosyal gönderiler işlenir
+    const socialFreshnessCutoff = getFreshnessCutoffIso(now);
     const { data, error } = await supabase.select(
       "social_posts",
-      "select=id,platform,author,content,sentiment,region,url,keywords_matched,raw_metadata,published_at,collected_at&order=collected_at.desc&limit=200"
+      `select=id,platform,author,content,sentiment,region,url,keywords_matched,raw_metadata,published_at,collected_at&order=collected_at.desc&or=(published_at.gte.${socialFreshnessCutoff},collected_at.gte.${socialFreshnessCutoff})&limit=200`
     );
     if (error) {
       recordStepError("social_posts okuma", error, "social_posts");

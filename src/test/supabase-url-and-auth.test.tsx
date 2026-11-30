@@ -118,8 +118,8 @@ describe("normalizeSupabaseUrl & Supabase Auth Güvenliği", () => {
   });
 
   it("emailRedirectTo için yalnızca temiz origin üretir ve alt yolları atar", () => {
-    expect(getSafeEmailRedirectOrigin("https://mugla-monitor.vercel.app/auth/callback?x=1")).toBe(
-      "https://mugla-monitor.vercel.app"
+    expect(getSafeEmailRedirectOrigin("https://muglamonitor.vercel.app/auth/callback?x=1")).toBe(
+      "https://muglamonitor.vercel.app"
     );
     expect(getSafeEmailRedirectOrigin("http://localhost:3000/")).toBe("http://localhost:3000");
     expect(getSafeEmailRedirectOrigin("null")).toBeUndefined();

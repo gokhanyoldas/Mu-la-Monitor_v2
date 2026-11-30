@@ -18,8 +18,10 @@ import {
   escapeTelegramHtml,
   extractCitizenMonitorItems,
   extractStructuredAlerts,
+  filterRowsByFreshness,
   formatMarkdownToTelegramHtml,
   formatTurkishDateHeader,
+  getFreshnessCutoffIso,
   getIstanbulDateKey,
   resolveActiveMuglaProtocol,
   sanitizePublicSiteUrl,
@@ -218,16 +220,29 @@ export function buildNewsletterEmailContent({
   const safeSiteUrl = sanitizePublicSiteUrl(siteUrl);
   const unsubscribeUrl = buildUnsubscribeUrl(safeSiteUrl, unsubscribeToken);
 
+  // Tazelik koruması: 48 saatten eski (arşiv) kayıtlar e-posta bültenine asla girmez
+  const freshAlerts = filterRowsByFreshness(
+    alerts,
+    ["created_at", "published_at", "detected_at", "occurred_at", "timestamp"],
+    now
+  );
+  const freshMonitorData = filterRowsByFreshness(monitorData, ["created_at", "updated_at"], now);
+  const freshAiSummaries = filterRowsByFreshness(
+    aiSummaries,
+    ["generated_at", "created_at", "date"],
+    now
+  );
+
   const selectedDistricts = Array.isArray(subscriberDistricts)
     ? subscriberDistricts.map((d) => String(d || "").trim()).filter(Boolean)
     : [];
   const selectedDistrictSet = new Set(selectedDistricts.map(normalizeDistrictKey));
   const hasSelectedDistricts = selectedDistrictSet.size > 0;
 
-  const rawSummary = selectPrimaryAiSummary(aiSummaries);
+  const rawSummary = selectPrimaryAiSummary(freshAiSummaries);
   const summaryRendered = renderSummaryBlocksForEmail(rawSummary);
 
-  const allAlerts = extractStructuredAlerts(alerts, 6);
+  const allAlerts = extractStructuredAlerts(freshAlerts, 6);
   // Seçili ilçelere ait uyarıları üst sıraya al ama tam Muğla görünümünü koru
   const sortedAlerts = hasSelectedDistricts
     ? [
@@ -236,7 +251,7 @@ export function buildNewsletterEmailContent({
       ]
     : allAlerts;
 
-  const monitorItems = extractCitizenMonitorItems(monitorData, 6);
+  const monitorItems = extractCitizenMonitorItems(freshMonitorData, 6);
   const { activeMembers, governor, mayor } = resolveActiveMuglaProtocol(protocolMembers);
 
   const scopeLabel = hasSelectedDistricts
@@ -814,19 +829,26 @@ export async function dispatchDailyNewsletterDigest({
       };
     }
 
-    // 3. Güncel bülten verilerini Supabase'den topla
+    // 3. Güncel bülten verilerini Supabase'den topla (yalnızca son 48 saat içindeki taze kayıtlar)
+    const freshnessCutoff = getFreshnessCutoffIso(now);
     const [monitorRes, alertRes, protocolRes, summaryRes] = await Promise.all([
       selectTable(
         "monitor_data",
-        "select=source,district_name,content,sentiment,category,created_at&order=created_at.desc&limit=30"
+        `select=source,district_name,content,sentiment,category,created_at&created_at=gte.${freshnessCutoff}&order=created_at.desc&limit=30`
       ).catch(() => ({ data: [] })),
-      selectTable("alert_events", "select=*&order=created_at.desc&limit=15").catch(() => ({
+      selectTable(
+        "alert_events",
+        `select=*&created_at=gte.${freshnessCutoff}&order=created_at.desc&limit=15`
+      ).catch(() => ({
         data: [],
       })),
       selectTable("protocol_members", "select=*&order=updated_at.desc&limit=500").catch(() => ({
         data: [],
       })),
-      selectTable("ai_summaries", "select=*&order=date.desc&limit=5").catch(() => ({ data: [] })),
+      selectTable(
+        "ai_summaries",
+        `select=*&generated_at=gte.${freshnessCutoff}&order=date.desc&limit=5`
+      ).catch(() => ({ data: [] })),
     ]);
 
     const monitorData =

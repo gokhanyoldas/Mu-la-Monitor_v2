@@ -47,10 +47,10 @@ describe("Merkezi ENV Yapılandırması (Vite + Vercel + AI Studio)", () => {
 
   it("APP_URL ve VITE_APP_URL değişkenlerini birleştirir", () => {
     vi.stubEnv("VITE_APP_URL", "");
-    vi.stubEnv("APP_URL", "https://mugla-monitor.vercel.app");
+    vi.stubEnv("APP_URL", "https://muglamonitor.vercel.app");
 
-    expect(ENV.VITE_APP_URL).toBe("https://mugla-monitor.vercel.app");
-    expect(getAppUrl()).toBe("https://mugla-monitor.vercel.app");
+    expect(ENV.VITE_APP_URL).toBe("https://muglamonitor.vercel.app");
+    expect(getAppUrl()).toBe("https://muglamonitor.vercel.app");
   });
 
   it("eksik anahtarlarda çökmez, güvenli fallback ve açıklayıcı uyarılar üretir", () => {

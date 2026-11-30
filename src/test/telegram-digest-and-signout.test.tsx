@@ -17,7 +17,13 @@ import {
   truncateAtBoundary,
   formatAlertsForTelegram,
   resolveActiveMuglaProtocol,
+  decodeHtmlEntities,
+  sanitizeTelemetryText,
+  sanitizePublicSiteUrl,
+  filterRowsByFreshness,
+  getFreshnessCutoffIso,
 } from "../../api/_lib/telegramDigestFormatter.mjs";
+import { buildUnsubscribeUrl } from "../../api/_lib/newsletterMailer.mjs";
 import { DashboardHeader, resolveTelegramChannelUrl } from "@/components/dashboard/DashboardHeader";
 
 const mockAuthState = vi.hoisted(() => ({
@@ -554,3 +560,124 @@ describe("Üst Bar Çıkış Yap & Telegram Bülteni Bağlantısı", () => {
     expect(screen.getByTestId("header-telegram-link")).toBeInTheDocument();
   });
 });
+
+describe("Günlük Bülten Veri Tazeliği, URL ve Biçimlendirme Düzeltmeleri", () => {
+  it("1) Kanonik canlı URL yalnızca tire olmadan (https://muglamonitor.vercel.app) üretilir", () => {
+    expect(sanitizePublicSiteUrl(undefined)).toBe("https://muglamonitor.vercel.app");
+    expect(sanitizePublicSiteUrl("")).toBe("https://muglamonitor.vercel.app");
+    expect(sanitizePublicSiteUrl("mugla-monitor.vercel.app")).toBe(
+      "https://muglamonitor.vercel.app"
+    );
+
+    // E-posta KVKK/İYS çıkış bağlantısı da tire olmadan üretilmeli
+    expect(buildUnsubscribeUrl(undefined, "tok-123")).toBe(
+      "https://muglamonitor.vercel.app/?newsletter_unsubscribe=tok-123"
+    );
+
+    // siteUrl verilmese bile bülten footer'ı canlı kanonik adrese gitmeli
+    const html = buildDailyDigestHtml({ dateHeader: "30 Kasım 2026 Pazartesi", alerts: [] });
+    expect(html).toContain("https://muglamonitor.vercel.app");
+    expect(html).not.toContain("mugla-monitor.vercel.app");
+  });
+
+  it("2) 48 saatten eski arşiv uyarıları Güncel Uyarılar ve Günün Özeti'ne sızmaz", () => {
+    const now = new Date("2026-11-30T07:00:00Z");
+    const cutoff = getFreshnessCutoffIso(now);
+    expect(cutoff).toBe("2026-11-28T07:00:00.000Z");
+
+    const rows = [
+      { title: "Güncel uyarı", created_at: "2026-11-30T05:00:00Z" },
+      { title: "Yaz yangını arşivi", created_at: "2026-07-15T09:00:00Z" },
+    ];
+    const fresh = filterRowsByFreshness(rows, ["created_at", "published_at"], now);
+    expect(fresh.map((r) => r.title)).toEqual(["Güncel uyarı"]);
+
+    const html = buildDailyDigestHtml({
+      dateHeader: "30 Kasım 2026 Pazartesi",
+      now,
+      alerts: [
+        { severity: "high", title: "Yaz yangını: Bodrum ormanlık alanda yangın", created_at: "2026-07-15T09:00:00Z" },
+        { severity: "critical", title: "Datça açıklarında fırtına uyarısı", created_at: "2026-11-30T05:00:00Z" },
+      ],
+      aiSummaries: [
+        { type: "daily", summary: "Yaz aylarında orman yangınları yaşandı.", generated_at: "2026-07-20T09:00:00Z" },
+      ],
+    });
+
+    expect(html).not.toContain("Yaz yangını");
+    expect(html).not.toContain("orman yangınları");
+    expect(html).toContain("fırtına uyarısı");
+    expect(html).toContain("Güncel Uyarılar (1)");
+  });
+
+  it("3) HTML varlıkları (&nbsp;, &amp;, &quot;, &#39;) kaçışlamadan önce temiz karakterlere çözülür", () => {
+    expect(decodeHtmlEntities("a&nbsp;b&nbsp;&nbsp;c")).toBe("a b  c");
+    expect(decodeHtmlEntities("Tom &amp; Jerry &#39;ok&#39;")).toBe("Tom & Jerry 'ok'");
+
+    // Ham &nbsp; asla nihai çıktıda görünmemeli
+    expect(escapeTelegramHtml("Kesinti&nbsp;&nbsp;yaşandı")).not.toContain("&nbsp;");
+    expect(escapeTelegramHtml("Kesinti&nbsp;&nbsp;yaşandı")).toContain("Kesinti");
+
+    const html = buildDailyDigestHtml({
+      dateHeader: "30 Kasım 2026 Pazartesi",
+      aiSummaries: [{ type: "daily", summary: "Muğla&nbsp;&nbsp;genelinde &amp; sakin bir gün." }],
+    });
+    expect(html).not.toContain("&nbsp;");
+    expect(html).toContain("Muğla genelinde &amp; sakin bir gün.");
+  });
+
+  it("4) Dahili telemetri jargonu (fire_disaster, tourism, Spike Scanner, baseline, kayıt işlendi) vatandaş diline çevrilir", () => {
+    const cleaned = sanitizeTelemetryText(
+      "fire_disaster: 3 olay (baseline ~0.3/sa, ×4.0 artış) ve tourism verisi Spike Scanner tarafından 0 kayıt işlendi."
+    );
+    expect(cleaned).not.toMatch(/fire_disaster|tourism|spike scanner|baseline|kayıt işlendi/i);
+    expect(cleaned).toContain("Yangın/Afet");
+    expect(cleaned).toContain("Turizm");
+    expect(cleaned).toContain("Şehir Nabzı");
+
+    const html = buildDailyDigestHtml({
+      dateHeader: "30 Kasım 2026 Pazartesi",
+      aiSummaries: [
+        {
+          type: "daily",
+          summary: "Spike Scanner: fire_disaster kategorisinde baseline ~0.3/sa sapma. Acil uyarılar: 0 kayıt işlendi.",
+        },
+      ],
+      alerts: [
+        { severity: "medium", title: "tourism kategorisinde 0 kayıt işlendi", description: "" },
+      ],
+    });
+    expect(html).not.toMatch(/fire_disaster|Spike Scanner|baseline|kayıt işlendi/i);
+    expect(html).not.toContain("tourism");
+  });
+
+  it("5) Metin kesme daima tam kelime/cümle sınırında olur; asla kelime ortasından kesilmez", () => {
+    const assertBoundaryCut = (original: string, cut: string) => {
+      const hadEllipsis = cut.endsWith("…");
+      const core = hadEllipsis ? cut.slice(0, -1) : cut;
+      expect(original.startsWith(core)).toBe(true);
+      if (hadEllipsis) {
+        const nextChar = original[core.length];
+        expect(nextChar === undefined || /[\s,.;:!?()[\]—–\-/]/.test(nextChar)).toBe(true);
+      }
+      expect(cut.endsWith(" Bod")).toBe(false);
+    };
+
+    const text =
+      "Trafik yoğunluğu sabah saatleri itibariyle Bodrum ilçesinde artış gösterdi ve ekipler yönlendirme yaptı.";
+    for (const len of [28, 33, 40, 47, 52]) {
+      assertBoundaryCut(text, truncateAtBoundary(text, len, { preferSentence: false }));
+      assertBoundaryCut(text, truncateAtBoundary(text, len, { preferSentence: true }));
+    }
+
+    // Uzun uyarı başlığı da tam kelimede kesilmeli (yarım "...itibariyle Bod" yasak)
+    const longTitle =
+      "Trafik yoğunluğu sabah saatleri itibariyle Bodrum ilçesinde artış gösterdi ve ekipler yönlendirme yaptı";
+    const [alertLine] = formatAlertsForTelegram([{ severity: "high", district: "Bodrum", title: longTitle }]);
+    const visible = alertLine.replace(/<[^>]+>/g, "");
+    expect(visible.length).toBeLessThanOrEqual(140);
+    expect(visible).not.toMatch(/Bod(…|\s*$)/);
+    expect(visible.endsWith("Bod…")).toBe(false);
+  });
+});
+
