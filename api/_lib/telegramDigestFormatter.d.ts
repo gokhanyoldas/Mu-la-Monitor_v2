@@ -72,6 +72,18 @@ export declare const VERIFIED_ACTIVE_MUGLA_GOVERNOR: { isim: string; unvan: stri
 export declare function getIstanbulDateKey(now?: Date): string;
 export declare function formatTurkishDateHeader(now?: Date): string;
 export declare function escapeTelegramHtml(input: unknown): string;
+export declare function decodeHtmlEntities(input: unknown): string;
+export declare function sanitizeTelemetryText(input: unknown): string;
+export declare function getFreshnessCutoffIso(now?: Date, hours?: number): string;
+export declare function filterRowsByFreshness<T>(
+  rows: T[] | undefined,
+  fields: string[],
+  now?: Date,
+  hours?: number
+): T[];
+export declare function isSuppressedInternalAlert(
+  alert: AlertEventRow | Record<string, unknown> | null | undefined
+): boolean;
 export declare function sanitizePublicSiteUrl(raw?: string): string;
 export declare function truncateAtBoundary(
   rawText: string,

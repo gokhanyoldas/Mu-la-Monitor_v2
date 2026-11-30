@@ -108,7 +108,44 @@ const TELEMETRY_LABEL_RULES = [
   [/\b×\s*[\d.,]+\s*artış\b/gi, ""],
   [/\b\d+\s+(?:kayıt|sinyal)\s+işlendi\b/gi, ""],
   [/\bkayıt\s+işlendi\b/gi, ""],
+  // Duygu ortalaması ve boş sektör sayımı dökümleri (editoryal olarak yasak):
+  // "-0.08 ortalama duygu", "215 yerel gündem başlığı incelendi", "7 çevre gündemi",
+  // "12 ulaşım gelişmesi", "440 protokol kaydı", "Olumlu 5 / Olumsuz 2 / Nötr 9"
+  [/-?\b\d+[.,]\d+\s+ortalama\s+duygu\b/gi, ""],
+  [/\bortalama\s+duygu\s*[:=]?\s*-?\d+[.,]\d+\b/gi, ""],
+  [
+    /\b\d+\s+(?:yerel\s+gündem\s+başlığı|çevre\s+gündemi|ulaşım\s+gelişmesi|protokol\s+(?:kaydı|üyesi)|güvenlik\s+gelişmesi|ekonomi\s+(?:gelişmesi|sinyali)|turizm\s+sinyali)(?:\s+(?:incelendi|işlendi|doğrulandı))?/gi,
+    "",
+  ],
+  [/\bson\s+\d+\s+(?:sosyal\/?basın\s+gönderisi|haber(?:ler)?)\s+analiz\s+edildi\b/gi, ""],
+  [
+    /\b\d+\s+güncel\s+(?:haber\/?sosyal\s+gönderi|haber|başlık)(?:\s+(?:analiz\s+edildi|incelendi|işlendi))?/gi,
+    "",
+  ],
+  [/\bolumlu\s+\d+\s*\/\s*olumsuz\s+\d+\s*\/\s*n[oö]tr\s+\d+\b/gi, ""],
 ];
+
+// Vatandaşa ASLA gösterilmemesi gereken dahili tarayıcı (spike-scanner) telemetri uyarıları.
+// Bunlar sistem hacim sıçraması bildirimleridir: "Ani yoğunluk sıçraması", "Şehir Nabzı",
+// "Son 1 saatte N gönderi (baseline ..., ×X artış)" gibi başlık/gövde metinleri taşırlar.
+const SPIKE_SCANNER_TELEMETRY_RE =
+  /(?:ani\s+yo[gğ]unluk\s+s[iı][cç]ramas[iı])|(?:[şs]ehir\s+nabz[iı])|(?:son\s+\d+\s+saatte\s+\d+\s+g[oö]nderi)|(?:baseline\s*~?\s*[\d.,]+)|(?:[×x]\s*[\d.,]+\s*art[ıi][şs])/i;
+const SPIKE_SCANNER_SOURCE_RE = /\bspike[ _-]?scan(?:ner)?\b/i;
+
+/**
+ * Dahili telemetri kaynaklı (spike-scanner / hacim sıçraması) bir uyarıyı tespit eder.
+ * Bu kayıtlar vatandaş bültenine (Telegram + E-Posta) asla girmemelidir.
+ */
+export function isSuppressedInternalAlert(alert) {
+  if (!alert || typeof alert !== "object") return false;
+  const source = String(alert.source || "").trim();
+  if (source && SPIKE_SCANNER_SOURCE_RE.test(source)) return true;
+  const haystack = [alert.title, alert.description, alert.summary, alert.body, alert.message]
+    .filter((value) => typeof value === "string" && value.trim())
+    .join(" ");
+  if (!haystack) return false;
+  return SPIKE_SCANNER_TELEMETRY_RE.test(haystack);
+}
 
 // Telegram/HTML çıktısında ham görünmemesi gereken yaygın HTML varlıkları (entity).
 const NAMED_HTML_ENTITIES = {
@@ -209,6 +246,8 @@ export function sanitizeTelemetryText(input) {
     text = text.replace(pattern, replacement);
   }
   return text
+    // Sayım dökümü silindikten sonra artakalan boş etiketleri ("Çevre:", "Ulaşım:") temizle
+    .replace(/\b(?:ekonomi|çevre|turizm|ulaşım|sosyal|güvenlik|protokol|genel)\s*:\s*(?=[.,;!?]|$)/gi, "")
     .replace(/\s{2,}/g, " ")
     .replace(/\s+([.,;:!?])/g, "$1")
     .replace(/\(\s*[,;]?\s*\)/g, "")
@@ -235,7 +274,11 @@ export function getFreshnessCutoffIso(now = new Date(), hours = DIGEST_FRESHNESS
 
 function readRowFreshnessMs(row, fields) {
   for (const field of fields) {
-    const raw = row?.[field];
+    // `metadata.published_at` gibi iç içe alanları da destekle: haber kaynağının
+    // gerçek yayın tarihi, ingest anındaki `created_at`'ten önce değerlendirilmelidir.
+    const raw = field.startsWith("metadata.")
+      ? row?.metadata?.[field.slice("metadata.".length)]
+      : row?.[field];
     if (!raw) continue;
     const value = String(raw).trim();
     if (!value) continue;
@@ -735,6 +778,8 @@ export function extractStructuredAlerts(alerts, maxAlerts = 4) {
   const items = [];
 
   for (const alert of list) {
+    // Dahili spike-scanner / hacim sıçraması telemetrisi vatandaşa asla gösterilmez.
+    if (isSuppressedInternalAlert(alert)) continue;
     if (typeof alert?.title !== "string" || !alert.title.trim()) continue;
 
     const rawTitle = alert.title.trim();
@@ -808,6 +853,12 @@ export function formatAlertsForTelegram(alerts, maxAlerts = 4) {
   });
 }
 
+/**
+ * Bir sekmenin `metrics` nesnesinden YALNIZCA somut, doğrulanmış ve eyleme dönük
+ * vatandaş bilgisini üretir. Analitik/dahili sayımlar (`N gündemi`, `N gelişmesi`,
+ * `N başlık incelendi`, duygu ortalaması, sıçrama çarpanı) KESİNLİKLE gösterilmez;
+ * gerçek doğrulanmış bilgi yoksa ilgili sekme bültenden tamamen çıkarılır ("" döner).
+ */
 function buildCitizenMetricSummary(catKey, metrics) {
   if (!metrics || typeof metrics !== "object") return "";
 
@@ -820,32 +871,23 @@ function buildCitizenMetricSummary(catKey, metrics) {
   if (catKey === "ekonomi") {
     const totalBn = num(metrics.combinedTotalBillionTry);
     const year = num(metrics.budgetYear);
-    const mentions = num(metrics.socialMentions) ?? 0;
-    const parts = [];
     if (totalBn && totalBn > 0) {
-      parts.push(`Yerel yönetim bütçesi ${totalBn} Milyar ₺${year ? ` (${year})` : ""}`);
+      return `Yerel yönetim bütçesi ${totalBn} Milyar ₺${year ? ` (${year})` : ""}`;
     }
-    if (mentions > 0) {
-      parts.push(`${mentions} güncel ekonomi gelişmesi`);
-    }
-    return parts.join(" · ");
+    return "";
   }
 
   if (catKey === "cevre") {
     const avgOcc = num(metrics.avgOccupancyPct);
     const verifiedCount = num(metrics.verifiedDamCount) ?? 0;
     const damCount = num(metrics.damCount) ?? 0;
-    const mentions = num(metrics.socialMentions) ?? 0;
-    const parts = [];
     if (avgOcc !== null && verifiedCount > 0) {
-      parts.push(`Baraj doluluğu ort. %${avgOcc} (${verifiedCount}/${damCount || verifiedCount} baraj)`);
-    } else if (verifiedCount > 0) {
-      parts.push(`${verifiedCount} barajda güncel ölçüm paylaşıldı`);
+      return `Baraj doluluğu ort. %${avgOcc} (${verifiedCount}/${damCount || verifiedCount} baraj)`;
     }
-    if (mentions > 0) {
-      parts.push(`${mentions} çevre gündemi`);
+    if (verifiedCount > 0) {
+      return `${verifiedCount} barajda güncel ölçüm paylaşıldı`;
     }
-    return parts.join(" · ");
+    return "";
   }
 
   if (catKey === "turizm") {
@@ -858,41 +900,17 @@ function buildCitizenMetricSummary(catKey, metrics) {
       typeof metrics.airportPassengers === "string" && metrics.airportPassengers.trim()
         ? metrics.airportPassengers.trim()
         : "";
-    const headlinesCount = num(metrics.headlinesCount) ?? 0;
-    const mentions = num(metrics.socialMentions) ?? 0;
     const parts = [];
     if (occ !== null) parts.push(`Otel doluluğu %${occ}`);
     if (tourists) parts.push(`Turist: ${tourists}`);
     if (passengers) parts.push(`Havalimanı yolcu: ${passengers}`);
-    if (headlinesCount > 0) parts.push(`${headlinesCount} güncel başlık`);
-    else if (mentions > 0) parts.push(`${mentions} güncel turizm haberi`);
     return parts.join(" · ");
   }
 
   if (catKey === "ulasim") {
     const incidents = num(metrics.activeIncidentsCount) ?? 0;
-    const mentions = num(metrics.socialMentions) ?? 0;
-    const parts = [];
-    if (incidents > 0) parts.push(`${incidents} aktif yol ve altyapı bildirimi`);
-    if (mentions > 0) parts.push(`${mentions} ulaşım gelişmesi`);
-    return parts.join(" · ");
-  }
-
-  if (catKey === "sosyal") {
-    const analyzed = num(metrics.postsAnalyzed) ?? 0;
-    if (analyzed <= 0) return "";
-    const pos = num(metrics.positiveCount) ?? 0;
-    const neg = num(metrics.negativeCount) ?? 0;
-    return `${analyzed} yerel haber ve paylaşım incelendi (Olumlu: ${pos}, Olumsuz: ${neg})`;
-  }
-
-  if (catKey === "guvenlik") {
-    const events = num(metrics.eventsCount) ?? 0;
-    const urgent = num(metrics.urgentAlertsCount) ?? 0;
-    const parts = [];
-    if (events > 0) parts.push(`${events} güvenlik gelişmesi`);
-    if (urgent > 0) parts.push(`${urgent} acil uyarı`);
-    return parts.join(" · ");
+    if (incidents > 0) return `Yol ve altyapıda ${incidents} aktif bildirim`;
+    return "";
   }
 
   if (catKey === "enerji") {
@@ -902,18 +920,12 @@ function buildCitizenMetricSummary(catKey, metrics) {
       typeof metrics.provider === "string" && metrics.provider.trim()
         ? metrics.provider.trim()
         : "ADM Elektrik";
-    return `${provider}: ${outages} güncel kesinti bildirimi`;
+    return `${provider}: ${outages} aktif kesinti`;
   }
 
-  if (catKey === "genel") {
-    const posts = num(metrics.socialPostsAnalyzed) ?? 0;
-    const alertsCount = num(metrics.activeAlertCount) ?? 0;
-    const parts = [];
-    if (posts > 0) parts.push(`${posts} yerel gündem başlığı incelendi`);
-    if (alertsCount > 0) parts.push(`${alertsCount} aktif uyarı takipte`);
-    return parts.join(" · ");
-  }
-
+  // `sosyal`, `guvenlik`, `genel` gibi sekmeler yalnızca analitik sayım/duygu ortalaması
+  // taşır; bunlar Günün Özeti ve Güncel Uyarılar bölümlerinde zaten işlenir. Ham sayım
+  // dökümü olarak bültene eklenmez.
   return "";
 }
 
@@ -1212,10 +1224,19 @@ export function buildDailyDigestHtml({
   const safeSiteUrl = sanitizePublicSiteUrl(siteUrl);
 
   // Veri tazeliği: yalnızca son 48 saat içindeki kayıtlar bültene girer.
-  // Aylar önceki arşiv uyarıları (örn. yaz yangını haberleri) Günün Özeti ve Güncel Uyarılar'dan elenir.
+  // Uyarılarda önce olayın GERÇEK yayın/olay tarihi (metadata.published_at, published_at,
+  // occurred_at) değerlendirilir; böylece aylar önce yayınlanıp yeni ingest edilen arşiv
+  // haberleri (örn. yaz yangını) `created_at` tazeliğine rağmen elenir.
   const freshAlerts = filterRowsByFreshness(
     alerts,
-    ["created_at", "published_at", "detected_at", "occurred_at", "timestamp"],
+    [
+      "metadata.published_at",
+      "published_at",
+      "occurred_at",
+      "detected_at",
+      "created_at",
+      "timestamp",
+    ],
     now
   );
   const freshMonitorData = filterRowsByFreshness(monitorData, ["created_at", "updated_at"], now);
@@ -1246,7 +1267,8 @@ export function buildDailyDigestHtml({
   }
   lines.push("");
 
-  // 3. Sekme & İlçe Özetleri (monitor_data — vatandaş dostu, 0-sinyal & dahili senkronizasyon yok)
+  // 3. Öne Çıkan Şehir Gelişmeleri (monitor_data — vatandaş dostu, 0-sinyal & dahili senkronizasyon yok,
+  //    boş sektör sayımı yerine yalnızca gerçek doğrulanmış 1 satırlık başlıklar)
   const monitorItems = extractCitizenMonitorItems(freshMonitorData, 6);
   const sectorLines = monitorItems.map((item) => {
     const districtTag = item.district ? ` (${item.district})` : "";
@@ -1254,7 +1276,7 @@ export function buildDailyDigestHtml({
   });
 
   if (sectorLines.length > 0) {
-    lines.push(`<b>📊 Sekme &amp; İlçe Özetleri</b>`);
+    lines.push(`<b>🏙️ Öne Çıkan Şehir Gelişmeleri</b>`);
     lines.push(...sectorLines);
     lines.push("");
   }
