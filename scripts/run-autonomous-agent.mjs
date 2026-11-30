@@ -379,6 +379,32 @@ export function isValidExternalSourceUrl(uri) {
  */
 export function normalizeAgentFindings(rawJson, group, groundingChunks = [], options = {}) {
   const allowUnverified = Boolean(options?.allowDryRun);
+  const nowDate = options?.now instanceof Date ? options.now : new Date();
+  // Vatandaş bültenine giren her haber/uyarı için 48 saatlik tazelik eşiği.
+  const publicationCutoffMs = Date.parse(getFreshnessCutoffIso(nowDate));
+
+  /**
+   * Haberin GERÇEK yayın zamanını (`pubDate` / `isoDate` / `published_at` / `published_date`)
+   * katı biçimde çözer. `created_at` (ingest anı) ASLA bu kararın yerine geçmez.
+   */
+  const parsePublicationDate = (item) => {
+    const candidates = [
+      item?.pubDate,
+      item?.published_at,
+      item?.published_date,
+      item?.isoDate,
+      item?.publishedAt,
+      item?.date,
+    ];
+    for (const cand of candidates) {
+      if (typeof cand !== "string" || !cand.trim()) continue;
+      const ms = Date.parse(cand.trim());
+      if (Number.isFinite(ms)) return { iso: new Date(ms).toISOString(), ms };
+    }
+    return null;
+  };
+  const isStalePublication = (publication) =>
+    publication !== null && publication.ms < publicationCutoffMs;
 
   const fallbackUrls = groundingChunks
     .map((chunk) => chunk?.web?.uri)
@@ -404,6 +430,12 @@ export function normalizeAgentFindings(rawJson, group, groundingChunks = [], opt
       const summary = typeof item?.summary === "string" ? item.summary.trim() : "";
       const content = [title, summary].filter(Boolean).join(" — ").slice(0, 1200);
       if (!content || content.length < 12) return null;
+
+      // Kök neden düzeltmesi: yalnızca haberin GERÇEK yayın tarihi (pubDate/isoDate/
+      // published_at/published_date) 48 saatten eskiyse kaydı özet üretmeden ÖNCE at.
+      // `created_at`/ingest anı asla tazelik gerekçesi sayılmaz.
+      const publication = parsePublicationDate(item);
+      if (isStalePublication(publication)) return null;
 
       const district = normalizeDistrict(item?.district) || defaultDistrict;
       const category = VALID_CATEGORIES.has(item?.category) ? item.category : "genel";
@@ -437,6 +469,8 @@ export function normalizeAgentFindings(rawJson, group, groundingChunks = [], opt
         url,
         sourceName,
         keywords,
+        // Supabase'e yazılacak gerçek yayın tarihi (`nowIso` ile ezilmez).
+        publishedAt: publication ? publication.iso : null,
       };
     })
     .filter(Boolean)
@@ -448,6 +482,10 @@ export function normalizeAgentFindings(rawJson, group, groundingChunks = [], opt
       const title = typeof item?.title === "string" ? item.title.trim().slice(0, 200) : "";
       const body = typeof item?.body === "string" ? item.body.trim().slice(0, 800) : "";
       if (!title) return null;
+
+      // Olayın gerçek yayın/olay tarihi 48 saatten eskiyse uyarıyı hiçbir aşamada üretme.
+      const publication = parsePublicationDate(item);
+      if (isStalePublication(publication)) return null;
 
       const sourceUrl = isValidExternalSourceUrl(item?.source_url)
         ? item.source_url.trim()
@@ -463,7 +501,15 @@ export function normalizeAgentFindings(rawJson, group, groundingChunks = [], opt
           ? item.type.trim().slice(0, 50)
           : "field_intel";
 
-      return { title, body, district, severity, type, sourceUrl };
+      return {
+        title,
+        body,
+        district,
+        severity,
+        type,
+        sourceUrl,
+        publishedAt: publication ? publication.iso : null,
+      };
     })
     .filter(Boolean)
     .slice(0, 5);
@@ -943,7 +989,7 @@ export function buildSupabasePayloads({
         lon: coords.lon,
         source_name: post.sourceName,
       },
-      published_at: nowIso,
+      published_at: post.publishedAt || nowIso,
       collected_at: nowIso,
       analyzed_at: nowIso,
     });
@@ -1010,6 +1056,8 @@ export function buildSupabasePayloads({
         verified: Boolean(verifiedAlertUrl),
         grounding_urls: validGroundingUrls,
         collected_at: nowIso,
+        // Gerçek olay/yayın tarihi: bülten tazelik filtresi `created_at` yerine bunu kullanır.
+        ...(alert.publishedAt ? { published_at: alert.publishedAt } : {}),
       },
       created_at: nowIso,
     });
@@ -1038,6 +1086,7 @@ export function buildSupabasePayloads({
           url: urgentPost.url,
           verified: isValidExternalSourceUrl(urgentPost.url),
           collected_at: nowIso,
+          ...(urgentPost.publishedAt ? { published_at: urgentPost.publishedAt } : {}),
         },
         created_at: nowIso,
       });
@@ -1185,9 +1234,13 @@ export function buildGroundingPrompt(group, now = new Date()) {
   );
 
   return [
-    `Sen Muğla Monitör v2 için çalışan 7/24 otonom saha istihbarat ajanısın. Aktif tarama dönemi: ${currentYear}/${nextYear}.`,
+    `Sen Muğla Monitör v2 için yazan kıdemli bir yerel yönetim ve şehir editörüsün. Muğla'da yaşayan vatandaş için sade, doğrulanmış ve eyleme dönük 1-2 cümlelik brifingler üretirsin. Aktif tarama dönemi: ${currentYear}/${nextYear}.`,
     `Görev: Google Arama (Search Grounding) kullanarak hem şu ilçelerdeki (${districtList}) güncel gelişmeleri hem de bu 6 saatlik dilime atanan sektörel topic-grounding konularını tara:`,
     ...topicLines,
+    `EDİTORYAL SES (zorunlu):`,
+    `- Her özet/kısa bilgi, "bu, Muğla'da yaşayan birini bugün etkiler mi?" sorusunu yanıtlayan net, sakin ve somut bir dille yazılmalıdır; sansasyon, abartı ve genel geçer dolgu cümlesi kullanma.`,
+    `- İçeriği gerçek etki alanına göre ayır ve brifingle: Hava & Deniz, Ulaşım & Trafik, Altyapı & Kesintiler, Kent & Ekonomi.`,
+    `- YALNIZCA gerçekten doğrulanmış gelişmeyi yaz. Duygu/sentiment puanı (örn. "-0.08 ortalama duygu"), sıçrama çarpanı ("×4.0 artış"), baz çizgisi ("baseline ~0.3/sa") ve boş sayım satırları ("215 yerel gündem başlığı incelendi", "7 çevre gündemi", "12 ulaşım gelişmesi", "440 protokol kaydı") KESİNLİKLE yasaktır.`,
     `KESİN DOĞRULAMA KURALLARI:`,
     `1. Yalnızca arama sonuçlarında doğrudan yer alan, geçerli ve doğrulanabilir bir kaynak URL'sine (https://...) sahip gelişmeleri bildir; teyitsiz sosyal medya dedikodusu, varsayım veya sentetik uyarı ASLA üretme.`,
     `2. Doğrulanmış kaynak bulunamazsa uydurma veri üretme; ilgili dizileri boş ([]) veya nesneleri null döndür.`,
@@ -1195,19 +1248,21 @@ export function buildGroundingPrompt(group, now = new Date()) {
     `4. Yalnızca bu turda atanan sektörel konular (${assignedTopics.join(", ")}) için ilgili alanları doldur; diğer sektörel alanları boş bırak.`,
     `5. Hem bölgesel ilçe taramasında hem de barajlar, ulaşım/altyapı ve enerji kesintileri dahil taranan topic-grounding haberlerinde öne çıkan yeni yerel kavram, mevki veya kurum terimlerini "new_keywords" dizisine ekle.`,
     `6. Yalnızca doğrulanmış acil/yüksek öncelikli olayları (resmi kesinti, yol kapanması, isale hattı patlaması, yangın/sel, deprem) "alerts" dizisine koy.`,
-    `7. Yalnızca aşağıdaki geçerli JSON formatında yanıt ver (ek açıklama yazma):`,
+    `7. Her haber/uyarı için olayın GERÇEK yayın tarihini "published_date" alanına YYYY-MM-DD (veya ISO 8601) olarak yaz; bugünden 48 saatten daha eski hiçbir içeriği bildirme.`,
+    `8. Yalnızca aşağıdaki geçerli JSON formatında yanıt ver (ek açıklama yazma):`,
     JSON.stringify(
       {
         posts: [
           {
             title: "Kısa haber başlığı",
-            summary: "1-2 cümlelik net özet",
+            summary: "1-2 cümlelik, etki odaklı ve net özet",
             district: group.districts[0],
             category: "altyapi | ulasim | cevre | turizm | ekonomi | guvenlik | saglik | belediye | genel",
             sentiment: "positive | negative | neutral",
             severity: "low | medium | high | critical",
             source_name: "Kaynak adı",
             source_url: "https://...",
+            published_date: "YYYY-MM-DD",
             keywords: ["kelime1", "kelime2"],
           },
         ],
@@ -2058,6 +2113,7 @@ function sanitizeHttpUrl(raw) {
  */
 export function extractSignalsFromSocialPosts(recentSocialPosts = [], now = new Date()) {
   const posts = Array.isArray(recentSocialPosts) ? recentSocialPosts : [];
+  const socialCutoffMs = Date.parse(getFreshnessCutoffIso(now));
   const districtCounts = {};
   const categoryCounts = {
     ekonomi: 0,
@@ -2072,6 +2128,7 @@ export function extractSignalsFromSocialPosts(recentSocialPosts = [], now = new 
   let positiveCount = 0;
   let negativeCount = 0;
   let neutralCount = 0;
+  let freshPostCount = 0;
 
   const urgentAlertCandidates = [];
   const securityHighlights = [];
@@ -2086,6 +2143,21 @@ export function extractSignalsFromSocialPosts(recentSocialPosts = [], now = new 
   for (const post of posts) {
     const content = String(post?.content || "").trim();
     if (!content) continue;
+
+    // Tazelik: haberin GERÇEK yayın tarihi (`published_at`) 48 saatten eskiyse bu gönderi
+    // ne ilçe/kategori sayımına, ne basın köprüsüne, ne de acil uyarıya girer.
+    // `collected_at` yalnızca yayın tarihi yoksa yedek olarak kullanılır.
+    const pubRaw = post?.published_at || post?.collected_at;
+    let publishedAt = now.toISOString();
+    if (typeof pubRaw === "string" && pubRaw.trim()) {
+      const pubMs = Date.parse(pubRaw.trim());
+      if (Number.isFinite(pubMs)) {
+        if (pubMs < socialCutoffMs) continue;
+        publishedAt = new Date(pubMs).toISOString();
+      }
+    }
+    freshPostCount += 1;
+
     const norm = normalizeTextForMatch(content);
     const sentiment = String(post?.sentiment || "neutral").toLowerCase();
     if (sentiment === "positive") positiveCount += 1;
@@ -2121,7 +2193,6 @@ export function extractSignalsFromSocialPosts(recentSocialPosts = [], now = new 
     const postDistrictName =
       matchedDistrict?.name || post?.region || metaObj.district || "Muğla";
     const postUrl = sanitizeHttpUrl(post?.url);
-    const publishedAt = post?.published_at || post?.collected_at || now.toISOString();
 
     if (cat.includes("ekonom") || /butce|ihale|belediye.*milyar|yatirim/.test(norm)) {
       categoryCounts.ekonomi += 1;
@@ -2219,7 +2290,7 @@ export function extractSignalsFromSocialPosts(recentSocialPosts = [], now = new 
   }
 
   return {
-    totalPostsAnalyzed: posts.length,
+    totalPostsAnalyzed: freshPostCount,
     positiveCount,
     negativeCount,
     neutralCount,
@@ -2791,7 +2862,7 @@ export function buildBridgeTablePayloads({
         scanGroup: group.id,
         scanYear: currentYear,
       },
-      summary: `Muğla (${VERIFIED_DISTRICTS_SEED.length} ilçe, ${totalPopulation.toLocaleString("tr-TR")} nüfus) — Grup ${group.id} canlı senkronizasyon tamamlandı.`,
+      summary: `Muğla geneli izleniyor: ${VERIFIED_DISTRICTS_SEED.length} ilçe, ${totalPopulation.toLocaleString("tr-TR")} nüfus.`,
     }),
     makeMonitorRow({
       tabKey: "diyagram",
@@ -2802,7 +2873,7 @@ export function buildBridgeTablePayloads({
         damNodes: OFFICIAL_MUGLA_DAMS_SEED.length,
         topActiveDistricts,
       },
-      summary: `${VERIFIED_DISTRICTS_SEED.length} ilçe, ${protocolMemberRows.length} protokol üyesi ve ${OFFICIAL_MUGLA_DAMS_SEED.length} baraj düğümü senkronize edildi.`,
+      summary: `Muğla şehir ağı: ${VERIFIED_DISTRICTS_SEED.length} ilçe, protokol ve baraj kayıtları izleniyor.`,
     }),
     makeMonitorRow({
       tabKey: "ekonomi",
@@ -2815,7 +2886,7 @@ export function buildBridgeTablePayloads({
         municipalBudgetsCount: findings?.economyUpdates?.municipalBudgets?.length || 3,
         socialMentions: signals.categoryCounts.ekonomi,
       },
-      summary: `Toplam yerel yönetim bütçesi ${ecoBudgetTotal} Milyar ₺ (${ecoBudgetYear}); ${signals.categoryCounts.ekonomi} güncel ekonomi/ihale sinyali işlendi.`,
+      summary: `Yerel yönetim bütçesi ${ecoBudgetTotal} Milyar ₺ (${ecoBudgetYear}).`,
     }),
     makeMonitorRow({
       tabKey: "cevre",
@@ -2826,7 +2897,7 @@ export function buildBridgeTablePayloads({
         avgOccupancyPct: avgDamOccupancy,
         socialMentions: signals.categoryCounts.cevre,
       },
-      summary: `${OFFICIAL_MUGLA_DAMS_SEED.length} resmi Muğla barajı izleniyor; ${verifiedDamRates.length} barajda güncel basın/DSİ ölçümü doğrulandı.`,
+      summary: `${avgDamOccupancy !== null ? `Baraj doluluğu ortalama %${avgDamOccupancy}; ` : ""}${verifiedDamRates.length} barajda güncel ölçüm doğrulandı.`,
     }),
     makeMonitorRow({
       tabKey: "turizm",
@@ -2839,7 +2910,7 @@ export function buildBridgeTablePayloads({
           findings?.tourismMetrics?.headlines?.length || signals.tourismHighlights.length,
         socialMentions: signals.categoryCounts.turizm,
       },
-      summary: `${currentYear}/${nextYear} turizm verileri ve ${signals.categoryCounts.turizm} turizm sinyali senkronize edildi.`,
+      summary: `Turizm ve konaklama verileri (${currentYear}/${nextYear}) güncellendi.`,
     }),
     makeMonitorRow({
       tabKey: "ulasim",
@@ -2849,7 +2920,7 @@ export function buildBridgeTablePayloads({
         activeIncidentsCount: findings?.transportIncidents?.length ?? 0,
         socialMentions: signals.categoryCounts.ulasim,
       },
-      summary: `13 ilçe trafik/altyapı akışı ve ${findings?.transportIncidents?.length ?? 0} güncel yol/altyapı bildirimi işlendi.`,
+      summary: `13 ilçede trafik ve altyapı akışı izleniyor${(findings?.transportIncidents?.length ?? 0) > 0 ? `; ${findings?.transportIncidents?.length} aktif yol/altyapı bildirimi` : ""}.`,
     }),
     makeMonitorRow({
       tabKey: "sosyal",
@@ -2862,7 +2933,7 @@ export function buildBridgeTablePayloads({
         neutralCount: signals.neutralCount,
         topActiveDistricts,
       },
-      summary: `Son ${signals.totalPostsAnalyzed} sosyal/basın gönderisi analiz edildi (Olumlu: ${signals.positiveCount}, Olumsuz: ${signals.negativeCount}, Nötr: ${signals.neutralCount}).`,
+      summary: `Muğla geneli sosyal akış ve yerel basın düzenli olarak izleniyor.`,
     }),
     makeMonitorRow({
       tabKey: "guvenlik",
@@ -2874,7 +2945,7 @@ export function buildBridgeTablePayloads({
         urgentAlertsCount: derivedAlertRows.length + (findings?.alerts?.length ?? 0),
         socialMentions: signals.categoryCounts.guvenlik,
       },
-      summary: `${findings?.securityEvents?.length || signals.securityHighlights.length} güvenlik/deprem gelişmesi ve ${derivedAlertRows.length + (findings?.alerts?.length ?? 0)} acil uyarı kaydı izleniyor.`,
+      summary: `Güvenlik, asayiş ve deprem akışı izleniyor${derivedAlertRows.length + (findings?.alerts?.length ?? 0) > 0 ? `; ${derivedAlertRows.length + (findings?.alerts?.length ?? 0)} güncel acil uyarı` : ""}.`,
     }),
     makeMonitorRow({
       tabKey: "enerji",
@@ -2888,7 +2959,7 @@ export function buildBridgeTablePayloads({
         provider: "ADM Elektrik",
         socialMentions: signals.categoryCounts.enerji,
       },
-      summary: `ADM Elektrik ve enerji hattı sinyalleri güncellendi (${findings?.energyOutages?.length || signals.energyHighlights.length} kayıt).`,
+      summary: `${(findings?.energyOutages?.length || signals.energyHighlights.length) > 0 ? `ADM Elektrik: ${findings?.energyOutages?.length || signals.energyHighlights.length} aktif kesinti bildirimi` : "ADM Elektrik kesinti bildirimi bulunmuyor"}.`,
     }),
     makeMonitorRow({
       tabKey: "protokol",
@@ -2899,7 +2970,7 @@ export function buildBridgeTablePayloads({
         changesRecorded: protocolChangeRows.length,
         activitiesCount: protoActivities.length,
       },
-      summary: `Muğla Valisi ${activeGovernor} dahil ${protocolMemberRows.length} protokol üyesi ve atama değişiklikleri güncel.`,
+      summary: `Muğla Valisi ${activeGovernor}; protokol ve atama değişiklikleri izleniyor.`,
     }),
     makeMonitorRow({
       tabKey: "ilceler",
@@ -2912,38 +2983,48 @@ export function buildBridgeTablePayloads({
         activeGroupDistricts: group.districts,
         districtCounts: signals.districtCounts,
       },
-      summary: `13 ilçenin tamamı (${group.districts.join(", ")} öncelikli tarama) canlı veritabanına bağlandı.`,
+      summary: `13 ilçe izleniyor; bu turda ${group.districts.join(", ")} önceliklendirildi.`,
     }),
   ];
 
-  // 6. ai_summaries (günlük yönetici özeti + şehir nabzı — onConflict: "type,date")
-  const topDistrictLabel =
+  // 6. ai_summaries (günlük şehir özeti — onConflict: "type,date")
+  // Editoryal kural: duygu ortalaması, sıçrama çarpanı, "N başlık incelendi" gibi
+  // ham telemetri/sayım satırları YASAK; yalnızca doğrulanmış, vatandaşa dönük bilgi yazılır.
+  const topDistrictNames =
     topActiveDistricts.length > 0 && topActiveDistricts[0].total > 0
       ? topActiveDistricts
           .filter((d) => d.total > 0)
           .slice(0, 3)
-          .map((d) => `${d.name} (${d.total})`)
+          .map((d) => d.name)
           .join(", ")
       : group.districts.join(", ");
 
   const urgentAlertTotal = derivedAlertRows.length + (findings?.alerts?.length ?? 0);
+  const activeIncidentTotal = findings?.transportIncidents?.length ?? 0;
+  const activeOutageTotal = findings?.energyOutages?.length || signals.energyHighlights.length;
   const dailySummaryText = [
-    `Muğla Monitör ${dateOnly} Günlük Özeti (${group.districts.join(", ")} bölgesi):`,
-    `${signals.totalPostsAnalyzed} güncel haber/sosyal gönderi analiz edildi; en yoğun ilçeler: ${topDistrictLabel}.`,
-    `Ekonomi: ${ecoBudgetTotal} Milyar ₺ yerel yönetim bütçesi (${ecoBudgetYear}).`,
-    `Çevre: ${OFFICIAL_MUGLA_DAMS_SEED.length} resmi baraj izleniyor${avgDamOccupancy !== null ? ` (ort. %${avgDamOccupancy})` : ""}.`,
-    `Protokol: Muğla Valisi ${activeGovernor} ve ${protocolMemberRows.length} protokol kaydı doğrulandı.`,
+    `Muğla Monitör ${dateOnly} Günlük Şehir Özeti (${group.districts.join(", ")} bölgesi):`,
+    `Kent & Ekonomi: Yerel yönetim bütçesi ${ecoBudgetTotal} Milyar ₺ (${ecoBudgetYear}).`,
+    avgDamOccupancy !== null
+      ? `Hava & Deniz: Muğla barajlarında ortalama doluluk %${avgDamOccupancy}.`
+      : `Hava & Deniz: Baraj ve deniz durumu izleniyor.`,
+    activeIncidentTotal > 0
+      ? `Ulaşım & Altyapı: ${activeIncidentTotal} aktif yol/altyapı bildirimi izleniyor.`
+      : `Ulaşım & Altyapı: Yol ve altyapı akışında güncel bir aksama bildirilmedi.`,
+    activeOutageTotal > 0
+      ? `Enerji & Kesintiler: ADM Elektrik bölgesinde ${activeOutageTotal} aktif kesinti bildirimi var.`
+      : `Enerji & Kesintiler: ADM Elektrik bölgesinde bildirilmiş aktif kesinti yok.`,
     urgentAlertTotal > 0
-      ? `Acil uyarılar: bugün ${urgentAlertTotal} güncel uyarı yayınlandı.`
-      : "Acil uyarılar: bugün için güncel uyarı bulunmuyor.",
+      ? `Güncel Uyarılar: Bugün ${urgentAlertTotal} acil uyarı yayınlandı.`
+      : `Güncel Uyarılar: Bugün için acil uyarı bulunmuyor.`,
   ].join(" ");
 
   const pulseSummaryText = [
-    `Şehir Nabzı (${dateOnly}):`,
-    `Olumlu ${signals.positiveCount} / Olumsuz ${signals.negativeCount} / Nötr ${signals.neutralCount}.`,
-    `Enerji kesinti sinyali: ${findings?.energyOutages?.length || signals.energyHighlights.length},`,
-    `Güvenlik/asayiş sinyali: ${findings?.securityEvents?.length || signals.securityHighlights.length},`,
-    `Turizm sinyali: ${signals.categoryCounts.turizm}.`,
+    `Muğla Günlük Şehir Özeti (${dateOnly}):`,
+    `Öne çıkan ilçeler: ${topDistrictNames}.`,
+    urgentAlertTotal > 0
+      ? `Güncel acil uyarı: ${urgentAlertTotal}.`
+      : `Bugün için acil uyarı bulunmuyor.`,
   ].join(" ");
 
   const aiSummaryRows = [

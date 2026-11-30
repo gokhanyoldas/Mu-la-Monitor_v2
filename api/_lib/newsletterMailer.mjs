@@ -221,9 +221,18 @@ export function buildNewsletterEmailContent({
   const unsubscribeUrl = buildUnsubscribeUrl(safeSiteUrl, unsubscribeToken);
 
   // Veri tazeliği: yalnızca son 48 saat içindeki kayıtlar e-posta bültenine girer.
+  // Uyarılarda önce olayın GERÇEK yayın/olay tarihi değerlendirilir; aylar önce yayınlanıp
+  // yeni ingest edilen arşiv haberleri (örn. yaz yangını) `created_at` tazeliğine rağmen elenir.
   const freshAlerts = filterRowsByFreshness(
     alerts,
-    ["created_at", "published_at", "detected_at", "occurred_at", "timestamp"],
+    [
+      "metadata.published_at",
+      "published_at",
+      "occurred_at",
+      "detected_at",
+      "created_at",
+      "timestamp",
+    ],
     now
   );
   const freshMonitorData = filterRowsByFreshness(monitorData, ["created_at", "updated_at"], now);
@@ -354,14 +363,14 @@ export function buildNewsletterEmailContent({
       </td>
     </tr>`;
 
-  // Sekme & İlçe Özetleri bölümü
+  // Öne Çıkan Şehir Gelişmeleri bölümü (boş sektör sayımı yerine gerçek doğrulanmış başlıklar)
   const monitorSection =
     monitorItems.length > 0
       ? `
         <tr>
           <td style="padding:16px 24px 4px;">
             <h2 style="margin:0 0 10px;font-size:15px;font-weight:700;color:#f8fafc;border-left:3px solid #10b981;padding-left:10px;">
-              Şehir &amp; Sektör Görünümü
+              Öne Çıkan Şehir Gelişmeleri
             </h2>
             <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="border-collapse:collapse;">
               ${monitorItems
@@ -501,7 +510,7 @@ export function buildNewsletterEmailContent({
   }
   textParts.push("");
   if (monitorItems.length > 0) {
-    textParts.push("ŞEHİR & SEKTÖR GÖRÜNÜMÜ");
+    textParts.push("ÖNE ÇIKAN ŞEHİR GELİŞMELERİ");
     for (const item of monitorItems) {
       const dist = item.district ? ` (${item.district})` : "";
       textParts.push(`- ${item.label}${dist}: ${item.snippet}`);
