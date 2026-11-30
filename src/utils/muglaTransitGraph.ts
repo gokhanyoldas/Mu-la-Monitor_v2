@@ -29,6 +29,12 @@ import {
   type GeoPlace,
   type TaxiEstimate,
 } from "./geo";
+import {
+  calculateDistanceKm,
+  TRANSIT_STOP_SNAP_MAX_DISTANCE_KM,
+  findNearestDistrictOrStop,
+  type NearestMatchResult,
+} from "@/lib/geoUtils";
 
 export type TransitProvenance = "Resmi Tarife" | "Canlı Uyarı" | "Tahmini Süre";
 export type TravelMode = "transit" | "driving" | "car" | "all";
@@ -746,12 +752,19 @@ export function planPlaceRoute(options: PlanPlaceRouteOptions): RoutePlan {
   let coreToId: string;
 
   // Hedef düğümü önce belirle (il dışı giriş kapısı seçimi hedefe göre optimize edilir)
+  const toSnap =
+    toPlace.graphNodeId && TRANSIT_NODE_BY_ID[toPlace.graphNodeId]
+      ? null
+      : toIsInside
+        ? nearestNodeMatch(toPlace.lat, toPlace.lon, TRANSIT_STOP_SNAP_MAX_DISTANCE_KM)
+        : null;
+
   if (toPlace.graphNodeId && TRANSIT_NODE_BY_ID[toPlace.graphNodeId]) {
     coreToId = toPlace.graphNodeId;
-  } else if (toIsInside) {
-    const hub = nearestNode(toPlace.lat, toPlace.lon);
+  } else if (toIsInside && toSnap?.match) {
+    const hub = toSnap.match;
     coreToId = hub.id;
-    const dKm = Math.round(haversineKm(hub.lat, hub.lon, toPlace.lat, toPlace.lon) * 10) / 10;
+    const dKm = Math.round(toSnap.distanceKm * 10) / 10;
     if (dKm >= 0.3) {
       const isWalk = dKm <= 1.5;
       const isDriving = travelMode === "driving" || travelMode === "car";
@@ -814,13 +827,20 @@ export function planPlaceRoute(options: PlanPlaceRouteOptions): RoutePlan {
     };
   }
 
-  // Başlangıç düğümünü belirle (il dışı ise Muğla giriş kapısına bağla)
+  // Başlangıç düğümünü belirle (il dışı veya kapsam dışı ise Muğla giriş kapısına bağla)
+  const fromSnap =
+    fromPlace.graphNodeId && TRANSIT_NODE_BY_ID[fromPlace.graphNodeId]
+      ? null
+      : fromIsInside
+        ? nearestNodeMatch(fromPlace.lat, fromPlace.lon, TRANSIT_STOP_SNAP_MAX_DISTANCE_KM)
+        : null;
+
   if (fromPlace.graphNodeId && TRANSIT_NODE_BY_ID[fromPlace.graphNodeId]) {
     coreFromId = fromPlace.graphNodeId;
-  } else if (fromIsInside) {
-    const hub = nearestNode(fromPlace.lat, fromPlace.lon);
+  } else if (fromIsInside && fromSnap?.match) {
+    const hub = fromSnap.match;
     coreFromId = hub.id;
-    const dKm = Math.round(haversineKm(fromPlace.lat, fromPlace.lon, hub.lat, hub.lon) * 10) / 10;
+    const dKm = Math.round(fromSnap.distanceKm * 10) / 10;
     if (dKm >= 0.3) {
       const isWalk = dKm <= 1.5;
       const isDriving = travelMode === "driving" || travelMode === "car";
@@ -1001,29 +1021,29 @@ export function planPlaceRoute(options: PlanPlaceRouteOptions): RoutePlan {
   };
 }
 
-// ── Konum yardımcıları ───────────────────────────────────────────────────────
+// ── Konum yardımcıları (Turf.js jeodezik mesafe + kapsam sınırı) ──────────────
 export function haversineKm(lat1: number, lon1: number, lat2: number, lon2: number): number {
-  const toRad = (deg: number) => (deg * Math.PI) / 180;
-  const dLat = toRad(lat2 - lat1);
-  const dLon = toRad(lon2 - lon1);
-  const a =
-    Math.sin(dLat / 2) ** 2 +
-    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLon / 2) ** 2;
-  return 6371 * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+  return calculateDistanceKm({ lat: lat1, lon: lon1 }, { lat: lat2, lon: lon2 });
+}
+
+/**
+ * Verilen koordinatı `maxDistanceKm` sınırı içinde en yakın Muğla transit düğümüne eşler.
+ * Sınır aşılırsa `match: null` ve açık harici/kapsam dışı etiketi döner.
+ */
+export function nearestNodeMatch(
+  lat: number,
+  lon: number,
+  maxDistanceKm: number = TRANSIT_STOP_SNAP_MAX_DISTANCE_KM
+): NearestMatchResult<TransitNode> {
+  return findNearestDistrictOrStop({ lat, lon }, MUGLA_TRANSIT_NODES, { maxDistanceKm });
 }
 
 /** Verilen koordinata en yakın transit düğümünü döndürür. */
 export function nearestNode(lat: number, lon: number): TransitNode {
-  let best = MUGLA_TRANSIT_NODES[0];
-  let bestDist = Infinity;
-  for (const node of MUGLA_TRANSIT_NODES) {
-    const d = haversineKm(lat, lon, node.lat, node.lon);
-    if (d < bestDist) {
-      bestDist = d;
-      best = node;
-    }
-  }
-  return best;
+  const res = findNearestDistrictOrStop({ lat, lon }, MUGLA_TRANSIT_NODES, {
+    maxDistanceKm: Infinity,
+  });
+  return res.nearestCandidate ?? MUGLA_TRANSIT_NODES[0];
 }
 
 /** Yerel düğüm listesinde ad ile arama (ağ/çevrimdışı yedek). */

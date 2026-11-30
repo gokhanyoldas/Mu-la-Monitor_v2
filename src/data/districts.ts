@@ -1,4 +1,11 @@
 // District configuration — 13 Muğla ilçesi
+import {
+  DEFAULT_SNAP_MAX_DISTANCE_KM,
+  findNearestDistrictOrStop,
+  type GeoCoord,
+  type NearestMatchResult,
+} from "@/lib/geoUtils";
+
 export interface District {
   slug: string;
   name: string;
@@ -169,3 +176,13 @@ export const getDistrictFromText = (text: string): District | undefined => {
     })
   );
 };
+
+/**
+ * Find the nearest Muğla district to a WGS-84 coordinate using Turf.js geodesic distance
+ * with a `maxDistanceKm` guard so out-of-range coordinates are clearly labeled and never silently matched.
+ */
+export const getNearestDistrict = (
+  coord: GeoCoord,
+  maxDistanceKm: number = DEFAULT_SNAP_MAX_DISTANCE_KM
+): NearestMatchResult<District> =>
+  findNearestDistrictOrStop(coord, DISTRICTS, { maxDistanceKm });

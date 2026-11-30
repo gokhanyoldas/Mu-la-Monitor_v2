@@ -44,7 +44,7 @@ import {
 } from "@/utils/muglaTransitData";
 import {
   planPlaceRoute,
-  nearestNode,
+  nearestNodeMatch,
   formatDurationTR,
   deduplicateDisruptions,
   deduplicateWarningStrings,
@@ -53,6 +53,7 @@ import {
   type TransitProvenance,
   type TravelMode,
 } from "@/utils/muglaTransitGraph";
+import { calculateDistanceKm, TRANSIT_STOP_SNAP_MAX_DISTANCE_KM } from "@/lib/geoUtils";
 import {
   getOfflineGeoCatalog,
   searchOfflinePlaces,
@@ -302,7 +303,7 @@ export const MultimodalRoutePlanner = () => {
       const waypoints: Waypoint[] = [];
       const pushPoint = (lat: number, lon: number, label: string) => {
         const last = waypoints[waypoints.length - 1];
-        if (last && Math.abs(last.lat - lat) < 0.0005 && Math.abs(last.lon - lon) < 0.0005) return;
+        if (last && calculateDistanceKm(last, { lat, lon }) < 0.05) return;
         waypoints.push({ lat, lon, label });
       };
 
@@ -444,14 +445,38 @@ export const MultimodalRoutePlanner = () => {
     }
     navigator.geolocation.getCurrentPosition(
       (pos) => {
-        const node = nearestNode(pos.coords.latitude, pos.coords.longitude);
-        setFromPlace(getDefaultPlace(node.id));
-        setGeoNotice(tr(`Nearest stop: ${node.nameEn}`, `En yakın durak: ${node.name}`));
+        const snap = nearestNodeMatch(
+          pos.coords.latitude,
+          pos.coords.longitude,
+          TRANSIT_STOP_SNAP_MAX_DISTANCE_KM
+        );
+        if (snap.match) {
+          setFromPlace(getDefaultPlace(snap.match.id));
+          setGeoNotice(
+            tr(
+              `Nearest stop: ${snap.match.nameEn} (${snap.distanceKm.toFixed(1)} km)`,
+              `En yakın durak: ${snap.match.name} (${snap.distanceKm.toFixed(1)} km)`
+            )
+          );
+          return;
+        }
+        setFromPlace({
+          id: `gps-ext-${pos.coords.latitude.toFixed(3)}-${pos.coords.longitude.toFixed(3)}`,
+          name: "Konumum (Muğla Dışı)",
+          nameEn: "My Location (External)",
+          lat: pos.coords.latitude,
+          lon: pos.coords.longitude,
+          source: "offline",
+          kind: "external",
+          province: "İl Dışı",
+          subtitle: tr("External · Entry gate routing", "Muğla Dışı · Giriş kapısı bağlantılı"),
+        });
+        setGeoNotice(lang === "en" ? snap.labelEn : snap.labelTr);
       },
       () => setGeoNotice(tr("Location permission denied.", "Konum izni verilmedi.")),
       { timeout: 8000 }
     );
-  }, [tr]);
+  }, [lang, tr]);
 
   const uniqueWarnings = useMemo(
     () => (plan ? deduplicateDisruptions(plan.warnings) : []),

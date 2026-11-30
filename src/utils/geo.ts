@@ -8,6 +8,7 @@ import {
   TRANSIT_NODE_BY_ID,
   type TransitNode,
 } from "./muglaTransitData";
+import { calculateDistanceKm, findNearestDistrictOrStop } from "@/lib/geoUtils";
 
 export interface GeoPlace {
   id: string;
@@ -56,13 +57,7 @@ export interface NearbyAccommodation {
 }
 
 export function haversineKmGeo(lat1: number, lon1: number, lat2: number, lon2: number): number {
-  const toRad = (deg: number) => (deg * Math.PI) / 180;
-  const dLat = toRad(lat2 - lat1);
-  const dLon = toRad(lon2 - lon1);
-  const a =
-    Math.sin(dLat / 2) ** 2 +
-    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLon / 2) ** 2;
-  return 6371 * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+  return calculateDistanceKm({ lat: lat1, lon: lon1 }, { lat: lat2, lon: lon2 });
 }
 
 // ── Çevrimdışı Türkiye / il dışı önemli kalkış noktaları ─────────────────────
@@ -259,16 +254,15 @@ export function resolveExternalEntryGate(
     // Uzun mesafe → hedefe veya kalkışa göre en uygun Muğla havalimanı
     const refLat = targetNode?.lat ?? origin.lat;
     const refLon = targetNode?.lon ?? origin.lon;
-    let bestAir: (typeof AIR_ENTRY_GATES)[number] = AIR_ENTRY_GATES[0];
-    let bestScore = Infinity;
-    for (const air of AIR_ENTRY_GATES) {
-      const dTarget = haversineKmGeo(refLat, refLon, air.lat, air.lon);
-      if (dTarget < bestScore) {
-        bestScore = dTarget;
-        bestAir = air;
-      }
-    }
-    const flightKm = Math.round(haversineKmGeo(origin.lat, origin.lon, bestAir.lat, bestAir.lon));
+    const airMatch = findNearestDistrictOrStop(
+      { lat: refLat, lon: refLon },
+      AIR_ENTRY_GATES,
+      { maxDistanceKm: Infinity }
+    );
+    const bestAir = airMatch.nearestCandidate ?? AIR_ENTRY_GATES[0];
+    const flightKm = Math.round(
+      calculateDistanceKm({ lat: origin.lat, lon: origin.lon }, { lat: bestAir.lat, lon: bestAir.lon })
+    );
     const durationMin = Math.max(65, Math.round(45 + flightKm / 12));
     return {
       gateNodeId: bestAir.id,
@@ -283,15 +277,15 @@ export function resolveExternalEntryGate(
   }
 
   // ≤ 250 km → en yakın Muğla karayolu giriş kapısı (Milas / Yatağan / Menteşe / Seydikemer / Fethiye)
-  let bestGate: (typeof LAND_ENTRY_GATES)[number] = LAND_ENTRY_GATES[0];
-  let bestDist = Infinity;
-  for (const gate of LAND_ENTRY_GATES) {
-    const d = haversineKmGeo(origin.lat, origin.lon, gate.lat, gate.lon);
-    if (d < bestDist) {
-      bestDist = d;
-      bestGate = gate;
-    }
-  }
+  const gateMatch = findNearestDistrictOrStop(
+    { lat: origin.lat, lon: origin.lon },
+    LAND_ENTRY_GATES,
+    { maxDistanceKm: Infinity }
+  );
+  const bestGate = gateMatch.nearestCandidate ?? LAND_ENTRY_GATES[0];
+  const bestDist = Number.isFinite(gateMatch.distanceKm)
+    ? gateMatch.distanceKm
+    : calculateDistanceKm({ lat: origin.lat, lon: origin.lon }, { lat: bestGate.lat, lon: bestGate.lon });
   const roadKm = Math.max(15, Math.round(bestDist * 1.25));
   const durationMin = Math.max(25, Math.round((roadKm / 65) * 60));
   const fareTRY = Math.max(90, Math.round(roadKm * 2.1));

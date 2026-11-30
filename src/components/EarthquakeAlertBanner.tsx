@@ -4,6 +4,7 @@ import { useTranslation } from "@/hooks/useTranslation";
 import { formatQuakeLocation } from "@/hooks/useAISummary";
 import { formatRelativeTime } from "@/lib/time-utils";
 import { useMonitorStore } from "@/store/useMonitorStore";
+import { calculateDistanceKm } from "@/lib/geoUtils";
 
 interface QuakeEvent {
   id: string;
@@ -22,15 +23,7 @@ const MUGLA_LNG = 28.3636;
 const RADIUS_KM = 300; // 300km yarıçap (Ege + yakın çevre)
 
 function distanceKm(lat1: number, lng1: number, lat2: number, lng2: number): number {
-  const R = 6371;
-  const dLat = ((lat2 - lat1) * Math.PI) / 180;
-  const dLng = ((lng2 - lng1) * Math.PI) / 180;
-  const a =
-    Math.sin(dLat / 2) ** 2 +
-    Math.cos((lat1 * Math.PI) / 180) *
-      Math.cos((lat2 * Math.PI) / 180) *
-      Math.sin(dLng / 2) ** 2;
-  return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+  return calculateDistanceKm({ lat: lat1, lng: lng1 }, { lat: lat2, lng: lng2 });
 }
 
 function severityClass(mag: number): string {
