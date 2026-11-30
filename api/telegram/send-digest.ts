@@ -7,6 +7,27 @@
 
 import crypto from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
+import {
+  buildDailyDigestHtml,
+  escapeTelegramHtml,
+  formatTurkishDateHeader,
+  getIstanbulDateKey,
+  type AiSummaryRow,
+  type AlertEventRow,
+  type MonitorDataRow,
+  type ProtocolMemberRow,
+} from "../_lib/telegramDigestFormatter.mjs";
+
+export {
+  buildDailyDigestHtml,
+  escapeTelegramHtml,
+  formatTurkishDateHeader,
+  getIstanbulDateKey,
+  type AiSummaryRow,
+  type AlertEventRow,
+  type MonitorDataRow,
+  type ProtocolMemberRow,
+};
 
 type VercelRequest = IncomingMessage & {
   method?: string;
@@ -19,46 +40,6 @@ type VercelResponse = ServerResponse & {
   status?: (code: number) => VercelResponse;
   json?: (body: unknown) => void;
 };
-
-export interface MonitorDataRow {
-  source?: string | null;
-  district_name?: string | null;
-  content?: string | null;
-  sentiment?: string | null;
-  category?: string | null;
-  created_at?: string | null;
-}
-
-export interface AlertEventRow {
-  type?: string | null;
-  severity?: string | null;
-  title?: string | null;
-  body?: string | null;
-  message?: string | null;
-  description?: string | null;
-  source?: string | null;
-  created_at?: string | null;
-}
-
-export interface ProtocolMemberRow {
-  isim?: string | null;
-  name?: string | null;
-  unvan?: string | null;
-  title?: string | null;
-  kategori?: string | null;
-  district?: string | null;
-  updated_at?: string | null;
-}
-
-export interface AiSummaryRow {
-  type?: string | null;
-  date?: string | null;
-  summary?: string | null;
-  content?: string | null;
-  generated_at?: string | null;
-  updated_at?: string | null;
-  created_at?: string | null;
-}
 
 export interface TelegramDigestResult {
   ok: boolean;
@@ -76,46 +57,10 @@ export interface TelegramDigestResult {
 }
 
 const TELEGRAM_DEDUP_CACHE_KEY = "telegram_digest_last_sent";
-const TELEGRAM_MAX_MESSAGE_LENGTH = 3900;
 const inMemorySentDates = new Set<string>();
 
 export function resetTelegramDigestMemoryGuard(): void {
   inMemorySentDates.clear();
-}
-
-export function getIstanbulDateKey(now: Date = new Date()): string {
-  try {
-    return new Intl.DateTimeFormat("en-CA", {
-      timeZone: "Europe/Istanbul",
-      year: "numeric",
-      month: "2-digit",
-      day: "2-digit",
-    }).format(now);
-  } catch {
-    return now.toISOString().slice(0, 10);
-  }
-}
-
-export function formatTurkishDateHeader(now: Date = new Date()): string {
-  try {
-    return new Intl.DateTimeFormat("tr-TR", {
-      timeZone: "Europe/Istanbul",
-      day: "numeric",
-      month: "long",
-      year: "numeric",
-      weekday: "long",
-    }).format(now);
-  } catch {
-    return getIstanbulDateKey(now);
-  }
-}
-
-export function escapeTelegramHtml(input: unknown): string {
-  return String(input ?? "")
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;");
 }
 
 function normalizeSupabaseUrl(raw?: string): string {
@@ -172,170 +117,7 @@ export function verifyDigestAuth(
   return { authorized: true, statusCode: 200 };
 }
 
-function summarizeMonitorContent(rawContent: string | null | undefined): string {
-  if (!rawContent || typeof rawContent !== "string") return "";
-  const trimmed = rawContent.trim();
-  if (!trimmed) return "";
-  if (trimmed.startsWith("{")) {
-    try {
-      const parsed = JSON.parse(trimmed) as Record<string, unknown>;
-      const candidates = [
-        parsed.summary,
-        parsed.headline,
-        parsed.title,
-        parsed.note,
-        parsed.status,
-      ];
-      for (const c of candidates) {
-        if (typeof c === "string" && c.trim()) return c.trim().slice(0, 140);
-      }
-      if (parsed.metrics && typeof parsed.metrics === "object") {
-        const pairs = Object.entries(parsed.metrics as Record<string, unknown>)
-          .filter(([, v]) => v !== null && v !== undefined && String(v).trim() !== "")
-          .slice(0, 3)
-          .map(([k, v]) => `${k}: ${String(v)}`);
-        if (pairs.length > 0) return pairs.join(" · ").slice(0, 140);
-      }
-    } catch {
-      // Düz metin olarak devam et
-    }
-  }
-  return trimmed.replace(/\s+/g, " ").slice(0, 140);
-}
 
-const CATEGORY_LABELS_TR: Record<string, string> = {
-  ekonomi: "Ekonomi",
-  cevre: "Çevre",
-  turizm: "Turizm",
-  ulasim: "Ulaşım",
-  sosyal: "Sosyal",
-  guvenlik: "Güvenlik",
-  enerji: "Enerji",
-  protokol: "Protokol",
-  altyapi: "Altyapı",
-};
-
-function sanitizePublicSiteUrl(raw?: string): string {
-  const fallback = "https://mugla-monitor.vercel.app";
-  if (!raw || typeof raw !== "string") return fallback;
-  const trimmed = raw.trim();
-  try {
-    const parsed = new URL(trimmed);
-    if (parsed.protocol === "https:" || parsed.protocol === "http:") {
-      return parsed.toString().replace(/\/+$/, "");
-    }
-  } catch {
-    // ignore invalid URL
-  }
-  return fallback;
-}
-
-export function buildDailyDigestHtml(params: {
-  dateHeader: string;
-  monitorData: MonitorDataRow[];
-  alerts: AlertEventRow[];
-  protocolMembers: ProtocolMemberRow[];
-  aiSummaries: AiSummaryRow[];
-  siteUrl?: string;
-}): string {
-  const lines: string[] = [];
-  const siteUrl = sanitizePublicSiteUrl(params.siteUrl);
-
-  lines.push(`<b>📍 MUĞLA GÜNLÜK ŞEHİR BÜLTENİ</b>`);
-  lines.push(`<i>${escapeTelegramHtml(params.dateHeader)}</i>`);
-  lines.push("");
-
-  // 1. Günün Özeti (ai_summaries)
-  const latestSummary = params.aiSummaries.find((s) => {
-    const text = s?.summary || s?.content;
-    return typeof text === "string" && text.trim().length > 0;
-  });
-  const latestSummaryText = latestSummary?.summary || latestSummary?.content || "";
-  if (latestSummaryText.trim().length > 0) {
-    const summaryClean = latestSummaryText.trim().replace(/\s+/g, " ").slice(0, 480);
-    lines.push(`<b>🧭 Günün Özeti</b>`);
-    lines.push(escapeTelegramHtml(summaryClean));
-    lines.push("");
-  }
-
-  // 2. Öne Çıkan Uyarılar (alert_events)
-  const validAlerts = params.alerts
-    .filter((a) => typeof a?.title === "string" && a.title.trim().length > 0)
-    .slice(0, 4);
-  lines.push(`<b>🚨 Güncel Uyarılar (${validAlerts.length})</b>`);
-  if (validAlerts.length > 0) {
-    for (const alert of validAlerts) {
-      const sev = String(alert.severity || "").toLowerCase();
-      const icon = sev === "critical" || sev === "kritik" ? "🔴" : sev === "high" || sev === "yuksek" ? "🟠" : "🟡";
-      const title = escapeTelegramHtml(alert.title!.trim().slice(0, 120));
-      const rawBody = alert.body || alert.message || alert.description || "";
-      const detail =
-        typeof rawBody === "string" && rawBody.trim()
-          ? ` — ${escapeTelegramHtml(rawBody.trim().replace(/\s+/g, " ").slice(0, 100))}`
-          : "";
-      lines.push(`${icon} <b>${title}</b>${detail}`);
-    }
-  } else {
-    lines.push(`✅ Kayıtlı kritik şehir uyarısı bulunmuyor.`);
-  }
-  lines.push("");
-
-  // 3. Sektör ve İlçe Durumu (monitor_data)
-  const seenCategories = new Set<string>();
-  const sectorLines: string[] = [];
-  for (const row of params.monitorData) {
-    const catKey = String(row.category || "").trim().toLowerCase() || "genel";
-    if (seenCategories.has(catKey)) continue;
-    const snippet = summarizeMonitorContent(row.content);
-    if (!snippet) continue;
-    seenCategories.add(catKey);
-    const label = CATEGORY_LABELS_TR[catKey] || catKey.toUpperCase();
-    const districtTag = row.district_name ? ` (${row.district_name})` : "";
-    sectorLines.push(
-      `• <b>${escapeTelegramHtml(label)}${escapeTelegramHtml(districtTag)}:</b> ${escapeTelegramHtml(snippet)}`
-    );
-    if (sectorLines.length >= 6) break;
-  }
-
-  if (sectorLines.length > 0) {
-    lines.push(`<b>📊 Sekme &amp; İlçe Özetleri</b>`);
-    lines.push(...sectorLines);
-    lines.push("");
-  }
-
-  // 4. İl Protokolü (protocol_members)
-  const governor = params.protocolMembers.find((m) =>
-    String(m?.unvan || m?.title || "").toLocaleLowerCase("tr-TR").includes("vali")
-  );
-  const mayor = params.protocolMembers.find((m) =>
-    String(m?.unvan || m?.title || "").toLocaleLowerCase("tr-TR").includes("büyükşehir belediye başkanı")
-  );
-  if (params.protocolMembers.length > 0) {
-    lines.push(`<b>🏛️ Muğla Protokol İzleme</b>`);
-    const govName = governor?.isim || governor?.name;
-    if (govName) {
-      lines.push(
-        `• ${escapeTelegramHtml(governor?.unvan || governor?.title || "Muğla Valisi")}: <b>${escapeTelegramHtml(govName)}</b>`
-      );
-    }
-    const mayorName = mayor?.isim || mayor?.name;
-    if (mayorName) {
-      lines.push(
-        `• ${escapeTelegramHtml(mayor?.unvan || mayor?.title || "Büyükşehir Belediye Başkanı")}: <b>${escapeTelegramHtml(mayorName)}</b>`
-      );
-    }
-    lines.push(`• İzlenen aktif protokol kaydı: <b>${params.protocolMembers.length}</b>`);
-    lines.push("");
-  }
-
-  lines.push(`🔗 <a href="${escapeTelegramHtml(siteUrl)}">Muğla Monitör Canlı Panel</a>`);
-
-  const joined = lines.join("\n").trim();
-  if (joined.length <= TELEGRAM_MAX_MESSAGE_LENGTH) {
-    return joined;
-  }
-  return `${joined.slice(0, TELEGRAM_MAX_MESSAGE_LENGTH - 24).trimEnd()}\n…`;
-}
 
 async function supabaseRestGet<T>(
   supabaseUrl: string,
@@ -490,14 +272,14 @@ export async function sendDailyTelegramDigest(options?: {
       supabaseUrl,
       supabaseKey,
       "alert_events",
-      "select=*&order=created_at.desc&limit=10",
+      "select=*&order=created_at.desc&limit=15",
       fetchImpl
     ),
     supabaseRestGet<ProtocolMemberRow>(
       supabaseUrl,
       supabaseKey,
       "protocol_members",
-      "select=*&limit=60",
+      "select=*&order=updated_at.desc&limit=500",
       fetchImpl
     ),
     supabaseRestGet<AiSummaryRow>(

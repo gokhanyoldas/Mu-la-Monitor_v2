@@ -12,6 +12,12 @@ import {
   sendDailyTelegramDigestFromAgent,
   buildAgentTelegramDigestHtml,
 } from "../../scripts/run-autonomous-agent.mjs";
+import {
+  formatMarkdownToTelegramHtml,
+  truncateAtBoundary,
+  formatAlertsForTelegram,
+  resolveActiveMuglaProtocol,
+} from "../../api/_lib/telegramDigestFormatter.mjs";
 import { DashboardHeader, resolveTelegramChannelUrl } from "@/components/dashboard/DashboardHeader";
 
 const mockAuthState = vi.hoisted(() => ({
@@ -217,6 +223,205 @@ describe("Telegram Günlük Bülten API (api/telegram/send-digest.ts)", () => {
     expect(second.skipped).toBe(true);
     expect(second.reason).toBe("already_sent_today");
     expect(calls.filter((c) => c.url.includes("api.telegram.org/bot"))).toHaveLength(1);
+  });
+
+  it("Markdown sözdizimini (##, ###, **, __, - ) temiz Telegram HTML'ine dönüştürür ve asla kelime ortasından kesmez", () => {
+    const rawMarkdown = [
+      "## Günün Değerlendirmesi",
+      "### Öne Çıkan Başlıklar",
+      "- **Bodrum** ve __Fethiye__ hattında *ulaşım* akıcı seyrediyor.",
+      "- Muğla genelinde yerel istihbarat kapsamında paylaşılan tüm saha bildirimleri düzenli olarak izleniyor ve vatandaşlara aktarılıyor.",
+      "---",
+      "Muğla geneli <sakin> & istikrarlı bir gün geçiriyor.",
+    ].join("\n");
+
+    const rendered = formatMarkdownToTelegramHtml(rawMarkdown, 180);
+    expect(rendered).not.toMatch(/##|###|\*\*|__|^- /m);
+    expect(rendered).toContain("<b>Günün Değerlendirmesi</b>");
+    expect(rendered).toContain("<b>Öne Çıkan Başlıklar</b>");
+    expect(rendered).toContain("• <b>Bodrum</b> ve <b>Fethiye</b> hattında <i>ulaşım</i> akıcı seyrediyor.");
+
+    // Kelime ortasından kesme koruması ("...istihbarat ka" gibi yarım kelime olmamalı)
+    const sample = "Muğla genelinde yerel istihbarat kapsamında günlük değerlendirme raporu hazırlandı.";
+    const cut = truncateAtBoundary(sample, 36, { preferSentence: false });
+    expect(cut.length).toBeLessThanOrEqual(36);
+    expect(cut.endsWith("…")).toBe(true);
+    expect(cut).not.toMatch(/kapsamın|istihbarat ka/i);
+    expect(cut).toBe("Muğla genelinde yerel istihbarat…");
+
+    // Tam cümle sınırında kesme (ondalık sayı 44.8 veya "Dr." kısaltması cümle sonu sanılmamalı)
+    const multiSentence =
+      "Muğla bütçesi 44.8 Milyar TL olarak açıklandı. Dr. İdris Akbıyık ilçelerde incelemelerde bulundu. Ulaşım hatlarında aksama bildirilmedi.";
+    const sentenceCut = truncateAtBoundary(multiSentence, 105, { preferSentence: true });
+    expect(sentenceCut).toBe(
+      "Muğla bütçesi 44.8 Milyar TL olarak açıklandı. Dr. İdris Akbıyık ilçelerde incelemelerde bulundu."
+    );
+
+    // Tam bülten HTML çıktısında ham Markdown kalmamalı
+    const digestHtml = buildDailyDigestHtml({
+      dateHeader: "30 Kasım 2026 Pazartesi",
+      aiSummaries: [{ type: "daily", summary: rawMarkdown }],
+      alerts: [],
+      monitorData: [],
+      protocolMembers: [],
+    });
+    expect(digestHtml).not.toMatch(/##|###|\*\*|__/);
+    expect(digestHtml).not.toMatch(/^- /m);
+  });
+
+  it("Uyarı satırlarında yinelenen başlık+gövde ve kaynak öneklerini ayıklar, tek satırda (≤140 karakter) sunar", () => {
+    const lines = formatAlertsForTelegram([
+      {
+        severity: "high",
+        district: "Bodrum",
+        source: "AFAD",
+        title: "AFAD: [Bodrum] Bodrum açıklarında 4.1 büyüklüğünde deprem kaydedildi",
+        description:
+          "Bodrum açıklarında 4.1 büyüklüğünde deprem kaydedildi. AFAD verilerine göre derinlik 7 km.",
+      },
+      {
+        // Aynı uyarının kopyası — tekilleştirilmeli
+        severity: "high",
+        district: "Bodrum",
+        source: "AFAD",
+        title: "Bodrum açıklarında 4.1 büyüklüğünde deprem kaydedildi",
+        summary: "Bodrum açıklarında 4.1 büyüklüğünde deprem kaydedildi",
+      },
+      {
+        severity: "critical",
+        source: "ADM Elektrik",
+        title:
+          "ADM Elektrik - Marmaris İçmeler mahallesinde devam eden şebeke yenileme ve trafo bakım çalışmaları nedeniyle planlı enerji kesintisi akşam saatlerine kadar sürecektir",
+        description:
+          "Marmaris İçmeler mahallesinde devam eden şebeke yenileme ve trafo bakım çalışmaları nedeniyle planlı enerji kesintisi akşam saatlerine kadar sürecektir",
+      },
+    ]);
+
+    expect(lines).toHaveLength(2);
+    expect(lines[0]).toBe(
+      "🟠 <b>[Bodrum]</b> Bodrum açıklarında 4.1 büyüklüğünde deprem kaydedildi — <i>AFAD</i>"
+    );
+    // Başlık içinde tekrar eden "AFAD:" veya "[Bodrum]" öneki ve tekrar eden açıklama gövdesi olmamalı
+    expect(lines[0]).not.toContain("AFAD:");
+    expect(lines[0]).not.toContain("derinlik 7 km");
+
+    // Uzun uyarı satırı görünürde <= 140 karakter olmalı ve kelime ortasından kesilmemeli
+    const visibleSecond = lines[1].replace(/<[^>]+>/g, "");
+    expect(visibleSecond.length).toBeLessThanOrEqual(140);
+    expect(lines[1]).toContain("🔴 <b>[Marmaris]</b>");
+    expect(lines[1]).toContain(" — <i>ADM Elektrik</i>");
+    expect(lines[1]).not.toContain("ADM Elektrik -");
+    expect(visibleSecond).toContain("… — ADM Elektrik");
+  });
+
+  it("Mutfak-Salon ayrımı: dahili senkronizasyon, baraj düğümü ve 0-sinyalli özetleri vatandaş bülteninden ayıklar", () => {
+    const html = buildDailyDigestHtml({
+      dateHeader: "30 Kasım 2026 Pazartesi",
+      aiSummaries: [],
+      alerts: [],
+      monitorData: [
+        {
+          category: "genel",
+          district_name: "Menteşe",
+          content: JSON.stringify({
+            tabKey: "genel",
+            summary: "Muğla (13 ilçe, 1.066.736 nüfus) — Grup B canlı senkronizasyon tamamlandı.",
+            metrics: { socialPostsAnalyzed: 0, activeAlertCount: 0, scanGroup: "B" },
+          }),
+        },
+        {
+          category: "diyagram",
+          district_name: "Menteşe",
+          content: JSON.stringify({
+            tabKey: "diyagram",
+            summary: "13 ilçe, 412 protokol üyesi ve 8 baraj düğümü senkronize edildi.",
+            metrics: { districtNodes: 13, protocolNodes: 412, damNodes: 8 },
+          }),
+        },
+        {
+          category: "ekonomi",
+          district_name: "Menteşe",
+          content: JSON.stringify({
+            tabKey: "ekonomi",
+            summary: "Toplam yerel yönetim bütçesi 44.8 Milyar ₺ (2026); 0 güncel ekonomi/ihale sinyali işlendi.",
+            metrics: { combinedTotalBillionTry: 44.8, budgetYear: 2026, socialMentions: 0 },
+          }),
+        },
+        {
+          category: "turizm",
+          district_name: "Menteşe",
+          content: JSON.stringify({
+            tabKey: "turizm",
+            summary: "2026/2027 turizm verileri ve 0 turizm sinyali senkronize edildi.",
+            metrics: { hotelOccupancyPct: null, headlinesCount: 0, socialMentions: 0 },
+          }),
+        },
+        {
+          category: "ulasim",
+          district_name: "Menteşe",
+          content: JSON.stringify({
+            tabKey: "ulasim",
+            summary: "13 ilçe trafik/altyapı akışı ve 0 güncel yol/altyapı bildirimi işlendi.",
+            metrics: { activeIncidentsCount: 0, socialMentions: 0 },
+          }),
+        },
+        {
+          category: "cevre",
+          district_name: "Bodrum",
+          content: JSON.stringify({
+            tabKey: "cevre",
+            summary: "8 resmi Muğla barajı izleniyor; 3 barajda güncel ölçüm doğrulandı.",
+            metrics: { damCount: 8, verifiedDamCount: 3, avgOccupancyPct: 54.2, socialMentions: 2 },
+          }),
+        },
+      ],
+      protocolMembers: [],
+    });
+
+    expect(html).not.toMatch(/Grup B canlı senkronizasyon/i);
+    expect(html).not.toMatch(/baraj düğümü/i);
+    expect(html).not.toMatch(/senkronize edildi/i);
+    expect(html).not.toMatch(/0 güncel/i);
+    expect(html).not.toContain("DİYAGRAM");
+    expect(html).not.toContain("Turizm");
+    expect(html).not.toContain("Ulaşım");
+    // Anlamlı vatandaş metrikleri korunmalı
+    expect(html).toContain("Yerel yönetim bütçesi 44.8 Milyar ₺ (2026)");
+    expect(html).toContain("Baraj doluluğu ort. %54.2 (3/8 baraj)");
+  });
+
+  it("Protokol doğruluk koruması: Seddar YAVUZ, pasif kayıtlar ve Vali Yardımcısı karışmasını engeller; Dr. İdris Akbıyık'ı doğrular", () => {
+    const resolved = resolveActiveMuglaProtocol([
+      { isim: "Seddar YAVUZ", unvan: "Muğla Valisi", updated_at: "2026-11-30T08:00:00Z" },
+      { isim: "Mehmet Yardımcı", unvan: "Muğla Vali Yardımcısı", updated_at: "2026-11-30T07:00:00Z" },
+      { isim: "Eski Vali", unvan: "Muğla Valisi", is_active: false, updated_at: "2026-11-30T06:00:00Z" },
+      { isim: "Dr. İdris Akbıyık", unvan: "Muğla Valisi", is_active: true, updated_at: "2026-11-29T06:00:00Z" },
+      { isim: "Ahmet Aras", unvan: "Muğla Büyükşehir Belediye Başkanı", is_active: true },
+    ]);
+
+    expect(resolved.governor?.isim).toBe("Dr. İdris Akbıyık");
+    expect(resolved.mayor?.isim).toBe("Ahmet Aras");
+    expect(resolved.activeMembers.some((m) => /seddar/i.test(String(m.isim)))).toBe(false);
+
+    // Yalnızca stale "Seddar YAVUZ" kaydı gelse bile bültende asla görünmemeli, Dr. İdris Akbıyık gösterilmeli
+    const agentHtml = buildAgentTelegramDigestHtml({
+      now: new Date("2026-11-30T07:00:00Z"),
+      protocolMembers: [
+        { isim: "Seddar YAVUZ", unvan: "Muğla Valisi", updated_at: "2026-11-30T08:00:00Z" },
+        { isim: "Ahmet Aras", unvan: "Muğla Büyükşehir Belediye Başkanı" },
+      ],
+      aiSummaries: [
+        {
+          type: "daily",
+          summary: "## Günlük Durum\nProtokol: Muğla Valisi Seddar YAVUZ ile 412 kayıt senkronize edildi.",
+        },
+      ],
+    });
+
+    expect(agentHtml).not.toMatch(/Seddar\s+Yavuz/i);
+    expect(agentHtml).not.toContain("##");
+    expect(agentHtml).toContain("Dr. İdris Akbıyık");
+    expect(agentHtml).toContain("Ahmet Aras");
   });
 });
 

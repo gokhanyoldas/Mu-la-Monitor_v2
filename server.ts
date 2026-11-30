@@ -11,6 +11,7 @@ import {
 } from "./api/intel/topic-grounding.ts";
 import { getFlightsPayload } from "./api/flights.ts";
 import sendTelegramDigestHandler from "./api/telegram/send-digest.ts";
+import sendNewsletterDigestHandler from "./api/newsletter/send-digest.ts";
 
 const PORT = Number(process.env.PORT || 3000);
 const GEMINI_MODEL = process.env.GEMINI_MODEL || "gemini-4-hydrogen";
@@ -76,6 +77,11 @@ async function startServer() {
   // Telegram Günlük Muğla Bülteni (Bearer TELEGRAM_DIGEST_SECRET / CRON_SECRET korumalı)
   app.all("/api/telegram/send-digest", async (req, res) => {
     await sendTelegramDigestHandler(req, res);
+  });
+
+  // E-Posta Günlük Muğla Bülteni (Bearer NEWSLETTER_DIGEST_SECRET / CRON_SECRET korumalı)
+  app.all("/api/newsletter/send-digest", async (req, res) => {
+    await sendNewsletterDigestHandler(req, res);
   });
 
   // Step 3: Multi-Issue Decomposition, Implicit Subtext & Multimodal Post Analysis

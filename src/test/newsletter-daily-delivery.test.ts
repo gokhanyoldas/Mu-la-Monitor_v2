@@ -1,0 +1,511 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  buildNewsletterEmailContent,
+  buildUnsubscribeUrl,
+  dispatchDailyNewsletterDigest,
+  fetchActiveNewsletterSubscribers,
+  resetNewsletterDigestMemoryGuard,
+  resolveEmailProvider,
+  sendDailyNewsletterDigest,
+  sendEmailViaProvider,
+  verifyNewsletterDigestAuth,
+} from "../../api/newsletter/send-digest";
+import {
+  buildAgentNewsletterEmailHtml,
+  sendDailyNewsletterDigestFromAgent,
+} from "../../scripts/run-autonomous-agent.mjs";
+
+const FIXED_DATE = new Date("2026-11-30T06:30:00Z"); // 2026-11-30 09:30 Europe/Istanbul
+
+describe("Newsletter daily delivery — provider selection (Resend vs Gmail SMTP fallback)", () => {
+  it("prefers Resend when both RESEND_API_KEY and verified RESEND_FROM_EMAIL are configured", () => {
+    const provider = resolveEmailProvider({
+      RESEND_API_KEY: "re_live_example_key",
+      RESEND_FROM_EMAIL: "Muğla Monitör <bulten@muglamonitor.tr>",
+      SMTP_USER: "fallback@gmail.com",
+      SMTP_PASS: "app-password",
+    });
+
+    expect(provider).toEqual({
+      provider: "resend",
+      apiKey: "re_live_example_key",
+      from: "Muğla Monitör <bulten@muglamonitor.tr>",
+    });
+  });
+
+  it("falls back cleanly to Gmail SMTP (smtp.gmail.com:465 SSL) when RESEND_FROM_EMAIL is missing", () => {
+    const provider = resolveEmailProvider({
+      RESEND_API_KEY: "re_live_example_key",
+      SMTP_USER: "muglamonitor@gmail.com",
+      SMTP_PASS: "abcd efgh ijkl mnop",
+    });
+
+    expect(provider).toEqual({
+      provider: "smtp",
+      host: "smtp.gmail.com",
+      port: 465,
+      secure: true,
+      user: "muglamonitor@gmail.com",
+      pass: "abcd efgh ijkl mnop",
+      from: "Muğla Monitör <muglamonitor@gmail.com>",
+    });
+  });
+
+  it("uses Gmail SMTP directly when only SMTP_USER and SMTP_PASS are provided", () => {
+    const provider = resolveEmailProvider({
+      SMTP_USER: "muglamonitor@gmail.com",
+      SMTP_PASS: "gmail-app-secret",
+    });
+
+    expect(provider?.provider).toBe("smtp");
+    if (provider?.provider === "smtp") {
+      expect(provider.host).toBe("smtp.gmail.com");
+      expect(provider.port).toBe(465);
+      expect(provider.secure).toBe(true);
+      expect(provider.user).toBe("muglamonitor@gmail.com");
+    }
+  });
+
+  it("returns null when neither Resend nor Gmail SMTP credentials are complete", () => {
+    expect(resolveEmailProvider({})).toBeNull();
+    expect(resolveEmailProvider({ RESEND_API_KEY: "re_only_key" })).toBeNull();
+    expect(resolveEmailProvider({ SMTP_USER: "onlyuser@gmail.com" })).toBeNull();
+  });
+});
+
+describe("Newsletter daily delivery — dark/emerald HTML rendering hygiene & personalization", () => {
+  it("renders dark/emerald HTML with no raw Markdown, no mid-word cuts, no robotic jargon, active governor, district focus, and KVKK unsubscribe link", () => {
+    const result = buildNewsletterEmailContent({
+      now: FIXED_DATE,
+      siteUrl: "https://muglamonitor.example.com/",
+      subscriberDistricts: ["Bodrum", "Fethiye"],
+      unsubscribeToken: "tok-kvkk-998877",
+      aiSummaries: [
+        {
+          type: "daily_brief",
+          title: "## Günlük Muğla Özeti",
+          content:
+            "### Genel Görünüm\n- **Bodrum** yarımadasında su altyapısı bakım çalışmaları planlı olarak sürüyor.\n- __Fethiye__ sahil hattında trafik akışı normale döndü ve feribot seferleri zamanında yapılıyor. ".repeat(
+              3
+            ),
+        },
+      ],
+      alerts: [
+        {
+          title: "MUSKİ: Bodrum Ortakent hattında planlı su kesintisi",
+          description: "Bodrum Ortakent hattında planlı su kesintisi nedeniyle basınç düşüşü yaşanabilir.",
+          severity: "high",
+          district_name: "Bodrum",
+          source: "MUSKİ",
+        },
+        {
+          title: "Marmaris İçmeler kavşağında asfalt yenileme çalışması",
+          description: "Marmaris İçmeler kavşağında asfalt yenileme çalışması gün boyu sürecek.",
+          severity: "medium",
+          district_name: "Marmaris",
+          source: "KGM",
+        },
+      ],
+      monitorData: [
+        {
+          source: "sync_engine",
+          district_name: "Menteşe",
+          content: "Grup B canlı senkronizasyon tamamlandı, 0 güncel su sinyali işlendi, baraj düğümü senkronize edildi.",
+          category: "su",
+        },
+        {
+          source: "traffic_monitor",
+          district_name: "Bodrum",
+          content: "Turgutreis çevre yolunda akşam saatlerinde yoğunluk %38 seviyesinde ölçüldü.",
+          category: "ulasim",
+        },
+      ],
+      protocolMembers: [
+        {
+          isim: "Seddar YAVUZ",
+          unvan: "Muğla Valisi",
+          status: "archived",
+          updated_at: "2026-11-30T00:00:00Z",
+        },
+        {
+          isim: "Dr. İdris Akbıyık",
+          unvan: "Muğla Valisi",
+          status: "active",
+          updated_at: "2026-11-29T10:00:00Z",
+        },
+        {
+          isim: "Ahmet Aras",
+          unvan: "Muğla Büyükşehir Belediye Başkanı",
+          status: "active",
+          updated_at: "2026-11-29T10:00:00Z",
+        },
+      ],
+    });
+
+    expect(result.subject).toBe("Muğla Monitör — Günlük Şehir Bülteni");
+
+    // Dark/emerald palette present
+    expect(result.html).toContain("#090d12");
+    expect(result.html).toContain("#0f1722");
+    expect(result.html).toContain("#10b981");
+    expect(result.html).toContain("#34d399");
+
+    // No raw Markdown syntax anywhere in HTML or plain text
+    for (const output of [result.html, result.text]) {
+      expect(output).not.toMatch(/(^|\n|>)\s*#{1,6}\s/);
+      expect(output).not.toContain("**");
+      expect(output).not.toContain("__");
+    }
+
+    // No internal / robotic engine phrases
+    expect(result.html).not.toMatch(/Grup\s+[A-D]\s+canlı\s+senkronizasyon/i);
+    expect(result.html).not.toContain("baraj düğümü");
+    expect(result.html).not.toContain("senkronize edildi");
+    expect(result.html).not.toContain("0 güncel");
+
+    // Redundant source prefix stripped and duplicate title+body omitted
+    expect(result.html).not.toContain("MUSKİ: Bodrum Ortakent");
+    expect(result.html).toContain("Bodrum Ortakent hattında planlı su kesintisi");
+    expect(result.html).not.toContain("planlı su kesintisi: Bodrum Ortakent");
+
+    // Selected districts highlighted & full Muğla context preserved
+    expect(result.html).toContain("Seçili İlçeleriniz Öne Çıkanlar");
+    expect(result.html).toContain("SEÇİLİ İLÇE");
+    expect(result.html).toContain("Bodrum");
+    expect(result.html).toContain("Fethiye");
+    expect(result.html).toContain("Marmaris");
+
+    // Active governor verified, stale Seddar YAVUZ excluded
+    expect(result.html).toContain("Dr. İdris Akbıyık");
+    expect(result.html).not.toContain("Seddar YAVUZ");
+
+    // No mid-word truncation before ellipsis (if truncated, ends cleanly on a full word/sentence)
+    expect(result.html).not.toMatch(/[a-zçğıöşü]{1,2}…/i);
+
+    // Working one-click KVKK/İYS unsubscribe link
+    const expectedUnsubUrl =
+      "https://muglamonitor.example.com/?newsletter_unsubscribe=tok-kvkk-998877";
+    expect(result.unsubscribeUrl).toBe(expectedUnsubUrl);
+    expect(result.html).toContain(expectedUnsubUrl);
+    expect(result.html).toContain("Tek tıkla abonelikten çık");
+    expect(result.text).toContain(expectedUnsubUrl);
+  });
+
+  it("builds a clean fallback manage URL when legacy subscribers do not have an unsubscribe token", () => {
+    expect(buildUnsubscribeUrl("https://muglamonitor.example.com", "")).toBe(
+      "https://muglamonitor.example.com/?newsletter_manage=1"
+    );
+    expect(buildUnsubscribeUrl("https://muglamonitor.example.com/", "abc 123")).toBe(
+      "https://muglamonitor.example.com/?newsletter_unsubscribe=abc%20123"
+    );
+  });
+
+  it("exposes the same clean builder through buildAgentNewsletterEmailHtml", () => {
+    const built = buildAgentNewsletterEmailHtml({
+      now: FIXED_DATE,
+      aiSummaries: [{ type: "daily_brief", content: "## Başlık\n**Muğla** genelinde sakin seyir." }],
+      unsubscribeToken: "agent-tok-1",
+      siteUrl: "https://muglamonitor.example.com",
+    });
+
+    expect(built.subject).toBe("Muğla Monitör — Günlük Şehir Bülteni");
+    expect(built.html).not.toContain("##");
+    expect(built.html).not.toContain("**");
+    expect(built.html).toContain("?newsletter_unsubscribe=agent-tok-1");
+  });
+});
+
+describe("Newsletter daily delivery — provider transport, headers, and secret redaction", () => {
+  it("dispatches via Resend REST API with RFC 8058 List-Unsubscribe headers", async () => {
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => ({ id: "re_msg_12345" }),
+    });
+
+    const res = await sendEmailViaProvider({
+      providerConfig: {
+        provider: "resend",
+        apiKey: "re_secret_token_999",
+        from: "Muğla Monitör <bulten@muglamonitor.tr>",
+      },
+      to: "okur@example.com",
+      subject: "Muğla Monitör — Günlük Şehir Bülteni",
+      html: "<p>Merhaba</p>",
+      text: "Merhaba",
+      unsubscribeUrl: "https://muglamonitor.tr/?newsletter_unsubscribe=tok-1",
+      fetchImpl: fetchMock as unknown as typeof fetch,
+    });
+
+    expect(res).toEqual({
+      ok: true,
+      provider: "resend",
+      messageId: "re_msg_12345",
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(url).toBe("https://api.resend.com/emails");
+    expect((init.headers as Record<string, string>).Authorization).toBe(
+      "Bearer re_secret_token_999"
+    );
+    const body = JSON.parse(String(init.body));
+    expect(body.to).toEqual(["okur@example.com"]);
+    expect(body.headers["List-Unsubscribe"]).toBe(
+      "<https://muglamonitor.tr/?newsletter_unsubscribe=tok-1>"
+    );
+    expect(body.headers["List-Unsubscribe-Post"]).toBe("List-Unsubscribe=One-Click");
+  });
+
+  it("dispatches via Gmail SMTP (smtp.gmail.com:465 SSL) and redacts SMTP password on failure", async () => {
+    const sendMail = vi.fn().mockResolvedValue({ messageId: "<smtp-msg-1@gmail.com>" });
+    const close = vi.fn();
+    const createTransport = vi.fn().mockReturnValue({ sendMail, close });
+
+    const okRes = await sendEmailViaProvider({
+      providerConfig: {
+        provider: "smtp",
+        host: "smtp.gmail.com",
+        port: 465,
+        secure: true,
+        user: "mugla@gmail.com",
+        pass: "super-secret-app-pass",
+        from: "Muğla Monitör <mugla@gmail.com>",
+      },
+      to: "abone@example.com",
+      subject: "Muğla Monitör — Günlük Şehir Bülteni",
+      html: "<p>Bülten</p>",
+      text: "Bülten",
+      unsubscribeUrl: "https://muglamonitor.tr/?newsletter_unsubscribe=tok-smtp",
+      createTransport,
+    });
+
+    expect(okRes).toEqual({
+      ok: true,
+      provider: "smtp",
+      messageId: "<smtp-msg-1@gmail.com>",
+    });
+    expect(createTransport).toHaveBeenCalledWith({
+      host: "smtp.gmail.com",
+      port: 465,
+      secure: true,
+      auth: { user: "mugla@gmail.com", pass: "super-secret-app-pass" },
+    });
+    expect(close).toHaveBeenCalledTimes(1);
+
+    // Failure redacts password
+    const failingTransport = vi.fn().mockReturnValue({
+      sendMail: vi.fn().mockRejectedValue(new Error("AUTH failed for super-secret-app-pass")),
+      close: vi.fn(),
+    });
+    const failRes = await sendEmailViaProvider({
+      providerConfig: {
+        provider: "smtp",
+        host: "smtp.gmail.com",
+        port: 465,
+        secure: true,
+        user: "mugla@gmail.com",
+        pass: "super-secret-app-pass",
+        from: "Muğla Monitör <mugla@gmail.com>",
+      },
+      to: "abone@example.com",
+      subject: "Muğla Monitör — Günlük Şehir Bülteni",
+      html: "<p>Bülten</p>",
+      createTransport: failingTransport,
+    });
+
+    expect(failRes.ok).toBe(false);
+    expect(failRes.error).not.toContain("super-secret-app-pass");
+    expect(failRes.error).toContain("[REDACTED]");
+  });
+});
+
+describe("Newsletter daily delivery — subscriber schema compatibility, safe no-op, dedup & auth", () => {
+  beforeEach(() => {
+    resetNewsletterDigestMemoryGuard();
+  });
+
+  it("supports KVKK double opt-in schema and automatically falls back to legacy subscribed=true schema", async () => {
+    const kvkkSelect = vi.fn().mockResolvedValue({
+      data: [
+        { email: "Ali@Example.com", districts: ["Bodrum"], unsubscribe_token: "tok-a", status: "active" },
+        { email: "ali@example.com", districts: ["Bodrum"], unsubscribe_token: "tok-dup", status: "active" },
+        { email: "invalid-email", districts: [], unsubscribe_token: "tok-bad", status: "active" },
+      ],
+    });
+    const kvkkRes = await fetchActiveNewsletterSubscribers(kvkkSelect);
+    expect(kvkkRes.schema).toBe("kvkk_double_opt_in");
+    expect(kvkkRes.subscribers).toHaveLength(1);
+    expect(kvkkRes.subscribers[0].email).toBe("ali@example.com");
+
+    const legacySelect = vi
+      .fn()
+      .mockResolvedValueOnce({ error: "column newsletter_subscribers.status does not exist" })
+      .mockResolvedValueOnce({
+        data: [{ email: "legacy@example.com", subscribed: true, preferred_language: "tr" }],
+      });
+    const legacyRes = await fetchActiveNewsletterSubscribers(legacySelect);
+    expect(legacyRes.schema).toBe("authenticated_toggle");
+    expect(legacyRes.subscribers).toEqual([
+      { email: "legacy@example.com", districts: [], unsubscribe_token: "" },
+    ]);
+  });
+
+  it("safely no-ops without crashing when credentials are missing or zero active subscribers exist", async () => {
+    const selectTable = vi.fn().mockResolvedValue({ data: [] });
+
+    const noCreds = await dispatchDailyNewsletterDigest({
+      selectTable,
+      env: {},
+      now: FIXED_DATE,
+      logger: { log: vi.fn(), warn: vi.fn() },
+    });
+    expect(noCreds.ok).toBe(true);
+    expect(noCreds.skipped).toBe(true);
+    expect(noCreds.reason).toBe("email_provider_not_configured");
+    expect(selectTable).not.toHaveBeenCalled();
+
+    const zeroSubs = await sendDailyNewsletterDigestFromAgent({
+      supabase: {
+        select: vi.fn().mockResolvedValue({ data: [] }),
+        upsert: vi.fn().mockResolvedValue({ error: null }),
+      },
+      env: {
+        SMTP_USER: "muglamonitor@gmail.com",
+        SMTP_PASS: "app-pass",
+      },
+      now: FIXED_DATE,
+    });
+    expect(zeroSubs.ok).toBe(true);
+    expect(zeroSubs.skipped).toBe(true);
+    expect(zeroSubs.reason).toBe("no_active_subscribers");
+    expect(zeroSubs.sent).toBe(0);
+  });
+
+  it("dispatches once per Europe/Istanbul day via agent and deduplicates subsequent runs", async () => {
+    const sendMail = vi.fn().mockResolvedValue({ messageId: "<m1@gmail.com>" });
+    const close = vi.fn();
+    const createTransport = vi.fn().mockReturnValue({ sendMail, close });
+    const upsertMock = vi.fn().mockResolvedValue({ error: null });
+
+    const supabaseMock = {
+      select: vi.fn(async (table: string) => {
+        if (table === "live_data_cache") return { data: [] };
+        if (table === "newsletter_subscribers") {
+          return {
+            data: [
+              {
+                email: "vatandas@example.com",
+                districts: ["Menteşe"],
+                unsubscribe_token: "tok-mentese-1",
+                status: "active",
+              },
+            ],
+          };
+        }
+        return { data: [] };
+      }),
+      upsert: upsertMock,
+    };
+
+    const first = await sendDailyNewsletterDigestFromAgent({
+      supabase: supabaseMock,
+      env: {
+        SMTP_USER: "muglamonitor@gmail.com",
+        SMTP_PASS: "app-pass-123",
+        PUBLIC_APP_URL: "https://muglamonitor.example.com",
+      },
+      createTransport,
+      now: FIXED_DATE,
+      fallbackAiSummaries: [{ type: "daily_brief", content: "## Özet\nMuğla genelinde durum normal." }],
+    });
+
+    expect(first.ok).toBe(true);
+    expect(first.skipped).toBe(false);
+    expect(first.provider).toBe("smtp");
+    expect(first.sent).toBe(1);
+    expect(sendMail).toHaveBeenCalledTimes(1);
+    expect(close).toHaveBeenCalledTimes(1);
+    expect(upsertMock).toHaveBeenCalledWith(
+      "live_data_cache",
+      expect.arrayContaining([
+        expect.objectContaining({ data_type: "newsletter_digest_last_sent" }),
+      ]),
+      { onConflict: "data_type" }
+    );
+
+    // Second run same day is deduplicated cleanly
+    const second = await sendDailyNewsletterDigestFromAgent({
+      supabase: supabaseMock,
+      env: {
+        SMTP_USER: "muglamonitor@gmail.com",
+        SMTP_PASS: "app-pass-123",
+      },
+      createTransport,
+      now: FIXED_DATE,
+    });
+    expect(second.ok).toBe(true);
+    expect(second.skipped).toBe(true);
+    expect(second.reason).toBe("already_sent_today");
+    expect(sendMail).toHaveBeenCalledTimes(1);
+  });
+
+  it("enforces fail-closed Bearer authentication on /api/newsletter/send-digest and supports Resend API dispatch", async () => {
+    expect(verifyNewsletterDigestAuth("Bearer anything", {}).statusCode).toBe(503);
+    expect(
+      verifyNewsletterDigestAuth(undefined, { NEWSLETTER_DIGEST_SECRET: "secret-1" }).statusCode
+    ).toBe(401);
+    expect(
+      verifyNewsletterDigestAuth("Bearer wrong", { NEWSLETTER_DIGEST_SECRET: "secret-1" })
+        .statusCode
+    ).toBe(403);
+    expect(
+      verifyNewsletterDigestAuth("Bearer secret-1", { NEWSLETTER_DIGEST_SECRET: "secret-1" })
+        .authorized
+    ).toBe(true);
+    expect(
+      verifyNewsletterDigestAuth("Bearer cron-2", { CRON_SECRET: "cron-2" }).authorized
+    ).toBe(true);
+
+    // End-to-end API helper check with Resend
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("/rest/v1/live_data_cache") && !url.includes("on_conflict")) {
+        return { ok: true, status: 200, json: async () => [] } as Response;
+      }
+      if (url.includes("/rest/v1/newsletter_subscribers")) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => [
+            {
+              email: "okur@mugla.tr",
+              districts: ["Datça"],
+              unsubscribe_token: "tok-datca",
+              status: "active",
+            },
+          ],
+        } as Response;
+      }
+      if (url.startsWith("https://api.resend.com/emails")) {
+        return { ok: true, status: 200, json: async () => ({ id: "re_ok_1" }) } as Response;
+      }
+      return { ok: true, status: 200, json: async () => [] } as Response;
+    });
+
+    const apiRes = await sendDailyNewsletterDigest({
+      env: {
+        SUPABASE_URL: "https://demo.supabase.co",
+        SUPABASE_SERVICE_ROLE_KEY: "service-role-test",
+        RESEND_API_KEY: "re_api_key_test",
+        RESEND_FROM_EMAIL: "Muğla Monitör <bulten@muglamonitor.tr>",
+      },
+      fetchImpl: fetchMock as unknown as typeof fetch,
+      now: FIXED_DATE,
+    });
+
+    expect(apiRes.ok).toBe(true);
+    expect(apiRes.provider).toBe("resend");
+    expect(apiRes.sent).toBe(1);
+    expect(apiRes.failed).toBe(0);
+  });
+});

@@ -1,0 +1,985 @@
+// api/_lib/newsletterMailer.mjs
+// Muğla Monitör v2 — KVKK/İYS Uyumlu Otomatik Günlük E-Posta Bülteni Motoru
+//
+// Hibrit Sağlayıcı Önceliği:
+//   1. Resend REST API (RESEND_API_KEY + doğrulanmış RESEND_FROM_EMAIL tanımlıysa)
+//   2. Gmail SMTP SSL :465 via nodemailer (SMTP_USER + SMTP_PASS tanımlıysa)
+//   3. Hiçbiri yoksa güvenli, hatasız no-op (otonom ajanı asla çökertmez)
+//
+// Veri Hijyeni:
+//   • `telegramDigestFormatter.mjs` katmanını doğrudan paylaşır:
+//     ham Markdown (`##`, `**`, `__`, `- `), kelime ortasından kesme, dahili motor jargonu
+//     veya eski/yanlış vali kayıtları ASLA e-postaya yansımaz.
+//   • Abonenin seçtiği ilçeler tam Muğla bülteninin üstünde zümrüt vurgu şeridiyle öne çıkar.
+//   • Alt bilgide mevcut `?newsletter_unsubscribe=<token>` 1-tık KVKK/İYS çıkış bağlantısı
+//     ve RFC 8058 `List-Unsubscribe` başlıkları yer alır.
+
+import {
+  escapeTelegramHtml,
+  extractCitizenMonitorItems,
+  extractStructuredAlerts,
+  formatMarkdownToTelegramHtml,
+  formatTurkishDateHeader,
+  getIstanbulDateKey,
+  resolveActiveMuglaProtocol,
+  sanitizePublicSiteUrl,
+  selectPrimaryAiSummary,
+  stripMarkdownPlain,
+} from "./telegramDigestFormatter.mjs";
+
+export const NEWSLETTER_SUBJECT = "Muğla Monitör — Günlük Şehir Bülteni";
+export const NEWSLETTER_DEDUP_CACHE_KEY = "newsletter_digest_last_sent";
+const EMAIL_BATCH_LIMIT = 200;
+const EMAIL_ADDRESS_RE = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
+
+const inMemoryNewsletterSentDates = new Set();
+
+export function resetNewsletterDigestMemoryGuard() {
+  inMemoryNewsletterSentDates.clear();
+}
+
+function cleanEnvValue(raw) {
+  if (typeof raw !== "string") return "";
+  return raw.replace(/[\r\n\t]+/g, "").trim();
+}
+
+function redactSecret(message, secrets = []) {
+  let safe = String(message ?? "Bilinmeyen hata");
+  for (const s of secrets) {
+    if (typeof s === "string" && s.length >= 4) {
+      safe = safe.split(s).join("[REDACTED]");
+    }
+  }
+  return safe;
+}
+
+function normalizeDistrictKey(name) {
+  return String(name ?? "")
+    .toLocaleLowerCase("tr-TR")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/ı/g, "i")
+    .trim();
+}
+
+/**
+ * Hibrit e-posta sağlayıcısını ortam değişkenlerinden çözer:
+ * 1) `RESEND_API_KEY` + geçerli `RESEND_FROM_EMAIL` varsa -> Resend REST API
+ * 2) Aksi halde `SMTP_USER` + `SMTP_PASS` varsa -> Gmail SMTP (`smtp.gmail.com:465` SSL)
+ * 3) Aksi halde `null` (güvenli atlama).
+ */
+export function resolveEmailProvider(env = process.env) {
+  const resendApiKey = cleanEnvValue(env?.RESEND_API_KEY);
+  const resendFromEmail = cleanEnvValue(env?.RESEND_FROM_EMAIL);
+
+  if (resendApiKey && resendFromEmail && resendFromEmail.includes("@")) {
+    return {
+      provider: "resend",
+      apiKey: resendApiKey,
+      from: resendFromEmail.includes("<")
+        ? resendFromEmail
+        : `Muğla Monitör <${resendFromEmail}>`,
+    };
+  }
+
+  const smtpUser = cleanEnvValue(env?.SMTP_USER);
+  const smtpPass = cleanEnvValue(env?.SMTP_PASS);
+  const smtpFromRaw = cleanEnvValue(env?.SMTP_FROM_EMAIL || env?.NEWSLETTER_FROM_EMAIL);
+
+  if (smtpUser && smtpPass) {
+    const from =
+      smtpFromRaw && smtpFromRaw.includes("@")
+        ? smtpFromRaw.includes("<")
+          ? smtpFromRaw
+          : `Muğla Monitör <${smtpFromRaw}>`
+        : `Muğla Monitör <${smtpUser}>`;
+
+    return {
+      provider: "smtp",
+      host: "smtp.gmail.com",
+      port: 465,
+      secure: true,
+      user: smtpUser,
+      pass: smtpPass,
+      from,
+    };
+  }
+
+  return null;
+}
+
+/**
+ * Mevcut KVKK/İYS 1-tık abonelik çıkış bağlantısını üretir (`NewsletterActionBanner` -> `unsubscribe_newsletter` RPC).
+ */
+export function buildUnsubscribeUrl(siteUrl, unsubscribeToken) {
+  const safeBase = sanitizePublicSiteUrl(siteUrl);
+  const token = typeof unsubscribeToken === "string" ? unsubscribeToken.trim() : "";
+  if (token) {
+    return `${safeBase}/?newsletter_unsubscribe=${encodeURIComponent(token)}`;
+  }
+  return `${safeBase}/?newsletter_manage=1`;
+}
+
+/**
+ * Temiz Telegram-uyumlu özet HTML'ini (`<b>`, `<i>`, `• `, satır sonları) koyu/zümrüt e-posta
+ * paragraf/başlık/liste bloklarına çevirir; ham Markdown kesinlikle içermez.
+ */
+function renderSummaryBlocksForEmail(rawSummary) {
+  const cleanHtml = formatMarkdownToTelegramHtml(rawSummary, 760);
+  if (!cleanHtml) return { html: "", plain: "" };
+
+  const lines = cleanHtml.split("\n");
+  const htmlParts = [];
+  const plainParts = [];
+  let openList = false;
+
+  const closeList = () => {
+    if (openList) {
+      htmlParts.push(`</ul>`);
+      openList = false;
+    }
+  };
+
+  for (const rawLine of lines) {
+    const line = rawLine.trim();
+    if (!line) {
+      closeList();
+      continue;
+    }
+
+    // Tamamı kalın başlık satırı (`<b>...</b>`)
+    const headingMatch = line.match(/^<b>([^<]+)<\/b>$/);
+    if (headingMatch) {
+      closeList();
+      htmlParts.push(
+        `<h3 style="margin:14px 0 6px;font-size:13px;font-weight:700;letter-spacing:0.3px;color:#34d399;text-transform:uppercase;">${headingMatch[1]}</h3>`
+      );
+      plainParts.push(`\n${stripMarkdownPlain(headingMatch[1])}`);
+      continue;
+    }
+
+    // Madde satırı (`• ...`)
+    if (line.startsWith("• ")) {
+      if (!openList) {
+        htmlParts.push(`<ul style="margin:6px 0 12px;padding-left:18px;color:#e2e8f0;">`);
+        openList = true;
+      }
+      const itemHtml = line.slice(2).trim();
+      htmlParts.push(
+        `<li style="margin:0 0 6px;font-size:14px;line-height:1.6;color:#e2e8f0;">${itemHtml}</li>`
+      );
+      plainParts.push(`• ${itemHtml.replace(/<[^>]+>/g, "")}`);
+      continue;
+    }
+
+    closeList();
+    htmlParts.push(
+      `<p style="margin:0 0 10px;font-size:14px;line-height:1.65;color:#e2e8f0;">${line}</p>`
+    );
+    plainParts.push(line.replace(/<[^>]+>/g, ""));
+  }
+
+  closeList();
+  return {
+    html: htmlParts.join("\n"),
+    plain: plainParts.join("\n").trim(),
+  };
+}
+
+function severityBadgeColors(severity) {
+  if (severity === "critical") {
+    return { bg: "#3b1116", border: "#ef4444", text: "#fca5a5" };
+  }
+  if (severity === "high") {
+    return { bg: "#33200a", border: "#f59e0b", text: "#fcd34d" };
+  }
+  return { bg: "#29230b", border: "#eab308", text: "#fde047" };
+}
+
+/**
+ * Koyu/zümrüt (dark/emerald) mobil uyumlu Türkçe HTML günlük bülten + düz metin sürümünü üretir.
+ * Abonenin seçtiği ilçeler varsa tam Muğla bülteninin üstünde vurgulanır.
+ */
+export function buildNewsletterEmailContent({
+  dateHeader,
+  now = new Date(),
+  monitorData = [],
+  alerts = [],
+  protocolMembers = [],
+  aiSummaries = [],
+  subscriberDistricts = [],
+  unsubscribeToken = "",
+  siteUrl,
+} = {}) {
+  const resolvedDateHeader =
+    typeof dateHeader === "string" && dateHeader.trim()
+      ? dateHeader.trim()
+      : formatTurkishDateHeader(now);
+  const safeSiteUrl = sanitizePublicSiteUrl(siteUrl);
+  const unsubscribeUrl = buildUnsubscribeUrl(safeSiteUrl, unsubscribeToken);
+
+  const selectedDistricts = Array.isArray(subscriberDistricts)
+    ? subscriberDistricts.map((d) => String(d || "").trim()).filter(Boolean)
+    : [];
+  const selectedDistrictSet = new Set(selectedDistricts.map(normalizeDistrictKey));
+  const hasSelectedDistricts = selectedDistrictSet.size > 0;
+
+  const rawSummary = selectPrimaryAiSummary(aiSummaries);
+  const summaryRendered = renderSummaryBlocksForEmail(rawSummary);
+
+  const allAlerts = extractStructuredAlerts(alerts, 6);
+  // Seçili ilçelere ait uyarıları üst sıraya al ama tam Muğla görünümünü koru
+  const sortedAlerts = hasSelectedDistricts
+    ? [
+        ...allAlerts.filter((a) => selectedDistrictSet.has(normalizeDistrictKey(a.district))),
+        ...allAlerts.filter((a) => !selectedDistrictSet.has(normalizeDistrictKey(a.district))),
+      ]
+    : allAlerts;
+
+  const monitorItems = extractCitizenMonitorItems(monitorData, 6);
+  const { activeMembers, governor, mayor } = resolveActiveMuglaProtocol(protocolMembers);
+
+  const scopeLabel = hasSelectedDistricts
+    ? `Öncelikli İlçeler: ${selectedDistricts.join(" · ")} (Tam Muğla Bülteni)`
+    : "Tüm Muğla (13 İlçe)";
+
+  const highlightedAlerts = hasSelectedDistricts
+    ? sortedAlerts.filter((a) => selectedDistrictSet.has(normalizeDistrictKey(a.district)))
+    : [];
+  const highlightedMonitor = hasSelectedDistricts
+    ? monitorItems.filter((m) =>
+        selectedDistrictSet.has(normalizeDistrictKey(m.district || m.rawDistrict))
+      )
+    : [];
+
+  // Seçili ilçe vurgu şeridi
+  const districtHighlightSection = hasSelectedDistricts
+    ? `
+      <tr>
+        <td style="padding:16px 24px 0;">
+          <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background:#08241d;border:1px solid #10b981;border-radius:10px;">
+            <tr>
+              <td style="padding:14px 16px;">
+                <div style="font-size:11px;font-weight:700;letter-spacing:1.2px;text-transform:uppercase;color:#34d399;margin-bottom:6px;">
+                  Seçili İlçeleriniz Öne Çıkanlar
+                </div>
+                <div style="font-size:13px;line-height:1.5;color:#ecfdf5;margin-bottom:${highlightedAlerts.length > 0 || highlightedMonitor.length > 0 ? "8px" : "0"};">
+                  ${selectedDistricts
+                    .map(
+                      (d) =>
+                        `<span style="display:inline-block;margin:2px 6px 2px 0;padding:3px 9px;border-radius:6px;background:#064e3b;border:1px solid #10b981;color:#a7f3d0;font-size:12px;font-weight:600;">${escapeTelegramHtml(d)}</span>`
+                    )
+                    .join("")}
+                </div>
+                ${
+                  highlightedAlerts.length > 0
+                    ? `<div style="font-size:12px;color:#d1fae5;line-height:1.5;">Seçili ilçelerinizde <strong>${highlightedAlerts.length}</strong> güncel uyarı aşağıda öncelikli olarak işaretlendi.</div>`
+                    : highlightedMonitor.length > 0
+                      ? `<div style="font-size:12px;color:#d1fae5;line-height:1.5;">Seçili ilçelerinize ait güncel başlıklar aşağıda zümrüt etiketle vurgulanmıştır.</div>`
+                      : `<div style="font-size:12px;color:#a7f3d0;line-height:1.5;">Seçili ilçelerinizde kayıtlı acil bir uyarı bulunmuyor; tüm Muğla özeti aşağıdadır.</div>`
+                }
+              </td>
+            </tr>
+          </table>
+        </td>
+      </tr>`
+    : "";
+
+  // Günün Özeti bölümü
+  const summarySection = summaryRendered.html
+    ? `
+      <tr>
+        <td style="padding:20px 24px 4px;">
+          <h2 style="margin:0 0 10px;font-size:15px;font-weight:700;color:#f8fafc;border-left:3px solid #10b981;padding-left:10px;">
+            Günün Özeti
+          </h2>
+          ${summaryRendered.html}
+        </td>
+      </tr>`
+    : "";
+
+  // Güncel Uyarılar bölümü
+  const alertRowsHtml =
+    sortedAlerts.length > 0
+      ? sortedAlerts
+          .map((item) => {
+            const colors = severityBadgeColors(item.severity);
+            const isFocus =
+              hasSelectedDistricts && selectedDistrictSet.has(normalizeDistrictKey(item.district));
+            const focusBadge = isFocus
+              ? `<span style="display:inline-block;margin-left:6px;padding:1px 6px;border-radius:4px;background:#064e3b;border:1px solid #10b981;color:#6ee7b7;font-size:10px;font-weight:700;letter-spacing:0.4px;vertical-align:middle;">SEÇİLİ İLÇE</span>`
+              : "";
+            const sourcePart = item.sourceLabel
+              ? ` <span style="color:#94a3b8;font-style:italic;">— ${escapeTelegramHtml(item.sourceLabel)}</span>`
+              : "";
+            return `
+              <tr>
+                <td style="padding:10px 12px;background:${isFocus ? "#0b221c" : "#111b29"};border:1px solid ${isFocus ? "#10b981" : "#1e293b"};border-radius:8px;">
+                  <div style="font-size:13px;line-height:1.55;color:#f1f5f9;">
+                    <span style="display:inline-block;padding:1px 7px;border-radius:4px;background:${colors.bg};border:1px solid ${colors.border};color:${colors.text};font-size:11px;font-weight:700;margin-right:6px;">${item.icon} ${escapeTelegramHtml(item.district)}</span>${focusBadge}
+                    <span style="display:inline-block;margin-top:4px;">${escapeTelegramHtml(item.headline)}${sourcePart}</span>
+                  </div>
+                </td>
+              </tr>
+              <tr><td style="height:8px;font-size:0;line-height:0;">&nbsp;</td></tr>`;
+          })
+          .join("")
+      : `
+        <tr>
+          <td style="padding:12px 14px;background:#0b221c;border:1px solid #065f46;border-radius:8px;font-size:13px;color:#a7f3d0;">
+            ✅ Kayıtlı kritik şehir uyarısı bulunmuyor.
+          </td>
+        </tr>`;
+
+  const alertsSection = `
+    <tr>
+      <td style="padding:18px 24px 4px;">
+        <h2 style="margin:0 0 10px;font-size:15px;font-weight:700;color:#f8fafc;border-left:3px solid #10b981;padding-left:10px;">
+          Güncel Uyarılar (${sortedAlerts.length})
+        </h2>
+        <table role="presentation" width="100%" cellspacing="0" cellpadding="0">
+          ${alertRowsHtml}
+        </table>
+      </td>
+    </tr>`;
+
+  // Sekme & İlçe Özetleri bölümü
+  const monitorSection =
+    monitorItems.length > 0
+      ? `
+        <tr>
+          <td style="padding:16px 24px 4px;">
+            <h2 style="margin:0 0 10px;font-size:15px;font-weight:700;color:#f8fafc;border-left:3px solid #10b981;padding-left:10px;">
+              Şehir &amp; Sektör Görünümü
+            </h2>
+            <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="border-collapse:collapse;">
+              ${monitorItems
+                .map((item) => {
+                  const isFocus =
+                    hasSelectedDistricts &&
+                    selectedDistrictSet.has(normalizeDistrictKey(item.district || item.rawDistrict));
+                  const districtSuffix = item.district ? ` (${item.district})` : "";
+                  return `
+                    <tr>
+                      <td style="padding:9px 10px;border-bottom:1px solid #1e293b;font-size:13px;line-height:1.5;color:#cbd5e1;background:${isFocus ? "#0a1f1a" : "transparent"};">
+                        <strong style="color:${isFocus ? "#34d399" : "#f1f5f9"};">${escapeTelegramHtml(item.label)}${escapeTelegramHtml(districtSuffix)}:</strong>
+                        ${escapeTelegramHtml(item.snippet)}
+                      </td>
+                    </tr>`;
+                })
+                .join("")}
+            </table>
+          </td>
+        </tr>`
+      : "";
+
+  // Muğla Protokol İzleme bölümü
+  const hasProtocol = activeMembers.length > 0 || Boolean(governor) || Boolean(mayor);
+  const activeProtocolCount = Math.max(
+    activeMembers.length,
+    (governor ? 1 : 0) + (mayor ? 1 : 0)
+  );
+  const protocolSection = hasProtocol
+    ? `
+      <tr>
+        <td style="padding:18px 24px 6px;">
+          <h2 style="margin:0 0 10px;font-size:15px;font-weight:700;color:#f8fafc;border-left:3px solid #10b981;padding-left:10px;">
+            Muğla Protokol İzleme
+          </h2>
+          <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background:#111b29;border:1px solid #1e293b;border-radius:8px;">
+            <tr>
+              <td style="padding:12px 14px;font-size:13px;line-height:1.65;color:#cbd5e1;">
+                ${
+                  governor
+                    ? `<div>${escapeTelegramHtml(governor.unvan)}: <strong style="color:#f8fafc;">${escapeTelegramHtml(governor.isim)}</strong></div>`
+                    : ""
+                }
+                ${
+                  mayor
+                    ? `<div>${escapeTelegramHtml(mayor.unvan)}: <strong style="color:#f8fafc;">${escapeTelegramHtml(mayor.isim)}</strong></div>`
+                    : ""
+                }
+                <div style="color:#94a3b8;font-size:12px;margin-top:4px;">İzlenen aktif protokol kaydı: <strong style="color:#34d399;">${activeProtocolCount}</strong></div>
+              </td>
+            </tr>
+          </table>
+        </td>
+      </tr>`
+    : "";
+
+  const html = `<!doctype html>
+<html lang="tr">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta name="color-scheme" content="dark" />
+    <title>${escapeTelegramHtml(NEWSLETTER_SUBJECT)}</title>
+  </head>
+  <body style="margin:0;padding:0;background-color:#090d12;color:#f1f5f9;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;-webkit-font-smoothing:antialiased;">
+    <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background-color:#090d12;padding:20px 10px;">
+      <tr>
+        <td align="center">
+          <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:620px;background-color:#0f1722;border:1px solid #1e293b;border-radius:14px;overflow:hidden;">
+            <!-- Başlık -->
+            <tr>
+              <td style="background-color:#0c1a16;border-bottom:1px solid #134e4a;padding:22px 24px;">
+                <div style="font-size:11px;font-weight:700;letter-spacing:2px;text-transform:uppercase;color:#34d399;">
+                  MUĞLA MONİTÖR · YAŞAYAN ŞEHİR PLATFORMU
+                </div>
+                <h1 style="margin:6px 0 4px;font-size:22px;line-height:1.25;font-weight:800;color:#ffffff;">
+                  Günlük Şehir Bülteni
+                </h1>
+                <div style="font-size:13px;color:#94a3b8;">
+                  ${escapeTelegramHtml(resolvedDateHeader)} · ${escapeTelegramHtml(scopeLabel)}
+                </div>
+              </td>
+            </tr>
+
+            ${districtHighlightSection}
+            ${summarySection}
+            ${alertsSection}
+            ${monitorSection}
+            ${protocolSection}
+
+            <!-- Canlı Panel CTA -->
+            <tr>
+              <td align="center" style="padding:22px 24px 24px;">
+                <a href="${escapeTelegramHtml(safeSiteUrl)}" style="display:inline-block;background-color:#10b981;color:#052e16;font-size:14px;font-weight:700;text-decoration:none;padding:12px 24px;border-radius:8px;">
+                  Muğla Monitör Canlı Paneli Aç
+                </a>
+              </td>
+            </tr>
+
+            <!-- KVKK / İYS 1-Tık Çıkış Alt Bilgisi -->
+            <tr>
+              <td style="background-color:#0b111a;border-top:1px solid #1e293b;padding:18px 24px;text-align:center;">
+                <p style="margin:0 0 8px;font-size:12px;line-height:1.5;color:#94a3b8;">
+                  Bu günlük bülteni Muğla Monitör üzerinden verdiğiniz KVKK/İYS açık rızanız kapsamında alıyorsunuz.
+                </p>
+                <a href="${escapeTelegramHtml(unsubscribeUrl)}" style="display:inline-block;font-size:12px;font-weight:600;color:#34d399;text-decoration:underline;">
+                  Tek tıkla abonelikten çık (KVKK / İYS)
+                </a>
+                <p style="margin:12px 0 0;font-size:11px;color:#64748b;">
+                  Muğla Monitör · 13 İlçe Canlı Şehir Takibi
+                </p>
+              </td>
+            </tr>
+          </table>
+        </td>
+      </tr>
+    </table>
+  </body>
+</html>`;
+
+  const textParts = [
+    NEWSLETTER_SUBJECT,
+    `${resolvedDateHeader} — ${scopeLabel}`,
+    "",
+  ];
+  if (summaryRendered.plain) {
+    textParts.push("GÜNÜN ÖZETİ", summaryRendered.plain, "");
+  }
+  textParts.push(`GÜNCEL UYARILAR (${sortedAlerts.length})`);
+  if (sortedAlerts.length > 0) {
+    for (const item of sortedAlerts) {
+      const src = item.sourceLabel ? ` — ${item.sourceLabel}` : "";
+      textParts.push(`- [${item.district}] ${item.headline}${src}`);
+    }
+  } else {
+    textParts.push("Kayıtlı kritik şehir uyarısı bulunmuyor.");
+  }
+  textParts.push("");
+  if (monitorItems.length > 0) {
+    textParts.push("ŞEHİR & SEKTÖR GÖRÜNÜMÜ");
+    for (const item of monitorItems) {
+      const dist = item.district ? ` (${item.district})` : "";
+      textParts.push(`- ${item.label}${dist}: ${item.snippet}`);
+    }
+    textParts.push("");
+  }
+  if (hasProtocol) {
+    textParts.push("MUĞLA PROTOKOL İZLEME");
+    if (governor) textParts.push(`- ${governor.unvan}: ${governor.isim}`);
+    if (mayor) textParts.push(`- ${mayor.unvan}: ${mayor.isim}`);
+    textParts.push(`- İzlenen aktif protokol kaydı: ${activeProtocolCount}`, "");
+  }
+  textParts.push(
+    `Canlı Panel: ${safeSiteUrl}`,
+    `Tek tıkla abonelikten çık (KVKK/İYS): ${unsubscribeUrl}`
+  );
+
+  return {
+    subject: NEWSLETTER_SUBJECT,
+    html,
+    text: textParts.join("\n").trim(),
+    unsubscribeUrl,
+    counts: {
+      alerts: sortedAlerts.length,
+      monitorItems: monitorItems.length,
+      activeProtocol: activeProtocolCount,
+    },
+  };
+}
+
+function normalizeSubscriberRows(rows) {
+  const seen = new Set();
+  const normalized = [];
+  for (const row of Array.isArray(rows) ? rows : []) {
+    const email = typeof row?.email === "string" ? row.email.trim().toLowerCase() : "";
+    if (!email || email.length > 254 || !EMAIL_ADDRESS_RE.test(email)) continue;
+    if (seen.has(email)) continue;
+    seen.add(email);
+
+    const districts = Array.isArray(row?.districts)
+      ? row.districts.map((d) => String(d || "").trim()).filter(Boolean)
+      : [];
+    const unsubscribeToken =
+      typeof row?.unsubscribe_token === "string" ? row.unsubscribe_token.trim() : "";
+
+    normalized.push({
+      email,
+      districts,
+      unsubscribe_token: unsubscribeToken,
+    });
+    if (normalized.length >= EMAIL_BATCH_LIMIT) break;
+  }
+  return normalized;
+}
+
+/**
+ * Aktif ve doğrulanmış bülten abonelerini Supabase'den çeker:
+ * 1) Öncelikle KVKK/İYS çift onaylı şemayı (`status=eq.active`) sorgular.
+ * 2) Tablo eski kullanıcı-bağlı şemadaysa (`status` sütunu yoksa) otomatik olarak `subscribed=eq.true` yedeğine geçer.
+ */
+export async function fetchActiveNewsletterSubscribers(selectTable) {
+  const primaryRes = await selectTable(
+    "newsletter_subscribers",
+    `select=email,districts,unsubscribe_token,status,verified_at&status=eq.active&limit=${EMAIL_BATCH_LIMIT}`
+  );
+
+  if (!primaryRes?.error && Array.isArray(primaryRes?.data)) {
+    return {
+      subscribers: normalizeSubscriberRows(primaryRes.data),
+      schema: "kvkk_double_opt_in",
+    };
+  }
+
+  // Eski kullanıcı-bağlı abonelik şeması (subscribed=true) için otomatik geri dönüş
+  const legacyRes = await selectTable(
+    "newsletter_subscribers",
+    `select=email,subscribed,preferred_language&subscribed=eq.true&limit=${EMAIL_BATCH_LIMIT}`
+  );
+
+  if (!legacyRes?.error && Array.isArray(legacyRes?.data)) {
+    return {
+      subscribers: normalizeSubscriberRows(legacyRes.data),
+      schema: "authenticated_toggle",
+    };
+  }
+
+  return {
+    subscribers: [],
+    schema: "unavailable",
+    error: primaryRes?.error || legacyRes?.error || "newsletter_subscribers_query_failed",
+  };
+}
+
+/**
+ * Tek bir e-postayı seçili sağlayıcı üzerinden gönderir (Resend REST API veya nodemailer Gmail SMTP SSL :465).
+ */
+export async function sendEmailViaProvider({
+  providerConfig,
+  to,
+  subject,
+  html,
+  text,
+  unsubscribeUrl,
+  fetchImpl = globalThis.fetch,
+  smtpTransporter = null,
+  createTransport = null,
+}) {
+  if (!providerConfig) {
+    return { ok: false, provider: "none", error: "email_provider_not_configured" };
+  }
+
+  const headers = {};
+  if (typeof unsubscribeUrl === "string" && /^https?:\/\//i.test(unsubscribeUrl)) {
+    headers["List-Unsubscribe"] = `<${unsubscribeUrl}>`;
+    headers["List-Unsubscribe-Post"] = "List-Unsubscribe=One-Click";
+  }
+
+  if (providerConfig.provider === "resend") {
+    try {
+      const response = await fetchImpl("https://api.resend.com/emails", {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${providerConfig.apiKey}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          from: providerConfig.from,
+          to: [to],
+          subject,
+          html,
+          text,
+          ...(Object.keys(headers).length > 0 ? { headers } : {}),
+        }),
+      });
+
+      const payload = await response.json().catch(() => null);
+      if (!response.ok) {
+        const detail = payload?.message || payload?.error || `HTTP ${response.status}`;
+        return {
+          ok: false,
+          provider: "resend",
+          error: redactSecret(detail, [providerConfig.apiKey]),
+        };
+      }
+
+      return {
+        ok: true,
+        provider: "resend",
+        messageId: typeof payload?.id === "string" ? payload.id : null,
+      };
+    } catch (err) {
+      return {
+        ok: false,
+        provider: "resend",
+        error: redactSecret(err instanceof Error ? err.message : String(err), [
+          providerConfig.apiKey,
+        ]),
+      };
+    }
+  }
+
+  // Gmail SMTP (smtp.gmail.com:465 SSL) via nodemailer
+  let ownTransport = false;
+  let transporter = smtpTransporter;
+  try {
+    if (!transporter) {
+      let factory = createTransport;
+      if (!factory) {
+        const mod = await import("nodemailer");
+        const nm = mod.default || mod;
+        factory = nm.createTransport.bind(nm);
+      }
+      transporter = factory({
+        host: providerConfig.host || "smtp.gmail.com",
+        port: providerConfig.port || 465,
+        secure: providerConfig.secure !== false,
+        auth: {
+          user: providerConfig.user,
+          pass: providerConfig.pass,
+        },
+      });
+      ownTransport = true;
+    }
+
+    const info = await transporter.sendMail({
+      from: providerConfig.from,
+      to,
+      subject,
+      html,
+      text,
+      ...(Object.keys(headers).length > 0 ? { headers } : {}),
+    });
+
+    return {
+      ok: true,
+      provider: "smtp",
+      messageId: typeof info?.messageId === "string" ? info.messageId : null,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      provider: "smtp",
+      error: redactSecret(err instanceof Error ? err.message : String(err), [
+        providerConfig.pass,
+      ]),
+    };
+  } finally {
+    if (ownTransport && transporter && typeof transporter.close === "function") {
+      try {
+        transporter.close();
+      } catch {
+        // bağlantı kapatma hatası yok sayılır
+      }
+    }
+  }
+}
+
+/**
+ * Günlük e-posta bülteni dağıtım orkestratörü:
+ * - Hem `scripts/run-autonomous-agent.mjs` hem de `/api/newsletter/send-digest` tarafından kullanılır.
+ * - Aynı gün (Europe/Istanbul) içinde çift gönderimi engeller (`live_data_cache` + bellek kilidi).
+ * - Sağlayıcı anahtarları yoksa veya 0 aktif abone varsa güvenli, hatasız no-op döner.
+ */
+export async function dispatchDailyNewsletterDigest({
+  selectTable,
+  upsertCache,
+  env = process.env,
+  fetchImpl = globalThis.fetch,
+  createTransport = null,
+  now = new Date(),
+  force = false,
+  sourceLabel = "autonomous-agent",
+  fallbackMonitorData = [],
+  fallbackAlerts = [],
+  fallbackProtocolMembers = [],
+  fallbackAiSummaries = [],
+  logger = console,
+  recordWarning = () => {},
+} = {}) {
+  const todayKey = getIstanbulDateKey(now);
+  const providerConfig = resolveEmailProvider(env);
+
+  if (!providerConfig) {
+    logger?.log?.(
+      "[Bülten] E-posta sağlayıcısı tanımlı değil (RESEND_API_KEY+RESEND_FROM_EMAIL veya SMTP_USER+SMTP_PASS); günlük e-posta bülteni atlanıyor."
+    );
+    return {
+      ok: true,
+      attempted: false,
+      skipped: true,
+      reason: "email_provider_not_configured",
+      provider: "none",
+      date: todayKey,
+      totalSubscribers: 0,
+      sent: 0,
+      failed: 0,
+    };
+  }
+
+  try {
+    // 1. Günlük çift gönderim kontrolü
+    if (!force) {
+      if (inMemoryNewsletterSentDates.has(todayKey)) {
+        return {
+          ok: true,
+          attempted: true,
+          skipped: true,
+          reason: "already_sent_today",
+          provider: providerConfig.provider,
+          date: todayKey,
+          totalSubscribers: 0,
+          sent: 0,
+          failed: 0,
+        };
+      }
+
+      try {
+        const dedupRes = await selectTable(
+          "live_data_cache",
+          `select=data,updated_at&data_type=eq.${encodeURIComponent(NEWSLETTER_DEDUP_CACHE_KEY)}&limit=1`
+        );
+        if (Array.isArray(dedupRes?.data) && dedupRes.data[0]?.data?.date === todayKey) {
+          inMemoryNewsletterSentDates.add(todayKey);
+          logger?.log?.(
+            `[Bülten] Günlük e-posta bülteni bugün (${todayKey}) zaten gönderilmiş; tekrar gönderilmiyor.`
+          );
+          return {
+            ok: true,
+            attempted: true,
+            skipped: true,
+            reason: "already_sent_today",
+            provider: providerConfig.provider,
+            date: todayKey,
+            totalSubscribers: 0,
+            sent: 0,
+            failed: 0,
+          };
+        }
+      } catch {
+        // Dedup önbelleği okunamasa bile devam edilir
+      }
+    }
+
+    // 2. Aktif / doğrulanmış aboneleri çek
+    const subResult = await fetchActiveNewsletterSubscribers(selectTable);
+    if (subResult.subscribers.length === 0) {
+      logger?.log?.(
+        `[Bülten] Aktif e-posta abonesi bulunamadı (şema: ${subResult.schema}); gönderim atlanıyor.`
+      );
+      return {
+        ok: true,
+        attempted: true,
+        skipped: true,
+        reason: "no_active_subscribers",
+        provider: providerConfig.provider,
+        schema: subResult.schema,
+        date: todayKey,
+        totalSubscribers: 0,
+        sent: 0,
+        failed: 0,
+      };
+    }
+
+    // 3. Güncel bülten verilerini Supabase'den topla
+    const [monitorRes, alertRes, protocolRes, summaryRes] = await Promise.all([
+      selectTable(
+        "monitor_data",
+        "select=source,district_name,content,sentiment,category,created_at&order=created_at.desc&limit=30"
+      ).catch(() => ({ data: [] })),
+      selectTable("alert_events", "select=*&order=created_at.desc&limit=15").catch(() => ({
+        data: [],
+      })),
+      selectTable("protocol_members", "select=*&order=updated_at.desc&limit=500").catch(() => ({
+        data: [],
+      })),
+      selectTable("ai_summaries", "select=*&order=date.desc&limit=5").catch(() => ({ data: [] })),
+    ]);
+
+    const monitorData =
+      Array.isArray(monitorRes?.data) && monitorRes.data.length > 0
+        ? monitorRes.data
+        : fallbackMonitorData;
+    const alerts =
+      Array.isArray(alertRes?.data) && alertRes.data.length > 0 ? alertRes.data : fallbackAlerts;
+    const protocolMembers =
+      Array.isArray(protocolRes?.data) && protocolRes.data.length > 0
+        ? protocolRes.data
+        : fallbackProtocolMembers;
+    const aiSummaries =
+      Array.isArray(summaryRes?.data) && summaryRes.data.length > 0
+        ? summaryRes.data
+        : fallbackAiSummaries;
+
+    const resolvedSiteUrl = env?.PUBLIC_APP_URL
+      ? String(env.PUBLIC_APP_URL)
+      : env?.VERCEL_URL
+        ? `https://${String(env.VERCEL_URL).replace(/^https?:\/\//i, "")}`
+        : undefined;
+
+    // SMTP kullanılıyorsa tek bağlantıyı tüm aboneler için paylaş
+    let sharedSmtpTransporter = null;
+    if (providerConfig.provider === "smtp") {
+      let factory = createTransport;
+      if (!factory) {
+        const mod = await import("nodemailer");
+        const nm = mod.default || mod;
+        factory = nm.createTransport.bind(nm);
+      }
+      sharedSmtpTransporter = factory({
+        host: providerConfig.host,
+        port: providerConfig.port,
+        secure: providerConfig.secure,
+        auth: {
+          user: providerConfig.user,
+          pass: providerConfig.pass,
+        },
+      });
+    }
+
+    let sent = 0;
+    let failed = 0;
+    let lastError = null;
+
+    try {
+      for (const subscriber of subResult.subscribers) {
+        const emailContent = buildNewsletterEmailContent({
+          now,
+          monitorData,
+          alerts,
+          protocolMembers,
+          aiSummaries,
+          subscriberDistricts: subscriber.districts,
+          unsubscribeToken: subscriber.unsubscribe_token,
+          siteUrl: resolvedSiteUrl,
+        });
+
+        const delivery = await sendEmailViaProvider({
+          providerConfig,
+          to: subscriber.email,
+          subject: emailContent.subject,
+          html: emailContent.html,
+          text: emailContent.text,
+          unsubscribeUrl: emailContent.unsubscribeUrl,
+          fetchImpl,
+          smtpTransporter: sharedSmtpTransporter,
+          createTransport,
+        });
+
+        if (delivery.ok) {
+          sent += 1;
+        } else {
+          failed += 1;
+          lastError = delivery.error || "email_send_failed";
+        }
+      }
+    } finally {
+      if (sharedSmtpTransporter && typeof sharedSmtpTransporter.close === "function") {
+        try {
+          sharedSmtpTransporter.close();
+        } catch {
+          // kapatma hatası yok sayılır
+        }
+      }
+    }
+
+    if (sent > 0) {
+      inMemoryNewsletterSentDates.add(todayKey);
+      if (typeof upsertCache === "function") {
+        try {
+          await upsertCache({
+            data_type: NEWSLETTER_DEDUP_CACHE_KEY,
+            data: {
+              date: todayKey,
+              sent_at: now.toISOString(),
+              provider: providerConfig.provider,
+              total_subscribers: subResult.subscribers.length,
+              sent,
+              failed,
+              source: sourceLabel,
+            },
+            source: "newsletter-digest",
+            updated_at: now.toISOString(),
+          });
+        } catch {
+          // Önbellek kaydı başarısız olsa bile gönderim tamamlandı
+        }
+      }
+    }
+
+    if (failed > 0 && lastError) {
+      recordWarning(
+        "E-posta günlük bülten gönderimi",
+        `${sent}/${subResult.subscribers.length} gönderildi, ${failed} başarısız (${providerConfig.provider}): ${lastError}`
+      );
+    }
+
+    logger?.log?.(
+      `[Bülten] Günlük e-posta bülteni tamamlandı (${todayKey}, sağlayıcı: ${providerConfig.provider}, gönderilen: ${sent}/${subResult.subscribers.length}, başarısız: ${failed}).`
+    );
+
+    return {
+      ok: sent > 0 || failed === 0,
+      attempted: true,
+      skipped: false,
+      provider: providerConfig.provider,
+      schema: subResult.schema,
+      date: todayKey,
+      totalSubscribers: subResult.subscribers.length,
+      sent,
+      failed,
+      ...(lastError ? { error: lastError } : {}),
+    };
+  } catch (err) {
+    const safeMsg = redactSecret(
+      err instanceof Error ? err.message : String(err || "Bilinmeyen e-posta hatası"),
+      [providerConfig.apiKey, providerConfig.pass]
+    );
+    recordWarning("E-posta günlük bülten gönderimi", safeMsg);
+    logger?.warn?.(`[Bülten] Günlük e-posta bülteni gönderilemedi (kritik değil): ${safeMsg}`);
+    return {
+      ok: false,
+      attempted: true,
+      skipped: false,
+      provider: providerConfig.provider,
+      date: todayKey,
+      totalSubscribers: 0,
+      sent: 0,
+      failed: 0,
+      error: safeMsg,
+    };
+  }
+}

@@ -1,0 +1,1095 @@
+// api/_lib/telegramDigestFormatter.mjs
+// Muğla Monitör — Ortak Telegram Günlük Bülten Biçimlendirici & Veri Hijyeni Katmanı
+//
+// Hem Vercel Serverless (`api/telegram/send-digest.ts`) hem de 7/24 Otonom Ajan
+// (`scripts/run-autonomous-agent.mjs`) tarafından ortak kullanılır:
+// 1. Ham Markdown (`##`, `###`, `**`, `__`, `- `) sözdizimini temiz geçerli Telegram HTML'ine çevirir.
+// 2. Asla kelime ortasından kesmez; son tam cümle veya kelime sınırında `…` ile keser.
+// 3. Uyarı satırlarını tekilleştirir, başlığı tekrarlayan gövdeleri ve yinelenen kaynak öneklerini ayıklar.
+// 4. "Mutfak-Salon" ayrımını uygular: dahili senkronizasyon/düğüm/0-sinyal ifadelerini vatandaş bülteninden temizler.
+// 5. Protokol doğruluk koruması: yalnızca aktif Muğla protokol kayıtlarını alır, güncel Vali bilgisini doğrular.
+
+export const TELEGRAM_MAX_MESSAGE_LENGTH = 3900;
+const ALERT_MAX_VISIBLE_LENGTH = 140;
+const SUMMARY_MAX_VISIBLE_LENGTH = 680;
+const MONITOR_SNIPPET_MAX_LENGTH = 135;
+
+export const VERIFIED_ACTIVE_MUGLA_GOVERNOR = {
+  isim: "Dr. İdris Akbıyık",
+  unvan: "Muğla Valisi",
+};
+
+const MUGLA_DISTRICTS = [
+  "Bodrum",
+  "Dalaman",
+  "Datça",
+  "Fethiye",
+  "Kavaklıdere",
+  "Köyceğiz",
+  "Marmaris",
+  "Menteşe",
+  "Milas",
+  "Ortaca",
+  "Seydikemer",
+  "Ula",
+  "Yatağan",
+];
+
+const CATEGORY_LABELS_TR = {
+  genel: "Genel",
+  ekonomi: "Ekonomi",
+  cevre: "Çevre",
+  turizm: "Turizm",
+  ulasim: "Ulaşım",
+  sosyal: "Sosyal",
+  guvenlik: "Güvenlik",
+  enerji: "Enerji",
+  altyapi: "Altyapı",
+};
+
+// Vatandaş bülteninde "Sekme & İlçe Özetleri" altında gösterilmeyecek dahili/yinelenen sekmeler
+const SKIPPED_MONITOR_CATEGORIES = new Set(["diyagram", "protokol", "ilceler"]);
+
+// Dahili kaynak kodlarını vatandaş dostu etiketlere eşler
+const INTERNAL_SOURCE_LABELS = {
+  "autonomous-intel-agent": "Muğla Monitör",
+  "otonom-ajan": "Muğla Monitör",
+  "traffic-teyit": "Canlı Trafik İzleme",
+  "spike-scan": "Şehir Nabzı",
+  "news-scrape": "Yerel Basın",
+  "twitter-collect": "Sosyal Akış",
+  "executive-report": "Muğla Monitör",
+  "city-briefing": "Muğla Monitör",
+  "data-scrape": "Muğla Monitör",
+  "reference-data": "Resmî Veri",
+  "protocol-scrape": "Muğla Valiliği",
+  "mock-data-injector": "Muğla Monitör",
+  tomtom: "TomTom Canlı Akış",
+  afad: "AFAD",
+  kandilli: "Kandilli",
+  usgs: "USGS",
+  muski: "MUSKİ",
+  muttas: "MUTTAŞ",
+};
+
+// Kısa kısaltmalar cümle sonu sayılmamalı (örn. "Dr.", "Prof.", "Mah.", "No.", "ort.", "vb.")
+const SENTENCE_ABBREVIATION_RE =
+  /(?:^|[\s(])(?:dr|prof|doç|yrd|av|mh|mah|cad|sok|bul|apt|no|vb|vs|ort|yak|tl|km|sn|dk|sa|st|t\.c)\.?$/i;
+
+// Mutfak (dahili ajan/sistem) dili tespiti — vatandaş bülteninde ASLA görünmemeli
+const ROBOTIC_SYNC_LINE_RE =
+  /(?:grup\s+[a-d]\b|canlı\s+senkronizasyon|senkronize\s+edildi|baraj\s+düğümü|protokol\s+düğümü|ilçe\s+düğümü|düğümü\s+senkronize|canlı\s+veritabanına\s+bağlandı|öncelikli\s+tarama|seddar\s+yavuz)/i;
+
+const ZERO_SIGNAL_LINE_RE =
+  /(?:^|[\s(;,.])0\s+(?:güncel|yeni|aktif|barajda|kayıt|sinyal|bildirim|gelişme|sosyal|turizm|güvenlik|acil|ekonomi|enerji|yol)|son\s+0\s+sosyal|\(0\s+kayıt\)/i;
+
+// Stale / Muğla dışı yanlış vali kayıt koruması
+const BLOCKED_GOVERNOR_NAME_RE = /\bseddar\s+yavuz\b/i;
+
+const INACTIVE_STATUS_RE = /^(?:inactive|passive|pasif|eski|archived|arsiv|removed|deleted|false|0)$/i;
+
+export function getIstanbulDateKey(now = new Date()) {
+  try {
+    return new Intl.DateTimeFormat("en-CA", {
+      timeZone: "Europe/Istanbul",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+    }).format(now);
+  } catch {
+    return now.toISOString().slice(0, 10);
+  }
+}
+
+export function formatTurkishDateHeader(now = new Date()) {
+  try {
+    return new Intl.DateTimeFormat("tr-TR", {
+      timeZone: "Europe/Istanbul",
+      day: "numeric",
+      month: "long",
+      year: "numeric",
+      weekday: "long",
+    }).format(now);
+  } catch {
+    return getIstanbulDateKey(now);
+  }
+}
+
+export function escapeTelegramHtml(input) {
+  return String(input ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+export function sanitizePublicSiteUrl(raw) {
+  const fallback = "https://mugla-monitor.vercel.app";
+  if (!raw || typeof raw !== "string") return fallback;
+  const trimmed = raw.trim();
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol === "https:" || parsed.protocol === "http:") {
+      return parsed.toString().replace(/\/+$/, "");
+    }
+  } catch {
+    // geçersiz URL
+  }
+  return fallback;
+}
+
+function normalizeTurkishForMatch(input) {
+  return String(input ?? "")
+    .toLocaleLowerCase("tr-TR")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/ı/g, "i")
+    .replace(/[^\p{L}\p{N}]+/gu, " ")
+    .trim();
+}
+
+function escapeRegExp(str) {
+  return str.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+/**
+ * Metni asla kelime ortasından kesmeden son tam cümle veya kelime sınırında kısaltır.
+ * Kısaltma yapıldığında cümle sonu değilse (veya `alwaysEllipsis` açıksa) sonuna `…` ekler.
+ */
+export function truncateAtBoundary(rawText, maxLength, options = {}) {
+  const { preferSentence = true } = options;
+  const text = String(rawText ?? "").replace(/\s+/g, " ").trim();
+  if (!text) return "";
+  if (maxLength <= 1) return "…";
+  if (text.length <= maxLength) return text;
+
+  const budget = maxLength - 1; // `…` için 1 karakter rezerve et
+  const slice = text.slice(0, budget);
+
+  if (preferSentence) {
+    // Son tam cümle bitişini ara (ondalık sayılar 44.8 ve "Dr." gibi kısaltmalar hariç)
+    const minSentencePos = Math.floor(budget * 0.45);
+    let lastSentenceEnd = -1;
+    for (let i = slice.length - 1; i >= minSentencePos; i -= 1) {
+      const ch = slice[i];
+      if (ch !== "." && ch !== "!" && ch !== "?") continue;
+      const nextChar = text[i + 1];
+      // Ondalık sayı (örn. 44.8) veya URL parçası değilse
+      if (ch === "." && /\d/.test(slice[i - 1] || "") && /\d/.test(nextChar || "")) {
+        continue;
+      }
+      if (nextChar && !/\s/.test(nextChar)) continue;
+      const beforePunct = slice.slice(0, i);
+      if (ch === "." && SENTENCE_ABBREVIATION_RE.test(beforePunct)) continue;
+      lastSentenceEnd = i;
+      break;
+    }
+    if (lastSentenceEnd !== -1) {
+      return slice.slice(0, lastSentenceEnd + 1).trimEnd();
+    }
+  }
+
+  // Tam kelime sınırında kes: kesme noktası tam bir kelimenin sonundaysa o kelimeyi koru
+  const nextCharAfterSlice = text[budget];
+  let wordBoundaryText = slice;
+  if (nextCharAfterSlice && !/[\s,.;:!?()[\]—–\-/]/.test(nextCharAfterSlice)) {
+    const lastSpaceIdx = slice.lastIndexOf(" ");
+    if (lastSpaceIdx > 0) {
+      wordBoundaryText = slice.slice(0, lastSpaceIdx);
+    }
+  }
+
+  // Sonda kalan noktalama / ayırıcı karakterleri temizle ve `…` ekle
+  const cleaned = wordBoundaryText.replace(/[\s,;:—–\-/(]+$/g, "").trimEnd();
+  if (!cleaned) {
+    return `${slice.trimEnd()}…`;
+  }
+  return `${cleaned}…`;
+}
+
+/**
+ * Satır içi Markdown sözdizimini (`**kalın**`, `__kalın__`, `*italik*`, `_italik_`,
+ * `[etiket](url)`, `` `kod` ``) parçalara ayırır; kalan ham Markdown işaretlerini temizler.
+ */
+function parseInlineMarkdownTokens(rawLine) {
+  // Markdown bağlantılarını `[etiket](url)` -> `etiket` olarak sadeleştir
+  let line = String(rawLine ?? "")
+    .replace(/!\[([^\]]*)\]\([^)]*\)/g, "$1")
+    .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
+    .replace(/`([^`\n]+)`/g, "$1");
+
+  const tokens = [];
+  const tokenRe =
+    /\*\*([^*\n]+?)\*\*|__([^_\n]+?)__|(?<![\p{L}\p{N}*])\*([^*\n]+?)\*(?![\p{L}\p{N}*])|(?<![\p{L}\p{N}_])_([^_\n]+?)_(?![\p{L}\p{N}_])/gu;
+
+  let lastIndex = 0;
+  let match;
+  while ((match = tokenRe.exec(line)) !== null) {
+    if (match.index > lastIndex) {
+      tokens.push({ style: "plain", text: line.slice(lastIndex, match.index) });
+    }
+    if (match[1] !== undefined) {
+      tokens.push({ style: "bold", text: match[1] });
+    } else if (match[2] !== undefined) {
+      tokens.push({ style: "bold", text: match[2] });
+    } else if (match[3] !== undefined) {
+      tokens.push({ style: "italic", text: match[3] });
+    } else if (match[4] !== undefined) {
+      tokens.push({ style: "italic", text: match[4] });
+    }
+    lastIndex = match.index + match[0].length;
+  }
+
+  if (lastIndex < line.length) {
+    tokens.push({ style: "plain", text: line.slice(lastIndex) });
+  }
+
+  // Kapanmamış/artık ham Markdown işaretlerini (`**`, `__`, `##`, `` ` ``) temizle ve boşlukları normalleştir
+  const cleanedTokens = [];
+  for (const tok of tokens) {
+    const text = tok.text
+      .replace(/#{2,6}\s*/g, "")
+      .replace(/\*{2,}/g, "")
+      .replace(/_{2,}/g, "")
+      .replace(/`+/g, "")
+      .replace(/[ \t]+/g, " ");
+    if (!text) continue;
+    cleanedTokens.push({ style: tok.style, text });
+  }
+  if (cleanedTokens.length > 0) {
+    cleanedTokens[0].text = cleanedTokens[0].text.replace(/^\s+/, "");
+    const lastIdx = cleanedTokens.length - 1;
+    cleanedTokens[lastIdx].text = cleanedTokens[lastIdx].text.replace(/\s+$/, "");
+  }
+  return cleanedTokens.filter((tok) => tok.text.length > 0);
+}
+
+/**
+ * Token dizisini görünür karakter sınırında kelime/cümle bütünlüğünü koruyarak kırpar
+ * ve güvenli Telegram HTML (`<b>`, `<i>`) olarak derler.
+ */
+function renderTokensToTelegramHtml(tokens, maxVisibleChars, preferSentence = true) {
+  const fullPlain = tokens.map((t) => t.text).join("").replace(/\s+/g, " ").trim();
+  if (!fullPlain) return { html: "", plainLength: 0, truncated: false };
+
+  if (fullPlain.length <= maxVisibleChars) {
+    const html = tokens
+      .map((t) => {
+        const escaped = escapeTelegramHtml(t.text);
+        if (t.style === "bold") return `<b>${escaped}</b>`;
+        if (t.style === "italic") return `<i>${escaped}</i>`;
+        return escaped;
+      })
+      .join("")
+      .replace(/[ \t]{2,}/g, " ")
+      .trim();
+    return { html, plainLength: fullPlain.length, truncated: false };
+  }
+
+  // Sınırı aşıyorsa düz metni cümle/kelime sınırında kes ve kesilen uzunluk kadar tokenları koru
+  const truncatedPlain = truncateAtBoundary(fullPlain, maxVisibleChars, { preferSentence });
+  const hasEllipsis = truncatedPlain.endsWith("…");
+  const targetChars = hasEllipsis ? truncatedPlain.length - 1 : truncatedPlain.length;
+
+  let remaining = targetChars;
+  const parts = [];
+  for (const tok of tokens) {
+    if (remaining <= 0) break;
+    const chunk = tok.text.length <= remaining ? tok.text : tok.text.slice(0, remaining);
+    remaining -= chunk.length;
+    if (!chunk) continue;
+    const escaped = escapeTelegramHtml(chunk);
+    if (tok.style === "bold") parts.push(`<b>${escaped}</b>`);
+    else if (tok.style === "italic") parts.push(`<i>${escaped}</i>`);
+    else parts.push(escaped);
+  }
+
+  let html = parts.join("").replace(/[ \t]{2,}/g, " ").trimEnd();
+  if (hasEllipsis) {
+    // Kapanan etiketin hemen öncesindeki artık noktalama/boşluğu temizlemeden dışına ekle
+    html = html.replace(/([\s,;:—–\-/(]+)(<\/(?:b|i)>)?$/g, "$2").trimEnd();
+    html = `${html}…`;
+  }
+  return { html, plainLength: truncatedPlain.length, truncated: true };
+}
+
+/**
+ * Ham düz metinden tüm Markdown sözdizimini temizler (başlık/uyarı/özet metinleri için).
+ */
+export function stripMarkdownPlain(input) {
+  if (!input || typeof input !== "string") return "";
+  return input
+    .replace(/```[\s\S]*?```/g, " ")
+    .replace(/!\[([^\]]*)\]\([^)]*\)/g, "$1")
+    .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
+    .replace(/^#{1,6}\s+/gm, "")
+    .replace(/^[-*+]\s+/gm, "")
+    .replace(/\*{1,3}([^*\n]+?)\*{1,3}/g, "$1")
+    .replace(/_{1,3}([^_\n]+?)_{1,3}/g, "$1")
+    .replace(/\*{2,}|_{2,}|`+/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+/**
+ * `ai_summaries` içeriğindeki Markdown'ı temiz, okunabilir Telegram HTML'ine dönüştürür.
+ * - `##` / `###` başlıkları `<b>...</b>` olur.
+ * - `**kalın**` / `__kalın__` -> `<b>...</b>`, `*italik*` -> `<i>...</i>`.
+ * - `- ` liste maddeleri `• ` olur.
+ * - Asla kelime ortasından veya açık HTML etiketi ortasından kesmez.
+ */
+export function formatMarkdownToTelegramHtml(rawMarkdown, maxVisibleChars = SUMMARY_MAX_VISIBLE_LENGTH) {
+  if (!rawMarkdown || typeof rawMarkdown !== "string") return "";
+
+  const normalized = rawMarkdown
+    .replace(/\r\n?/g, "\n")
+    .replace(/```[a-zA-Z0-9_-]*\n?/g, "")
+    .replace(/```/g, "")
+    .trim();
+
+  if (!normalized) return "";
+
+  const rawLines = normalized.split("\n");
+  const outLines = [];
+  let usedChars = 0;
+
+  for (const rawLine of rawLines) {
+    const trimmed = rawLine.trim();
+    if (!trimmed) continue;
+    // Yatay çizgileri (`---`, `***`, `___`) atla
+    if (/^[-*_]{3,}$/.test(trimmed)) continue;
+
+    // Dahili ajan grup bilgisini, senkronizasyon dilini ve eski vali bilgisini sadeleştir
+    const sanitizedLine = trimmed
+      .replace(/\s*\(Grup\s+[A-D]\s*[—–-]\s*[^)]+\)/gi, "")
+      .replace(/\bGrup\s+[A-D]\s+canlı\s+senkronizasyon\b[^.!?]*/gi, "")
+      .replace(BLOCKED_GOVERNOR_NAME_RE, VERIFIED_ACTIVE_MUGLA_GOVERNOR.isim)
+      .replace(/\bsenkronize\s+edildi\b/gi, "güncellendi")
+      .trim();
+
+    if (!sanitizedLine) continue;
+
+    const remaining = maxVisibleChars - usedChars;
+    if (remaining < 20) break;
+
+    // Markdown başlık (`#`, `##`, `###`, ...)
+    const headingMatch = sanitizedLine.match(/^#{1,6}\s+(.+)$/);
+    if (headingMatch) {
+      const cleanHeading = stripMarkdownPlain(headingMatch[1]).replace(/[:#]+$/g, "").trim();
+      if (!cleanHeading) continue;
+      // Başlık tek başına bütçe sonunda kalmasın (ardından içerik sığabilecekse ekle)
+      if (remaining < cleanHeading.length + 30 && outLines.length > 0) break;
+      const truncatedHeading = truncateAtBoundary(cleanHeading, Math.min(remaining, 90), {
+        preferSentence: false,
+      });
+      if (outLines.length > 0) {
+        outLines.push("");
+      }
+      outLines.push(`<b>${escapeTelegramHtml(truncatedHeading)}</b>`);
+      usedChars += truncatedHeading.length + 2;
+      continue;
+    }
+
+    // Markdown liste maddesi (`- `, `* `, `+ `, `• `, `1. `)
+    const bulletMatch = sanitizedLine.match(/^(?:[-*+•]|\d+[.)])\s+(.+)$/);
+    if (bulletMatch) {
+      const bodyText = bulletMatch[1].trim();
+      if (!bodyText) continue;
+      const tokens = parseInlineMarkdownTokens(bodyText);
+      const rendered = renderTokensToTelegramHtml(tokens, Math.max(20, remaining - 2), true);
+      if (!rendered.html) continue;
+      outLines.push(`• ${rendered.html}`);
+      usedChars += rendered.plainLength + 3;
+      if (rendered.truncated) break;
+      continue;
+    }
+
+    // Normal paragraf satırı
+    const tokens = parseInlineMarkdownTokens(sanitizedLine);
+    const rendered = renderTokensToTelegramHtml(tokens, remaining, true);
+    if (!rendered.html) continue;
+    outLines.push(rendered.html);
+    usedChars += rendered.plainLength + 1;
+    if (rendered.truncated) break;
+  }
+
+  return outLines.join("\n").replace(/\n{3,}/g, "\n\n").trim();
+}
+
+function cleanSourceLabel(rawSource, metadata) {
+  const candidates = [
+    metadata?.source_name,
+    metadata?.sourceName,
+    metadata?.source,
+    rawSource,
+  ];
+
+  for (const cand of candidates) {
+    if (typeof cand !== "string") continue;
+    const trimmed = cand.trim();
+    if (!trimmed) continue;
+    const key = trimmed.toLocaleLowerCase("tr-TR");
+    if (INTERNAL_SOURCE_LABELS[key]) {
+      return INTERNAL_SOURCE_LABELS[key];
+    }
+    // Ham URL ise hostname'i sadeleştir
+    if (/^https?:\/\//i.test(trimmed)) {
+      try {
+        return new URL(trimmed).hostname.replace(/^www\./i, "");
+      } catch {
+        continue;
+      }
+    }
+    return stripMarkdownPlain(trimmed).slice(0, 42);
+  }
+  return "";
+}
+
+function extractDistrictForAlert(alert, rawTitle, rawBody) {
+  const explicitCandidates = [
+    alert?.district,
+    alert?.region,
+    alert?.district_name,
+    alert?.metadata?.district,
+    alert?.metadata?.region,
+  ];
+  for (const cand of explicitCandidates) {
+    if (typeof cand !== "string" || !cand.trim()) continue;
+    const normCand = normalizeTurkishForMatch(cand);
+    const matched = MUGLA_DISTRICTS.find((d) => normalizeTurkishForMatch(d) === normCand);
+    if (matched) return matched;
+  }
+
+  // Başlıkta `[İlçe]` biçimi varsa öncelikle onu yakala
+  const bracketMatch = rawTitle.match(/^\[([^\]]{2,30})\]/);
+  if (bracketMatch) {
+    const normBracket = normalizeTurkishForMatch(bracketMatch[1]);
+    const matched = MUGLA_DISTRICTS.find((d) => normalizeTurkishForMatch(d) === normBracket);
+    if (matched) return matched;
+  }
+
+  // Başlıkta ve gövdede Muğla ilçelerinden birini ara
+  const normTitle = normalizeTurkishForMatch(rawTitle);
+  for (const district of MUGLA_DISTRICTS) {
+    if (normTitle.includes(normalizeTurkishForMatch(district))) return district;
+  }
+  const normBody = normalizeTurkishForMatch(rawBody);
+  for (const district of MUGLA_DISTRICTS) {
+    if (normBody.includes(normalizeTurkishForMatch(district))) return district;
+  }
+
+  return "Muğla";
+}
+
+function stripRedundantPrefixesFromTitle(rawTitle, district, sourceLabel) {
+  let title = stripMarkdownPlain(rawTitle);
+  let prev = "";
+
+  // Kaynak ve köşeli ilçe öneklerini yinelemeli temizle (örn. "AFAD: [Bodrum] Bodrum: ...")
+  while (title !== prev) {
+    prev = title;
+
+    // `[Bodrum]` veya `[AFAD]` gibi başlangıç köşeli ayraçlarını kaldır
+    if (district) {
+      const distRe = new RegExp(`^\\[\\s*${escapeRegExp(district)}\\s*\\]\\s*[:\\-—–|]*\\s*`, "i");
+      title = title.replace(distRe, "");
+      const distColonRe = new RegExp(`^${escapeRegExp(district)}\\s*[:|—–-]\\s+`, "i");
+      title = title.replace(distColonRe, "");
+    }
+
+    if (sourceLabel) {
+      const srcBracketRe = new RegExp(
+        `^\\[\\s*${escapeRegExp(sourceLabel)}\\s*\\]\\s*[:\\-—–|]*\\s*`,
+        "i"
+      );
+      title = title.replace(srcBracketRe, "");
+      const srcPrefixRe = new RegExp(`^${escapeRegExp(sourceLabel)}\\s*[:|—–-]\\s+`, "i");
+      title = title.replace(srcPrefixRe, "");
+      const srcSuffixRe = new RegExp(
+        `\\s*(?:[:|—–-]\\s*${escapeRegExp(sourceLabel)}|\\(\\s*${escapeRegExp(sourceLabel)}\\s*\\))\\s*$`,
+        "i"
+      );
+      title = title.replace(srcSuffixRe, "");
+    }
+
+    // Bilinen haber/kurum kısaltma öneklerini de kontrol et (örn. "SON DAKİKA:", "HABER:")
+    title = title.replace(/^(?:son\s+dakika|acil\s+uyarı)\s*[:|—–-]\s+/i, "");
+    title = title.trim();
+  }
+
+  return title;
+}
+
+function isBodyDuplicateOfTitle(cleanTitle, cleanBody) {
+  if (!cleanBody) return true;
+  const normTitle = normalizeTurkishForMatch(cleanTitle);
+  const normBody = normalizeTurkishForMatch(cleanBody);
+  if (!normBody) return true;
+  if (!normTitle) return false;
+
+  if (normBody === normTitle) return true;
+  if (normBody.startsWith(normTitle)) return true;
+  if (normTitle.startsWith(normBody)) return true;
+  if (normTitle.length >= 16 && normBody.includes(normTitle)) return true;
+
+  // Yüksek kelime örtüşmesi (>= %75) varsa tekrardır
+  const titleWords = new Set(normTitle.split(" ").filter((w) => w.length >= 3));
+  const bodyWords = normBody.split(" ").filter((w) => w.length >= 3);
+  if (titleWords.size >= 3 && bodyWords.length >= 3) {
+    let overlap = 0;
+    for (const w of bodyWords) {
+      if (titleWords.has(w)) overlap += 1;
+    }
+    const minLen = Math.min(titleWords.size, bodyWords.length);
+    if (overlap / minLen >= 0.75) return true;
+  }
+
+  return false;
+}
+
+/**
+ * `alert_events` kayıtlarını tekilleştirip temiz yapılandırılmış öğelere dönüştürür
+ * (hem Telegram hem E-Posta bülteni tarafından ortak kullanılır).
+ */
+export function extractStructuredAlerts(alerts, maxAlerts = 4) {
+  const list = Array.isArray(alerts) ? alerts : [];
+  const seenKeys = new Set();
+  const items = [];
+
+  for (const alert of list) {
+    if (typeof alert?.title !== "string" || !alert.title.trim()) continue;
+
+    const rawTitle = alert.title.trim();
+    const rawBodyCandidate = alert.description || alert.summary || alert.body || alert.message || "";
+    const rawBody = typeof rawBodyCandidate === "string" ? rawBodyCandidate.trim() : "";
+
+    const sev = String(alert.severity || "").toLowerCase();
+    const severity =
+      sev === "critical" || sev === "kritik"
+        ? "critical"
+        : sev === "high" || sev === "yuksek" || sev === "yüksek"
+          ? "high"
+          : "medium";
+    const icon = severity === "critical" ? "🔴" : severity === "high" ? "🟠" : "🟡";
+
+    const district = extractDistrictForAlert(alert, rawTitle, rawBody);
+    const sourceLabel = cleanSourceLabel(alert.source, alert.metadata);
+
+    const cleanTitle = stripRedundantPrefixesFromTitle(rawTitle, district, sourceLabel);
+    if (!cleanTitle) continue;
+
+    const dedupeKey = `${normalizeTurkishForMatch(district)}|${normalizeTurkishForMatch(cleanTitle).slice(0, 80)}`;
+    if (seenKeys.has(dedupeKey)) continue;
+    seenKeys.add(dedupeKey);
+
+    const cleanBody = stripRedundantPrefixesFromTitle(rawBody, district, sourceLabel);
+    const duplicateBody = isBodyDuplicateOfTitle(cleanTitle, cleanBody);
+
+    // Görünür uzunluk bütçesi: `${icon} [${district}] ${headline}${sourcePart}` <= 140
+    const prefixPlain = `${icon} [${district}] `;
+    const sourcePlain = sourceLabel ? ` — ${sourceLabel}` : "";
+    const headlineBudget = Math.max(36, ALERT_MAX_VISIBLE_LENGTH - prefixPlain.length - sourcePlain.length);
+
+    let combinedHeadline = cleanTitle;
+    if (!duplicateBody && cleanBody) {
+      const candidateWithBody = `${cleanTitle}: ${cleanBody}`;
+      if (candidateWithBody.length <= headlineBudget) {
+        combinedHeadline = candidateWithBody;
+      } else if (cleanTitle.length + 24 <= headlineBudget) {
+        combinedHeadline = candidateWithBody;
+      }
+    }
+
+    const headline = truncateAtBoundary(combinedHeadline, headlineBudget, {
+      preferSentence: false,
+    });
+
+    items.push({
+      icon,
+      severity,
+      district,
+      headline,
+      sourceLabel,
+    });
+
+    if (items.length >= maxAlerts) break;
+  }
+
+  return items;
+}
+
+/**
+ * `alert_events` kayıtlarını tekilleştirip her biri en fazla 140 görünür karakterlik
+ * temiz Telegram HTML satırlarına dönüştürür:
+ * `🟠 <b>[İlçe]</b> Temiz kısa başlık — <i>Kaynak</i>`
+ */
+export function formatAlertsForTelegram(alerts, maxAlerts = 4) {
+  return extractStructuredAlerts(alerts, maxAlerts).map((item) => {
+    const sourceHtml = item.sourceLabel ? ` — <i>${escapeTelegramHtml(item.sourceLabel)}</i>` : "";
+    return `${item.icon} <b>[${escapeTelegramHtml(item.district)}]</b> ${escapeTelegramHtml(item.headline)}${sourceHtml}`;
+  });
+}
+
+function buildCitizenMetricSummary(catKey, metrics) {
+  if (!metrics || typeof metrics !== "object") return "";
+
+  const num = (v) => {
+    if (v === null || v === undefined || v === "") return null;
+    const n = Number(v);
+    return Number.isFinite(n) ? n : null;
+  };
+
+  if (catKey === "ekonomi") {
+    const totalBn = num(metrics.combinedTotalBillionTry);
+    const year = num(metrics.budgetYear);
+    const mentions = num(metrics.socialMentions) ?? 0;
+    const parts = [];
+    if (totalBn && totalBn > 0) {
+      parts.push(`Yerel yönetim bütçesi ${totalBn} Milyar ₺${year ? ` (${year})` : ""}`);
+    }
+    if (mentions > 0) {
+      parts.push(`${mentions} güncel ekonomi gelişmesi`);
+    }
+    return parts.join(" · ");
+  }
+
+  if (catKey === "cevre") {
+    const avgOcc = num(metrics.avgOccupancyPct);
+    const verifiedCount = num(metrics.verifiedDamCount) ?? 0;
+    const damCount = num(metrics.damCount) ?? 0;
+    const mentions = num(metrics.socialMentions) ?? 0;
+    const parts = [];
+    if (avgOcc !== null && verifiedCount > 0) {
+      parts.push(`Baraj doluluğu ort. %${avgOcc} (${verifiedCount}/${damCount || verifiedCount} baraj)`);
+    } else if (verifiedCount > 0) {
+      parts.push(`${verifiedCount} barajda güncel ölçüm paylaşıldı`);
+    }
+    if (mentions > 0) {
+      parts.push(`${mentions} çevre gündemi`);
+    }
+    return parts.join(" · ");
+  }
+
+  if (catKey === "turizm") {
+    const occ = num(metrics.hotelOccupancyPct);
+    const tourists =
+      typeof metrics.annualTourists === "string" && metrics.annualTourists.trim()
+        ? metrics.annualTourists.trim()
+        : "";
+    const passengers =
+      typeof metrics.airportPassengers === "string" && metrics.airportPassengers.trim()
+        ? metrics.airportPassengers.trim()
+        : "";
+    const headlinesCount = num(metrics.headlinesCount) ?? 0;
+    const mentions = num(metrics.socialMentions) ?? 0;
+    const parts = [];
+    if (occ !== null) parts.push(`Otel doluluğu %${occ}`);
+    if (tourists) parts.push(`Turist: ${tourists}`);
+    if (passengers) parts.push(`Havalimanı yolcu: ${passengers}`);
+    if (headlinesCount > 0) parts.push(`${headlinesCount} güncel başlık`);
+    else if (mentions > 0) parts.push(`${mentions} güncel turizm haberi`);
+    return parts.join(" · ");
+  }
+
+  if (catKey === "ulasim") {
+    const incidents = num(metrics.activeIncidentsCount) ?? 0;
+    const mentions = num(metrics.socialMentions) ?? 0;
+    const parts = [];
+    if (incidents > 0) parts.push(`${incidents} aktif yol ve altyapı bildirimi`);
+    if (mentions > 0) parts.push(`${mentions} ulaşım gelişmesi`);
+    return parts.join(" · ");
+  }
+
+  if (catKey === "sosyal") {
+    const analyzed = num(metrics.postsAnalyzed) ?? 0;
+    if (analyzed <= 0) return "";
+    const pos = num(metrics.positiveCount) ?? 0;
+    const neg = num(metrics.negativeCount) ?? 0;
+    return `${analyzed} yerel haber ve paylaşım incelendi (Olumlu: ${pos}, Olumsuz: ${neg})`;
+  }
+
+  if (catKey === "guvenlik") {
+    const events = num(metrics.eventsCount) ?? 0;
+    const urgent = num(metrics.urgentAlertsCount) ?? 0;
+    const parts = [];
+    if (events > 0) parts.push(`${events} güvenlik gelişmesi`);
+    if (urgent > 0) parts.push(`${urgent} acil uyarı`);
+    return parts.join(" · ");
+  }
+
+  if (catKey === "enerji") {
+    const outages = num(metrics.activeOutagesCount) ?? 0;
+    if (outages <= 0) return "";
+    const provider =
+      typeof metrics.provider === "string" && metrics.provider.trim()
+        ? metrics.provider.trim()
+        : "ADM Elektrik";
+    return `${provider}: ${outages} güncel kesinti bildirimi`;
+  }
+
+  if (catKey === "genel") {
+    const posts = num(metrics.socialPostsAnalyzed) ?? 0;
+    const alertsCount = num(metrics.activeAlertCount) ?? 0;
+    const parts = [];
+    if (posts > 0) parts.push(`${posts} yerel gündem başlığı incelendi`);
+    if (alertsCount > 0) parts.push(`${alertsCount} aktif uyarı takipte`);
+    return parts.join(" · ");
+  }
+
+  return "";
+}
+
+function sanitizeCitizenMonitorText(rawText) {
+  let text = stripMarkdownPlain(rawText);
+  if (!text) return "";
+
+  // Cümle/madde sonlarındaki sıfır-sinyal ve dahili senkronizasyon eklerini buda
+  text = text
+    .replace(/\s*[—–-]\s*Grup\s+[A-D]\s+canlı\s+senkronizasyon[^.!?]*\.?/gi, "")
+    .replace(/\s*;\s*0\s+güncel[^.!?]*\.?/gi, "")
+    .replace(/\s+ve\s+0\s+(?:güncel|yeni|aktif|turizm|yol|acil)[^.!?]*\.?/gi, "")
+    .replace(/\s*\(0\s+kayıt\)/gi, "")
+    .replace(/\s*;\s*0\s+barajda[^.!?]*\.?/gi, "")
+    .replace(/\s+/g, " ")
+    .trim();
+
+  if (!text) return "";
+  // Hâlâ dahili sistem/senkronizasyon jargonu veya 0-sinyal bildirimi taşıyorsa tamamen atla
+  if (ROBOTIC_SYNC_LINE_RE.test(text) || ZERO_SIGNAL_LINE_RE.test(text)) {
+    return "";
+  }
+
+  return truncateAtBoundary(text, MONITOR_SNIPPET_MAX_LENGTH, { preferSentence: true });
+}
+
+/**
+ * `monitor_data` satırlarını vatandaş dostu ("Salon") dile dönüştürür;
+ * dahili senkronizasyon kayıtlarını ve `0` sinyalli boş bölümleri atlar.
+ */
+export function summarizeMonitorRowForCitizen(row) {
+  const catKey = String(row?.category || "").trim().toLowerCase() || "genel";
+  if (SKIPPED_MONITOR_CATEGORIES.has(catKey)) return "";
+
+  const rawContent = row?.content;
+  if (!rawContent || typeof rawContent !== "string") return "";
+  const trimmed = rawContent.trim();
+  if (!trimmed) return "";
+
+  if (trimmed.startsWith("{")) {
+    try {
+      const parsed = JSON.parse(trimmed);
+      const effectiveCat = String(parsed?.tabKey || catKey).trim().toLowerCase();
+      if (SKIPPED_MONITOR_CATEGORIES.has(effectiveCat)) return "";
+
+      // 1) Yapılandırılmış `metrics` nesnesi varsa temiz vatandaş özetini doğrudan üret
+      if (parsed?.metrics && typeof parsed.metrics === "object") {
+        const metricSummary = buildCitizenMetricSummary(effectiveCat, parsed.metrics);
+        if (metricSummary) {
+          return truncateAtBoundary(metricSummary, MONITOR_SNIPPET_MAX_LENGTH, {
+            preferSentence: true,
+          });
+        }
+        // Bilinen sekme metriği 0/boş ise, metin alanında anlamlı robotik-olmayan bilgi yoksa atla
+        if (
+          effectiveCat === "genel" ||
+          effectiveCat === "ekonomi" ||
+          effectiveCat === "cevre" ||
+          effectiveCat === "turizm" ||
+          effectiveCat === "ulasim" ||
+          effectiveCat === "sosyal" ||
+          effectiveCat === "guvenlik" ||
+          effectiveCat === "enerji"
+        ) {
+          return "";
+        }
+      }
+
+      // 2) Metin adaylarını vatandaş filtresinden geçir
+      for (const candidate of [
+        parsed?.summary,
+        parsed?.headline,
+        parsed?.title,
+        parsed?.note,
+        parsed?.status,
+      ]) {
+        if (typeof candidate === "string" && candidate.trim()) {
+          const cleaned = sanitizeCitizenMonitorText(candidate);
+          if (cleaned) return cleaned;
+        }
+      }
+      return "";
+    } catch {
+      // Düz metin olarak devam et
+    }
+  }
+
+  return sanitizeCitizenMonitorText(trimmed);
+}
+
+function isProtocolRowActive(member) {
+  if (!member || typeof member !== "object") return false;
+  if (member.is_active === false || member.active === false) return false;
+  if (typeof member.status === "string" && INACTIVE_STATUS_RE.test(member.status.trim())) {
+    return false;
+  }
+
+  // Başka bir ile ait açık kayıt varsa ele
+  const province = member.province || member.il;
+  if (typeof province === "string" && province.trim()) {
+    const normProv = normalizeTurkishForMatch(province);
+    if (normProv && !normProv.includes("mugla")) return false;
+  }
+
+  const name = String(member.isim || member.name || "").trim();
+  if (!name) return false;
+
+  // Stale / yanlış Muğla Valisi kaydını kesinlikle ele
+  if (BLOCKED_GOVERNOR_NAME_RE.test(name)) return false;
+
+  return true;
+}
+
+function getRowTimestampMs(row) {
+  const raw = row?.updated_at || row?.scraped_at || row?.created_at;
+  if (!raw) return 0;
+  const ms = Date.parse(String(raw));
+  return Number.isFinite(ms) ? ms : 0;
+}
+
+function isExactMuglaGovernorTitle(rawTitle) {
+  const norm = normalizeTurkishForMatch(rawTitle);
+  if (!norm) return false;
+  // "Vali Yardımcısı", "Valilik Özel Kalem", "Vali Vekili" gibi unvanları hariç tut
+  if (
+    norm.includes("yardimci") ||
+    norm.includes("vekil") ||
+    norm.includes("ozel kalem") ||
+    norm.includes("mudur") ||
+    norm.includes("danisman") ||
+    norm.includes("sekreter")
+  ) {
+    return false;
+  }
+  return norm === "vali" || norm === "mugla valisi" || norm === "t c mugla valisi" || norm === "tc mugla valisi";
+}
+
+function isExactMuglaMayorTitle(rawTitle) {
+  const norm = normalizeTurkishForMatch(rawTitle);
+  if (!norm) return false;
+  if (
+    norm.includes("yardimci") ||
+    norm.includes("vekil") ||
+    norm.includes("danisman") ||
+    norm.includes("ozel kalem") ||
+    norm.includes("genel sekreter")
+  ) {
+    return false;
+  }
+  return norm.includes("buyuksehir belediye baskani");
+}
+
+/**
+ * Protokol doğruluk koruması:
+ * - Yalnızca aktif Muğla protokol kayıtlarını süzer, `"Seddar YAVUZ"` ve pasif/eski kayıtları kesinlikle eler.
+ * - Muğla Valisi seçiminde `"Vali Yardımcısı"` karışmasını önler, güncel aktif valiyi doğrular
+ *   (gerekirse doğrulanan aktif `Dr. İdris Akbıyık` kaydına güvenli düşüş yapar).
+ */
+export function resolveActiveMuglaProtocol(protocolMembers) {
+  const rawList = Array.isArray(protocolMembers) ? protocolMembers : [];
+  if (rawList.length === 0) {
+    return { activeMembers: [], governor: null, mayor: null };
+  }
+
+  const activeMembers = rawList.filter(isProtocolRowActive);
+
+  // Vali adaylarını sırala: önce en güncel kayıt, eşitlikte doğrulanmış Dr. İdris Akbıyık öncelikli
+  const governorCandidates = activeMembers
+    .filter((m) => isExactMuglaGovernorTitle(m?.unvan || m?.title || ""))
+    .sort((a, b) => {
+      const aVerified = normalizeTurkishForMatch(a?.isim || a?.name).includes("idris akbiyik") ? 1 : 0;
+      const bVerified = normalizeTurkishForMatch(b?.isim || b?.name).includes("idris akbiyik") ? 1 : 0;
+      if (aVerified !== bVerified) return bVerified - aVerified;
+      return getRowTimestampMs(b) - getRowTimestampMs(a);
+    });
+
+  const matchedGov = governorCandidates[0] || null;
+  const hadAnyGovernorEntry = rawList.some((m) =>
+    isExactMuglaGovernorTitle(m?.unvan || m?.title || "")
+  );
+
+  const governor = matchedGov
+    ? {
+        isim: String(matchedGov.isim || matchedGov.name).trim(),
+        unvan: String(matchedGov.unvan || matchedGov.title || VERIFIED_ACTIVE_MUGLA_GOVERNOR.unvan).trim(),
+      }
+    : hadAnyGovernorEntry
+      ? { ...VERIFIED_ACTIVE_MUGLA_GOVERNOR }
+      : null;
+
+  const mayorCandidates = activeMembers
+    .filter((m) => isExactMuglaMayorTitle(m?.unvan || m?.title || ""))
+    .sort((a, b) => getRowTimestampMs(b) - getRowTimestampMs(a));
+
+  const matchedMayor = mayorCandidates[0] || null;
+  const mayor = matchedMayor
+    ? {
+        isim: String(matchedMayor.isim || matchedMayor.name).trim(),
+        unvan: String(matchedMayor.unvan || matchedMayor.title || "Muğla Büyükşehir Belediye Başkanı").trim(),
+      }
+    : null;
+
+  return {
+    activeMembers,
+    governor,
+    mayor,
+  };
+}
+
+export function extractCitizenMonitorItems(monitorData, maxItems = 6) {
+  const seenCategories = new Set();
+  const items = [];
+  for (const row of Array.isArray(monitorData) ? monitorData : []) {
+    const catKey = String(row?.category || "").trim().toLowerCase() || "genel";
+    if (seenCategories.has(catKey) || SKIPPED_MONITOR_CATEGORIES.has(catKey)) continue;
+    const snippet = summarizeMonitorRowForCitizen(row);
+    if (!snippet) continue;
+    seenCategories.add(catKey);
+    const label = CATEGORY_LABELS_TR[catKey] || catKey.toUpperCase();
+    const rawDistrict = typeof row?.district_name === "string" ? row.district_name.trim() : "";
+    const district =
+      rawDistrict &&
+      normalizeTurkishForMatch(rawDistrict) !== "mugla" &&
+      !normalizeTurkishForMatch(snippet).includes(normalizeTurkishForMatch(rawDistrict))
+        ? rawDistrict
+        : "";
+    items.push({
+      category: catKey,
+      label,
+      district,
+      rawDistrict,
+      snippet,
+    });
+    if (items.length >= maxItems) break;
+  }
+  return items;
+}
+
+export function selectPrimaryAiSummary(aiSummaries) {
+  const list = Array.isArray(aiSummaries) ? aiSummaries : [];
+  const withText = list.filter((s) => {
+    const text = s?.summary || s?.content;
+    return typeof text === "string" && text.trim().length > 0;
+  });
+  if (withText.length === 0) return "";
+
+  const preferredTypes = new Set(["daily", "executive", "executive_report", "city_briefing"]);
+  const preferred = withText.find((s) =>
+    preferredTypes.has(String(s?.type || "").trim().toLowerCase())
+  );
+  const chosen = preferred || withText[0];
+  return String(chosen.summary || chosen.content || "").trim();
+}
+
+/**
+ * Satır bazlı güvenli mesaj uzunluğu sınırı:
+ * HTML etiketlerini veya kelimeleri asla ortadan kesmez; üst başlık ile alt panel bağlantısını korur.
+ */
+function clampTelegramHtmlSafely(lines, footerLine, maxLength = TELEGRAM_MAX_MESSAGE_LENGTH) {
+  const full = [...lines, footerLine].join("\n").replace(/\n{3,}/g, "\n\n").trim();
+  if (full.length <= maxLength) return full;
+
+  const kept = [];
+  const reserve = footerLine.length + 6; // "\n…\n\n" + footer
+  let currentLen = 0;
+
+  for (const line of lines) {
+    const addition = (kept.length > 0 ? 1 : 0) + line.length;
+    if (currentLen + addition + reserve > maxLength) {
+      break;
+    }
+    kept.push(line);
+    currentLen += addition;
+  }
+
+  while (kept.length > 0 && kept[kept.length - 1] === "") {
+    kept.pop();
+  }
+
+  return [...kept, "…", "", footerLine].join("\n").replace(/\n{3,}/g, "\n\n").trim();
+}
+
+export function buildDailyDigestHtml({
+  dateHeader,
+  now = new Date(),
+  monitorData = [],
+  alerts = [],
+  protocolMembers = [],
+  aiSummaries = [],
+  siteUrl,
+} = {}) {
+  const resolvedDateHeader =
+    typeof dateHeader === "string" && dateHeader.trim()
+      ? dateHeader.trim()
+      : formatTurkishDateHeader(now);
+  const safeSiteUrl = sanitizePublicSiteUrl(siteUrl);
+
+  const lines = [
+    `<b>📍 MUĞLA GÜNLÜK ŞEHİR BÜLTENİ</b>`,
+    `<i>${escapeTelegramHtml(resolvedDateHeader)}</i>`,
+    "",
+  ];
+
+  // 1. Günün Özeti (ai_summaries — temiz Telegram HTML, ham Markdown ve yarım kelime yok)
+  const rawSummary = selectPrimaryAiSummary(aiSummaries);
+  const formattedSummary = formatMarkdownToTelegramHtml(rawSummary, SUMMARY_MAX_VISIBLE_LENGTH);
+  if (formattedSummary) {
+    lines.push(`<b>🧭 Günün Özeti</b>`);
+    lines.push(formattedSummary);
+    lines.push("");
+  }
+
+  // 2. Güncel Uyarılar (alert_events — tekilleştirilmiş, kaynak öneki temizlenmiş, ≤140 karakter)
+  const alertLines = formatAlertsForTelegram(alerts, 4);
+  lines.push(`<b>🚨 Güncel Uyarılar (${alertLines.length})</b>`);
+  if (alertLines.length > 0) {
+    lines.push(...alertLines);
+  } else {
+    lines.push(`✅ Kayıtlı kritik şehir uyarısı bulunmuyor.`);
+  }
+  lines.push("");
+
+  // 3. Sekme & İlçe Özetleri (monitor_data — vatandaş dostu, 0-sinyal & dahili senkronizasyon yok)
+  const monitorItems = extractCitizenMonitorItems(monitorData, 6);
+  const sectorLines = monitorItems.map((item) => {
+    const districtTag = item.district ? ` (${item.district})` : "";
+    return `• <b>${escapeTelegramHtml(item.label)}${escapeTelegramHtml(districtTag)}:</b> ${escapeTelegramHtml(item.snippet)}`;
+  });
+
+  if (sectorLines.length > 0) {
+    lines.push(`<b>📊 Sekme &amp; İlçe Özetleri</b>`);
+    lines.push(...sectorLines);
+    lines.push("");
+  }
+
+  // 4. Muğla Protokol İzleme (aktif Muğla protokol doğrulama koruması)
+  const { activeMembers, governor, mayor } = resolveActiveMuglaProtocol(protocolMembers);
+  if (activeMembers.length > 0 || governor || mayor) {
+    lines.push(`<b>🏛️ Muğla Protokol İzleme</b>`);
+    if (governor) {
+      lines.push(
+        `• ${escapeTelegramHtml(governor.unvan)}: <b>${escapeTelegramHtml(governor.isim)}</b>`
+      );
+    }
+    if (mayor) {
+      lines.push(
+        `• ${escapeTelegramHtml(mayor.unvan)}: <b>${escapeTelegramHtml(mayor.isim)}</b>`
+      );
+    }
+    const activeCount = Math.max(activeMembers.length, (governor ? 1 : 0) + (mayor ? 1 : 0));
+    lines.push(`• İzlenen aktif protokol kaydı: <b>${activeCount}</b>`);
+    lines.push("");
+  }
+
+  const footerLine = `🔗 <a href="${escapeTelegramHtml(safeSiteUrl)}">Muğla Monitör Canlı Panel</a>`;
+  return clampTelegramHtmlSafely(lines, footerLine, TELEGRAM_MAX_MESSAGE_LENGTH);
+}
