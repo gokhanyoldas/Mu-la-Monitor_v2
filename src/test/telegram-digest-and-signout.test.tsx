@@ -17,7 +17,13 @@ import {
   truncateAtBoundary,
   formatAlertsForTelegram,
   resolveActiveMuglaProtocol,
+  decodeHtmlEntities,
+  sanitizeTelemetryText,
+  sanitizePublicSiteUrl,
+  filterRowsByFreshness,
+  getFreshnessCutoffIso,
 } from "../../api/_lib/telegramDigestFormatter.mjs";
+import { buildUnsubscribeUrl } from "../../api/_lib/newsletterMailer.mjs";
 import { DashboardHeader, resolveTelegramChannelUrl } from "@/components/dashboard/DashboardHeader";
 
 const mockAuthState = vi.hoisted(() => ({
@@ -552,5 +558,131 @@ describe("Üst Bar Çıkış Yap & Telegram Bülteni Bağlantısı", () => {
 
     expect(screen.queryByTestId("header-signout-btn")).not.toBeInTheDocument();
     expect(screen.getByTestId("header-telegram-link")).toBeInTheDocument();
+  });
+});
+
+describe("Günlük Bülten Veri Tazeliği, Kanonik URL ve Biçimlendirme Düzeltmeleri", () => {
+  it("Kanonik canlı adres (tiresiz) kullanılır: panel bağlantısı, e-posta CTA ve abonelikten çıkma", () => {
+    expect(sanitizePublicSiteUrl(undefined)).toBe("https://muglamonitor.vercel.app");
+    expect(sanitizePublicSiteUrl("")).toBe("https://muglamonitor.vercel.app");
+    expect(buildUnsubscribeUrl(undefined, "tok-123")).toBe(
+      "https://muglamonitor.vercel.app/?newsletter_unsubscribe=tok-123"
+    );
+
+    const html = buildDailyDigestHtml({
+      dateHeader: "30 Kasım 2026 Pazartesi",
+      aiSummaries: [],
+      alerts: [],
+      monitorData: [],
+      protocolMembers: [],
+    });
+    expect(html).toContain("https://muglamonitor.vercel.app");
+    expect(html).not.toContain("mugla-monitor.vercel.app");
+  });
+
+  it("48 saatten eski kayıtlar (örn. yaz yangını arşivi) elenir, yalnızca taze uyarılar bültene girer", () => {
+    const now = new Date("2026-11-30T07:00:00Z");
+    expect(getFreshnessCutoffIso(now)).toBe("2026-11-28T07:00:00.000Z");
+
+    const rows = [
+      { title: "Yaz yangını (arşiv)", created_at: "2026-07-15T10:00:00Z" },
+      { title: "Güncel fırtına", created_at: "2026-11-30T06:00:00Z" },
+    ];
+    const fresh = filterRowsByFreshness(rows, ["created_at", "published_at"], now);
+    expect(fresh).toHaveLength(1);
+    expect(fresh[0].title).toBe("Güncel fırtına");
+
+    const html = buildDailyDigestHtml({
+      dateHeader: "30 Kasım 2026 Pazartesi",
+      now,
+      aiSummaries: [],
+      alerts: [
+        {
+          severity: "high",
+          district: "Marmaris",
+          title: "Yaz yangını: orman yangını kontrol altına alındı",
+          created_at: "2026-07-15T10:00:00Z",
+        },
+        {
+          severity: "high",
+          district: "Datça",
+          title: "Fırtına uyarısı",
+          created_at: "2026-11-30T06:00:00Z",
+        },
+      ],
+      monitorData: [],
+      protocolMembers: [],
+    });
+
+    expect(html).toContain("Güncel Uyarılar (1)");
+    expect(html).not.toMatch(/Yaz yangını/i);
+    expect(html).toContain("Fırtına uyarısı");
+  });
+
+  it("Ham HTML varlıkları (&nbsp; vb.) kaçışlamadan önce çözülür; bültende &nbsp; görünmez", () => {
+    expect(decodeHtmlEntities("a&nbsp;b&nbsp;&nbsp;c")).toBe("a b  c");
+    expect(escapeTelegramHtml("Kesinti&nbsp;&nbsp;yaşandı")).not.toContain("&nbsp;");
+    expect(escapeTelegramHtml("Kesinti&nbsp;&nbsp;yaşandı")).toContain("Kesinti");
+
+    const html = buildDailyDigestHtml({
+      dateHeader: "30 Kasım 2026 Pazartesi",
+      aiSummaries: [],
+      alerts: [],
+      monitorData: [
+        { category: "cevre", district_name: "Bodrum", content: "Baraj&nbsp;doluluğu&nbsp;%54" },
+      ],
+      protocolMembers: [],
+    });
+    expect(html).not.toContain("&nbsp;");
+  });
+
+  it("Dahili telemetri/kod jargonu (fire_disaster, tourism, baseline, Spike Scanner, N kayıt işlendi) vatandaş diline çevrilir", () => {
+    const out = sanitizeTelemetryText(
+      "fire_disaster: 3 olay (baseline ~0.3/sa, ×4.0 artış) ve tourism verisi Spike Scanner tarafından 0 kayıt işlendi."
+    );
+    expect(out).toContain("Yangın/Afet");
+    expect(out).toContain("Turizm");
+    expect(out).toContain("Şehir Nabzı");
+    expect(out).not.toMatch(/fire_disaster|tourism|baseline|Spike Scanner/i);
+    expect(out).not.toMatch(/kayıt işlendi/i);
+  });
+
+  it("Kelime/cümle sınırı kırpma değişmezi: metin asla kelime ortasından kesilmez (ör. '...itibariyle Bod' olamaz)", () => {
+    const base =
+      "Muğla genelinde yerel istihbarat kapsamında saha bildirimleri saat itibariyle Bodrum, Datça ve Marmaris ilçelerinde düzenli olarak izleniyor.";
+    const isDelimiter = (ch: string) => /^[\s,.;:!?()[\]—–\-/…]$/.test(ch);
+
+    for (const preferSentence of [true, false]) {
+      for (const len of [28, 33, 40, 47, 52]) {
+        const cut = truncateAtBoundary(base, len, { preferSentence });
+        expect(cut.length).toBeLessThanOrEqual(len);
+        if (!cut.endsWith("…")) continue;
+        const stem = cut.slice(0, -1).replace(/\s+$/, "");
+        expect(stem.length).toBeGreaterThan(0);
+        // Kırpılan gövde orijinal metnin başı olmalı
+        expect(base.startsWith(stem)).toBe(true);
+        // Kesme noktasından sonraki karakter kelime ortası olmamalı
+        const nextChar = base[stem.length];
+        if (nextChar) expect(isDelimiter(nextChar)).toBe(true);
+      }
+    }
+
+    const longTitle =
+      "Muğla Büyükşehir Belediyesi tarafından yürütülen altyapı ve ulaşım çalışmaları kapsamında il genelinde saha düzenlemeleri saat itibariyle Bodrum ve Datça ilçelerinde devam ediyor";
+    const lines = formatAlertsForTelegram([
+      { severity: "high", district: "Muğla", source: "Yerel Basın", title: longTitle },
+    ]);
+    const visible = lines[0].replace(/<[^>]+>/g, "");
+    expect(visible.length).toBeLessThanOrEqual(140);
+    expect(visible).not.toMatch(/Bod…$/);
+
+    // Başlık gövdesini önek (ikon + ilçe) ve kaynak sonekinden ayır, sınırı yalnızca gövdede doğrula
+    const headline = visible.replace(/^\S+\s+\[[^\]]+\]\s*/, "").replace(/\s+—\s+.*$/, "");
+    if (headline.endsWith("…")) {
+      const stem = headline.slice(0, -1).replace(/\s+$/, "");
+      expect(longTitle.startsWith(stem)).toBe(true);
+      const nextChar = longTitle[stem.length];
+      if (nextChar) expect(isDelimiter(nextChar)).toBe(true);
+    }
   });
 });
