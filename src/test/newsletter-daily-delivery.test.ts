@@ -12,8 +12,14 @@ import {
 } from "../../api/newsletter/send-digest";
 import {
   buildAgentNewsletterEmailHtml,
+  buildBridgeTablePayloads,
+  buildJournalisticDailySummary,
   sendDailyNewsletterDigestFromAgent,
 } from "../../scripts/run-autonomous-agent.mjs";
+import {
+  buildDailyDigestHtml,
+  extractStructuredAlerts,
+} from "../../api/_lib/telegramDigestFormatter.mjs";
 
 const FIXED_DATE = new Date("2026-11-30T06:30:00Z"); // 2026-11-30 09:30 Europe/Istanbul
 
@@ -509,3 +515,208 @@ describe("Newsletter daily delivery — subscriber schema compatibility, safe no
     expect(apiRes.failed).toBe(0);
   });
 });
+
+describe("Digest quality regression fixes (email, Telegram & autonomous agent)", () => {
+  it("1. syncs Günün Özeti with Güncel Uyarılar (never outputs contradictory 'acil uyarı bulunmuyor' or generic fallback template)", () => {
+    const contradictorySummary = [
+      "Hava & Deniz: Baraj ve deniz durumu izleniyor.",
+      "Ulaşım & Altyapı: Yol ve altyapı akışında güncel bir aksama bildirilmedi.",
+      "Güncel Uyarılar: Bugün için acil uyarı bulunmuyor.",
+    ].join("\n");
+
+    const activeAlerts = [
+      {
+        type: "weather",
+        severity: "high",
+        district: "Bodrum",
+        title: "Bodrum açıklarında kuvvetli fırtına uyarısı",
+        body: "Meteoroloji verilerine göre rüzgar 70 km/saate ulaşacak.",
+        source: "MGM",
+      },
+      {
+        type: "traffic",
+        severity: "high",
+        title: "Trafik: Marmaris",
+        body: "Marmaris yoğunluğu %74 — TomTom Canlı Akış.",
+        source: "Canlı Trafik İzleme",
+        metadata: { district: "Marmaris", density: 74 },
+      },
+    ];
+
+    const email = buildNewsletterEmailContent({
+      now: FIXED_DATE,
+      aiSummaries: [{ type: "daily", summary: contradictorySummary }],
+      alerts: activeAlerts,
+    });
+
+    const telegram = buildDailyDigestHtml({
+      now: FIXED_DATE,
+      aiSummaries: [{ type: "daily", summary: contradictorySummary }],
+      alerts: activeAlerts,
+    });
+
+    for (const rendered of [email.html, email.text, telegram]) {
+      expect(rendered).not.toContain("Bugün için acil uyarı bulunmuyor");
+      expect(rendered).not.toContain("Baraj ve deniz durumu izleniyor");
+      expect(rendered).not.toContain("Yol ve altyapı akışında güncel bir aksama bildirilmedi");
+      expect(rendered).toContain("fırtına uyarısı");
+      expect(rendered).toContain("Marmaris'te trafik yoğunluğu %74");
+    }
+
+    // Autonomous agent journalistic summary builder synthesizes fresh alerts & headlines cleanly
+    const agentSummary = buildJournalisticDailySummary({
+      dateOnly: "2026-11-30",
+      activeAlerts,
+      findings: {
+        energyOutages: [
+          {
+            summary: "ADM Elektrik Fethiye Merkez hattında planlı bakım kesintisi duyurdu",
+          },
+        ],
+      },
+      avgDamOccupancy: 58.4,
+    });
+
+    expect(agentSummary).not.toContain("Bugün için acil uyarı bulunmuyor");
+    expect(agentSummary).not.toContain("Baraj ve deniz durumu izleniyor");
+    expect(agentSummary).not.toContain("senkronize edildi");
+    expect(agentSummary).toContain("fırtına uyarısı");
+    expect(agentSummary).toContain("Marmaris'te trafik yoğunluğu %74");
+    expect(agentSummary).toContain("ADM Elektrik Fethiye Merkez");
+
+    // Also verify buildBridgeTablePayloads writes the synced summary into ai_summaries
+    const bridge = buildBridgeTablePayloads({
+      findings: {
+        posts: [],
+        alerts: activeAlerts,
+        damUpdates: [],
+        protocolActivities: [],
+      },
+      group: { id: "A", districts: ["Bodrum", "Milas"] },
+      recentSocialPosts: [
+        {
+          content:
+            "ADM Elektrik Bodrum Turgutreis hattında şebeke yenileme nedeniyle planlı elektrik kesintisi uygulanıyor.",
+          region: "Bodrum",
+          sentiment: "negative",
+        },
+      ],
+      now: FIXED_DATE,
+    });
+    const dailyRow = bridge.aiSummaryRows.find((r: { type: string }) => r.type === "daily");
+    expect(dailyRow?.summary).toContain("fırtına uyarısı");
+    expect(dailyRow?.summary).not.toContain("Bugün için acil uyarı bulunmuyor");
+    expect(dailyRow?.summary).not.toMatch(/Grup\s+[A-D]/i);
+  });
+
+  it("2. deduplicates Traffic + Traffic Anomaly alerts per district and strips double prefixes", () => {
+    const structured = extractStructuredAlerts(
+      [
+        {
+          type: "traffic",
+          severity: "high",
+          title: "Trafik: Marmaris",
+          body: "Marmaris yoğunluğu %74 — TomTom Canlı Akış.",
+          source: "Canlı Trafik İzleme",
+          metadata: { district: "Marmaris", density: 74 },
+        },
+        {
+          type: "traffic",
+          severity: "medium",
+          title: "Trafik anomali: Marmaris",
+          body: "Marmaris yoğunluğu %72 (önceki %38) — TomTom Canlı Akış.",
+          source: "Canlı Trafik İzleme",
+          metadata: { district: "Marmaris", density: 72, previous_density: 38 },
+        },
+        {
+          type: "traffic",
+          severity: "high",
+          title: "Trafik: Bodrum: Bodrum yoğunluğu %68",
+          body: "Bodrum yoğunluğu %68 — TomTom Canlı Akış.",
+          source: "Canlı Trafik İzleme",
+          metadata: { district: "Bodrum", density: 68 },
+        },
+      ],
+      6
+    );
+
+    expect(structured).toHaveLength(2);
+    const marmarisItems = structured.filter((a) => a.district === "Marmaris");
+    expect(marmarisItems).toHaveLength(1);
+    expect(marmarisItems[0].title).toBe("Marmaris'te trafik yoğunluğu %74");
+    expect(marmarisItems[0].title).not.toContain("%72");
+
+    const bodrumItem = structured.find((a) => a.district === "Bodrum");
+    expect(bodrumItem?.title).toBe("Bodrum'da trafik yoğunluğu %68");
+    expect(bodrumItem?.title).not.toContain("Trafik: Bodrum: Bodrum");
+  });
+
+  it("3. heals mid-word truncated DB alert titles, strips glued square emojis (🟥), and cleanly separates email card title & description", () => {
+    const email = buildNewsletterEmailContent({
+      now: FIXED_DATE,
+      alerts: [
+        {
+          severity: "critical",
+          district: "Bodrum",
+          source: "MGM",
+          title: "🟥Meteoroloji uyarısı: gece saatleri itibariyle Bod",
+          body: "Meteoroloji uyarısı: gece saatleri itibariyle Bodrum yarımadasında kuvvetli fırtına bekleniyor.",
+        },
+        {
+          severity: "high",
+          district: "Fethiye",
+          source: "ADM Elektrik",
+          title: "🟥Fethiye merkezde şebeke bakım çalışması",
+          description: "Çalışmalar 09:00-15:00 saatleri arasında Taşyaka mahallesini kapsayacaktır.",
+        },
+      ],
+    });
+
+    // No glued square emoji anywhere
+    expect(email.html).not.toContain("🟥");
+    expect(email.text).not.toContain("🟥");
+
+    // Healed mid-word truncation ("...itibariyle Bod" -> full "Bodrum" sentence)
+    expect(email.html).not.toContain("itibariyle Bod<");
+    expect(email.html).not.toMatch(/itibariyle Bod(?![a-zçğıöşü])/i);
+    expect(email.html).toContain("Bodrum yarımadasında kuvvetli fırtına bekleniyor.");
+
+    // Title and description are rendered in cleanly separated blocks, never glued into one sentence
+    expect(email.html).toContain(">Fethiye merkezde şebeke bakım çalışması</div>");
+    expect(email.html).toContain(
+      ">Çalışmalar 09:00-15:00 saatleri arasında Taşyaka mahallesini kapsayacaktır.</div>"
+    );
+    expect(email.html).not.toContain(
+      "Fethiye merkezde şebeke bakım çalışması: Çalışmalar 09:00-15:00"
+    );
+  });
+
+  it("4. removes 'İzlenen aktif protokol kaydı' count jargon from both email and Telegram protocol boxes", () => {
+    const protocolMembers = [
+      { isim: "Dr. İdris Akbıyık", unvan: "Muğla Valisi", status: "active" },
+      { isim: "Ahmet Aras", unvan: "Muğla Büyükşehir Belediye Başkanı", status: "active" },
+      ...Array.from({ length: 438 }, (_, i) => ({
+        isim: `Protokol Üyesi ${i + 1}`,
+        unvan: `Kurum Müdürü ${i + 1}`,
+        status: "active",
+      })),
+    ];
+
+    const email = buildNewsletterEmailContent({
+      now: FIXED_DATE,
+      protocolMembers,
+    });
+    const telegram = buildDailyDigestHtml({
+      now: FIXED_DATE,
+      protocolMembers,
+    });
+
+    for (const rendered of [email.html, email.text, telegram]) {
+      expect(rendered).toContain("Dr. İdris Akbıyık");
+      expect(rendered).toContain("Ahmet Aras");
+      expect(rendered).not.toContain("İzlenen aktif protokol kaydı");
+      expect(rendered).not.toContain("440");
+    }
+  });
+});
+

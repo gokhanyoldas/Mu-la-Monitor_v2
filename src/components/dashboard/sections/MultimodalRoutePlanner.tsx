@@ -54,6 +54,8 @@ import {
   type TravelMode,
 } from "@/utils/muglaTransitGraph";
 import { calculateDistanceKm, TRANSIT_STOP_SNAP_MAX_DISTANCE_KM } from "@/lib/geoUtils";
+import { useLeafletHeatmap, useMuglaHeatmapPoints } from "@/hooks/useLeafletHeatmap";
+import { HeatmapToggleButton } from "@/components/map/HeatmapToggleButton";
 import {
   getOfflineGeoCatalog,
   searchOfflinePlaces,
@@ -264,7 +266,11 @@ export const MultimodalRoutePlanner = () => {
 
   const mapElRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<L.Map | null>(null);
+  const [mapInstance, setMapInstance] = useState<L.Map | null>(null);
   const layerRef = useRef<L.LayerGroup | null>(null);
+  const [showHeatmap, setShowHeatmap] = useState(false);
+
+  const heatmapPoints = useMuglaHeatmapPoints({ enabled: true });
 
   const tr = useCallback((en: string, trText: string) => (lang === "en" ? en : trText), [lang]);
 
@@ -280,12 +286,17 @@ export const MultimodalRoutePlanner = () => {
     }).addTo(map);
     layerRef.current = L.layerGroup().addTo(map);
     mapRef.current = map;
+    setMapInstance(map);
     return () => {
       map.remove();
       mapRef.current = null;
       layerRef.current = null;
+      setMapInstance(null);
     };
   }, []);
+
+  // İsteğe bağlı "Yoğunluk Isı Haritası" katmanı (varsayılan kapalı — rota işaretçilerini karıştırmaz)
+  useLeafletHeatmap(mapInstance, heatmapPoints, showHeatmap);
 
   const drawRoute = useCallback(
     async (result: RoutePlan) => {
@@ -599,13 +610,22 @@ export const MultimodalRoutePlanner = () => {
         </p>
       )}
 
-      {/* Harita */}
-      <div
-        ref={mapElRef}
-        className="w-full rounded border border-border mb-2"
-        style={{ height: 220, background: "#0f172a" }}
-        aria-label={tr("Route map", "Rota haritası")}
-      />
+      {/* Harita + isteğe bağlı ısı haritası kontrolü */}
+      <div className="relative w-full mb-2">
+        <div
+          ref={mapElRef}
+          className="w-full rounded border border-border"
+          style={{ height: 220, background: "#0f172a" }}
+          aria-label={tr("Route map", "Rota haritası")}
+        />
+        <div className="absolute top-2 right-2 z-[500]">
+          <HeatmapToggleButton
+            enabled={showHeatmap}
+            onToggle={() => setShowHeatmap((prev) => !prev)}
+            pointCount={heatmapPoints.length}
+          />
+        </div>
+      </div>
 
       {/* Özet + zaman çizelgesi */}
       {plan && !plan.found && (

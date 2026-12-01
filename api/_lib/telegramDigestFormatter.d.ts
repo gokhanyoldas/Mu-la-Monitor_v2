@@ -104,6 +104,8 @@ export interface StructuredDigestAlert {
   icon: string;
   severity: "critical" | "high" | "medium";
   district: string;
+  title: string;
+  description: string;
   headline: string;
   sourceLabel: string;
   /** Temiz, öneksiz kısa başlık (e-posta kartında ayrı satır). */
@@ -129,6 +131,11 @@ export declare function extractCitizenMonitorItems(
   maxItems?: number
 ): CitizenMonitorItem[];
 export declare function selectPrimaryAiSummary(aiSummaries: AiSummaryRow[]): string;
+export declare function resolveEffectiveDailySummary(params?: {
+  aiSummaries?: AiSummaryRow[];
+  structuredAlerts?: StructuredDigestAlert[];
+  monitorItems?: CitizenMonitorItem[];
+}): string;
 export declare function formatAlertsForTelegram(
   alerts: AlertEventRow[],
   maxAlerts?: number
