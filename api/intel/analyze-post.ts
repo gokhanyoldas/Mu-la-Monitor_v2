@@ -4,7 +4,15 @@ import {
   isGeminiRateLimitError,
   getGeminiRateLimitState,
   markGeminiRateLimited,
+  PER_CALLER_COOLDOWN_MS,
 } from "./topic-grounding.ts";
+import {
+  evaluateIntelGuards,
+  extractClientIp,
+  logGeminiModelError,
+  measureBase64Bytes,
+  resolveGeminiModel,
+} from "./_guard.ts";
 
 type VercelRequest = IncomingMessage & {
   method?: string;
@@ -15,7 +23,12 @@ type VercelResponse = ServerResponse & {
   json?: (body: unknown) => void;
 };
 
-const GEMINI_MODEL = process.env.GEMINI_MODEL || "gemini-4-hydrogen";
+const GEMINI_MODEL = resolveGeminiModel();
+
+// Base64 görsel yüklerinde cevap öncesi katı boyut sınırı: 4 MB çözümlenmiş
+// (~5.4 MB base64) üzerindeki payload'lar reddedilir. `express.json` limitini
+// (12 MB) aşan istemciler Bellek/DoS'a yol açamaz.
+export const MAX_ANALYZE_IMAGE_BYTES = 4 * 1024 * 1024;
 
 function sendJson(res: VercelResponse, statusCode: number, body: unknown) {
   if (typeof res.status === "function" && typeof res.json === "function") {
@@ -54,14 +67,33 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     return sendJson(res, 405, { ok: false, error: "Method Not Allowed" });
   }
 
+  const guard = evaluateIntelGuards(req, { route: "analyze-post" });
+  if (guard) {
+    return sendJson(res, guard.status, guard.body);
+  }
+
   const body = req.body && typeof req.body === "object" ? req.body : {};
   const text = typeof body.text === "string" ? body.text : "";
   const imageBase64 = typeof body.imageBase64 === "string" ? body.imageBase64 : undefined;
   const imageMimeType = typeof body.imageMimeType === "string" ? body.imageMimeType : undefined;
   const lexiconTerms = Array.isArray(body.lexiconTerms) ? body.lexiconTerms : [];
+  const callerKey = `ip:${extractClientIp(req)}`;
 
   if (!text && !imageBase64) {
     return sendJson(res, 400, { ok: false, error: "Metin veya görsel sağlanmalıdır." });
+  }
+
+  if (imageBase64) {
+    const imageBytes = measureBase64Bytes(imageBase64);
+    if (imageBytes > MAX_ANALYZE_IMAGE_BYTES) {
+      console.warn(
+        `[vercel /api/intel/analyze-post] Reddedildi: görsel payload ${imageBytes} bayt > sınır ${MAX_ANALYZE_IMAGE_BYTES} bayt.`
+      );
+      return sendJson(res, 413, {
+        ok: false,
+        error: `Görsel boyutu çok büyük (maks ${Math.round(MAX_ANALYZE_IMAGE_BYTES / (1024 * 1024))} MB).`,
+      });
+    }
   }
 
   const apiKey = process.env.GEMINI_API_KEY || "";
@@ -73,7 +105,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     });
   }
 
-  const rateState = getGeminiRateLimitState();
+  const rateState = getGeminiRateLimitState(Date.now(), callerKey);
   if (rateState.rateLimited) {
     return sendJson(res, 200, {
       ok: false,
@@ -157,12 +189,8 @@ ${text.slice(0, 6000)}
     });
   } catch (err) {
     if (isGeminiRateLimitError(err)) {
-      const retryAfterMs = markGeminiRateLimited();
-      console.warn(
-        `[vercel /api/intel/analyze-post] Gemini 429 RESOURCE_EXHAUSTED — ${Math.round(
-          retryAfterMs / 60000
-        )} dk bekleme modu.`
-      );
+      const retryAfterMs = markGeminiRateLimited(PER_CALLER_COOLDOWN_MS, callerKey);
+      logGeminiModelError("/api/intel/analyze-post", GEMINI_MODEL, err);
       return sendJson(res, 200, {
         ok: false,
         fallback: true,
@@ -171,6 +199,7 @@ ${text.slice(0, 6000)}
         reason: "Gemini API kota limiti nedeniyle geçici bekleme modunda; yerel analiz kullanılıyor.",
       });
     }
+    logGeminiModelError("/api/intel/analyze-post", GEMINI_MODEL, err);
     console.error("[vercel /api/intel/analyze-post] error:", err);
     return sendJson(res, 200, {
       ok: false,

@@ -81,10 +81,37 @@ export declare function filterRowsByFreshness<T>(
   now?: Date,
   hours?: number
 ): T[];
+export declare const ALERT_RECENCY_FIELDS: string[];
+export declare function sortRowsByRecency<T>(rows: T[] | undefined, fields?: string[]): T[];
+export declare function extractAlertDistrict(
+  alert: AlertEventRow | Record<string, unknown> | null | undefined
+): string;
 export declare function isSuppressedInternalAlert(
   alert: AlertEventRow | Record<string, unknown> | null | undefined
 ): boolean;
 export declare function sanitizePublicSiteUrl(raw?: string): string;
+export declare function sanitizeDailySummaryAgainstAlerts(
+  rawSummary: string,
+  alerts: Array<AlertEventRow | Record<string, unknown>>
+): string;
+export declare const DIGEST_COMMUNITY_FOOTER: string;
+export declare const DIGEST_FRESHNESS_HOURS: number;
+export declare function softenBureaucraticTone(input: unknown): string;
+export declare function extractMagnitude(rawText: unknown): number | null;
+export declare function isMicroEarthquake(
+  alert: AlertEventRow | Record<string, unknown> | null | undefined
+): boolean;
+export declare function isMicroEarthquakeAlert(
+  alert: AlertEventRow | Record<string, unknown> | null | undefined
+): boolean;
+export declare function isUnverifiedTrafficNoise(rawTitle: string, rawBody?: string): boolean;
+export declare const UNREALISTIC_TRAFFIC_DENSITY_THRESHOLD: number;
+export declare function isUnrealisticTrafficAlert(
+  alert: AlertEventRow | Record<string, unknown> | null | undefined
+): boolean;
+export declare function isSuppressedDigestAlert(
+  alert: AlertEventRow | Record<string, unknown> | null | undefined
+): boolean;
 export declare function truncateAtBoundary(
   rawText: string,
   maxLength: number,
@@ -99,6 +126,8 @@ export interface StructuredDigestAlert {
   icon: string;
   severity: "critical" | "high" | "medium";
   district: string;
+  title: string;
+  description: string;
   headline: string;
   sourceLabel: string;
   /** Temiz, öneksiz kısa başlık (e-posta kartında ayrı satır). */
@@ -124,6 +153,11 @@ export declare function extractCitizenMonitorItems(
   maxItems?: number
 ): CitizenMonitorItem[];
 export declare function selectPrimaryAiSummary(aiSummaries: AiSummaryRow[]): string;
+export declare function resolveEffectiveDailySummary(params?: {
+  aiSummaries?: AiSummaryRow[];
+  structuredAlerts?: StructuredDigestAlert[];
+  monitorItems?: CitizenMonitorItem[];
+}): string;
 export declare function formatAlertsForTelegram(
   alerts: AlertEventRow[],
   maxAlerts?: number

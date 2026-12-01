@@ -17,13 +17,16 @@ import { fileURLToPath } from "node:url";
 import path from "node:path";
 import crypto from "node:crypto";
 import {
+  ALERT_RECENCY_FIELDS,
   buildDailyDigestHtml,
   escapeTelegramHtml,
+  extractAlertDistrict,
   extractStructuredAlerts,
   filterRowsByFreshness,
   getFreshnessCutoffIso,
   getIstanbulDateKey,
   sanitizePublicSiteUrl,
+  sortRowsByRecency,
   truncateAtBoundary,
 } from "../api/_lib/telegramDigestFormatter.mjs";
 import {
@@ -39,20 +42,50 @@ export {
   resolveEmailProvider,
 };
 
-export const AGENT_MODEL = "gemini-4-hydrogen";
+export const AGENT_MODEL = "gemini-3.5-flash-lite";
 export const AGENT_SOURCE = "autonomous-intel-agent";
 export const MONTHLY_FREE_GROUNDING_QUOTA = 1500;
 
-// Bültenin `Güncel Uyarılar` bölümüyle aynı tazelik alanları (önce olayın GERÇEK
-// yayın/olay tarihi, en son `created_at`). Günün Özeti bu kümeyle tutarlı olmalıdır.
-const ALERT_FRESHNESS_FIELDS = [
-  "metadata.published_at",
-  "published_at",
-  "occurred_at",
-  "detected_at",
-  "created_at",
-  "timestamp",
-];
+// Günün Özeti'nin kullandığı görünür uyarı sınırı: bültenin `Güncel Uyarılar (6)` bölümüyle
+// birebir hizalıdır; özet asla daha fazla uyarı sayıp listeden fazla gösteremez.
+export const SUMMARY_VISIBLE_ALERT_LIMIT = 6;
+// İlçeye çözülemeyen (il düzeyi) uyarıların kapsam yedeği: bölgesel grupların dışındaki genel
+// Muğla uyarıları da özetten dışlanmaz.
+export const DEFAULT_PROVINCE_FALLBACK_NAME = "Muğla";
+
+// Sessiz model arızasını önleme: yanlış GEMINI_MODEL (ör. uydurma "gemini-4-hydrogen")
+// 400/404 üretir ve grounding boş döner. Bu yardımcılar model kaynaklı hataları açıkça raporlar.
+export const MODEL_ERROR_STATUS = new Set([400, 404, 429]);
+
+export function readGeminiErrorStatus(err) {
+  if (!err) return 0;
+  if (typeof err === "object") {
+    const direct = Number(err.status ?? err.statusCode ?? err.code);
+    if (Number.isFinite(direct) && direct > 0) return direct;
+    const nested = err.error;
+    if (nested && typeof nested === "object") {
+      const nestedStatus = Number(nested.code ?? nested.status);
+      if (Number.isFinite(nestedStatus) && nestedStatus > 0) return nestedStatus;
+    }
+  }
+  const msg = err instanceof Error ? err.message : String(err);
+  const match = msg.match(/\b(400|404|429)\b/);
+  return match ? Number(match[1]) : 0;
+}
+
+export function reportGeminiModelFailure(context, model, status, message) {
+  const normalized = Number(status) || 0;
+  if (!MODEL_ERROR_STATUS.has(normalized)) return;
+  const detail = String(message || "").replace(/\s+/g, " ").slice(0, 300);
+  if (normalized === 429) {
+    console.warn(`[${context}] Gemini 429 (kota/hız limiti) — model="${model}": ${detail}`);
+    return;
+  }
+  console.error(
+    `[${context}] Gemini model hatası HTTP ${normalized} — model="${model}" geçersiz/tanınmayan olabilir ` +
+      `(beklenen "${AGENT_MODEL}"): ${detail}`
+  );
+}
 
 const INVISIBLE_ENV_CHARS_RE = /[\r\n\t\u200B-\u200D\uFEFF]+/g;
 const EDGE_QUOTES_AND_SPACE_RE =
@@ -1264,13 +1297,15 @@ export function buildGroundingPrompt(group, now = new Date()) {
     `Sen Muğla Monitör v2 için yazan kıdemli bir yerel yönetim ve şehir editörüsün. Muğla'da yaşayan vatandaş için sade, doğrulanmış ve eyleme dönük 1-2 cümlelik brifingler üretirsin. Aktif tarama dönemi: ${currentYear}/${nextYear}.`,
     `Görev: Google Arama (Search Grounding) kullanarak hem şu ilçelerdeki (${districtList}) güncel gelişmeleri hem de bu 6 saatlik dilime atanan sektörel topic-grounding konularını tara:`,
     ...topicLines,
-    `EDİTORYAL SES (zorunlu — sıcak, doğrudan, aktif gazeteci Türkçesi):`,
-    `- Muğla'da yaşayan bir komşuya seslenir gibi yaz: net, sıcak, doğrudan ve aktif cümleler kur. "bu, Muğla'da yaşayan birini bugün etkiler mi?" sorusunu yanıtla; sansasyon, abartı ve genel geçer dolgu cümlesi kullanma.`,
-    `- KURU BÜROKRASİ YASAK: "-mıştır", "-miştir", "-mektedir" gibi kütük eklerle biten cümleler ("kapatılmıştır", "bildirilmiştir", "uygulanmaktadır") KULLANMA. Bunları aktif hâle çevir ("kapatıldı", "bildirildi", "uygulanıyor").`,
-    `- HAM SENSÖR/JARGON YASAK: "spike", "baseline", "×4.0 artış", "ortalama duygu", "N başlık incelendi", "%100 yoğunluk" gibi teknik/sayısal gürültüyü vatandaş diline çevir; gerçek bir kaza, kapanma veya teyitli ağır tıkanıklık yoksa trafik satırı yazma.`,
+    `EDİTORYAL SES (zorunlu):`,
+    `- Sıcak, doğrudan ve aktif Türkçe gazetecilik diliyle yaz; okuyan Muğla sakinine seslenir gibi net ve sade ol.`,
+    `- KESİNLİKLE "-mıştır / -miştir / -muştur / -müştür" ile biten kuru bürokratik kalıpları KULLANMA; eylemi geçmişte edilgen değil, doğrudan ve aktif çatıyla anlat (örn. "Bodrum'da su kesintisi yarın 09.00'da başlıyor" — "Bodrum'da su kesintisi başlatılmıştır" DEĞİL).`,
+    `- Her özet/kısa bilgi, "bu, Muğla'da yaşayan birini bugün etkiler mi?" sorusunu yanıtlasın; sansasyon, abartı ve genel geçer dolgu cümlesi kullanma.`,
+    `- Başlığı kopyalamakla yetinme: haberin detayından GERÇEK yaşam etkisini özetle — etkilenen mahalle/sokak, kesinti saat aralığı, rüzgâr hızı ve feribot/deniz seferi etkisi, yeni yakıt/ulaşım fiyatı veya hat değişikliği, yol çalışmasının süresi gibi somut bilgiyi ver.`,
     `- İçeriği gerçek etki alanına göre ayır ve brifingle: Hava & Deniz, Ulaşım & Trafik, Altyapı & Kesintiler, Kent & Ekonomi.`,
-    `- GERÇEK YAŞAM ETKİSİNİ özetle: yalnızca başlığı tekrarlama. Etkilenen mahalle/sokak, kesinti saatleri, rüzgâr hızı ve feribot/deniz seferi etkisi, yakıt/toplu taşıma/ulaşım güncellemesi gibi somut ayrıntıları haberin açıklamasından çıkar ve 1-2 cümlede ver.`,
-    `- YALNIZCA gerçekten doğrulanmış gelişmeyi yaz. Duygu/sentiment puanı (örn. "-0.08 ortalama duygu"), sıçrama çarpanı ("×4.0 artış"), baz çizgisi ("baseline ~0.3/sa") ve boş sayım satırları ("215 yerel gündem başlığı incelendi", "7 çevre gündemi", "12 ulaşım gelişmesi", "440 protokol kaydı") KESİNLİKLE yasaktır.`,
+    `- YALNIZCA gerçekten doğrulanmış gelişmeyi yaz. Ham sensör/dahili motor jargonu KESİNLİKLE yasaktır: duygu/sentiment puanı (örn. "-0.08 ortalama duygu"), sıçrama çarpanı ("×4.0 artış", "9 katlık sıçrama"), baz çizgisi ("baseline ~0.3/sa"), "ani yoğunluk sıçraması" ve boş sayım satırları ("215 yerel gündem başlığı incelendi", "7 çevre gündemi", "12 ulaşım gelişmesi", "440 protokol kaydı").`,
+    `- Gürültüyü ele: M < 3.0 mikro-depremler ile kış aylarındaki gerçek dışı "%100" trafik yoğunluğu yanlış alarmları bültene GİRMEZ; trafik/ yol gelişmesini yalnızca gerçek kaza, yol kapanması veya doğrulanmış ağır tıkanıklık varsa bildir.`,
+    `- Protokolde Muğla Valisi olarak yalnızca güncel vali Seddar Yavuz'u esas al; eski vali kayıtlarını (Dr. İdris Akbıyık) kullanma.`,
     `KESİN DOĞRULAMA KURALLARI:`,
     `1. Yalnızca arama sonuçlarında doğrudan yer alan, geçerli ve doğrulanabilir bir kaynak URL'sine (https://...) sahip gelişmeleri bildir; teyitsiz sosyal medya dedikodusu, varsayım veya sentetik uyarı ASLA üretme.`,
     `2. Doğrulanmış kaynak bulunamazsa uydurma veri üretme; ilgili dizileri boş ([]) veya nesneleri null döndür.`,
@@ -1658,7 +1693,13 @@ export async function callGeminiSearchGrounding({
           };
         } catch (err) {
           lastSdkErr = err;
-          if (isRateLimitMessage(err) || attempt === 2) break;
+          const status = readGeminiErrorStatus(err);
+          const modelFault = status === 400 || status === 404;
+          if (MODEL_ERROR_STATUS.has(status)) {
+            reportGeminiModelFailure("[1. Ajan] [Gemini SDK]", model, status, err?.message || err);
+          }
+          // 400/404 model hatası: tekrar denemenin anlamı yok, hemen çık.
+          if (modelFault || isRateLimitMessage(err) || attempt === 2) break;
           const delay = retryDelayMs * (attempt + 1);
           console.warn(
             `[1. Ajan] [Gemini SDK] Geçici hata (deneme ${attempt + 1}/3): ${err?.message || err} — ${delay}ms sonra tekrar deneniyor...`
@@ -1699,6 +1740,7 @@ export async function callGeminiSearchGrounding({
 
   if (!res.ok) {
     const errMsg = await parseErrorBody(res);
+    reportGeminiModelFailure("[1. Ajan] [Gemini REST]", model, res.status, errMsg);
     const err = new Error(`Gemini API hatası: ${errMsg}`);
     err.status = res.status;
     throw err;
@@ -2517,6 +2559,107 @@ export async function fetchMuttasTransitOverrides(fetchImpl = globalThis.fetch, 
 }
 
 /**
+ * Günün Özeti'ni (gazeteci üslubu, senkronize) bağımsız olarak üretir.
+ *
+ * `buildBridgeTablePayloads` içindeki günlük özet mantığının aynısını, tek bir düz
+ * nesne girdiyle ({ dateOnly, activeAlerts, findings, avgDamOccupancy, group })
+ * çalışacak şekilde dışa açar. Böylece ajan özeti ile teslim özeti asla çelişmez:
+ * - Aktif uyarı varsa "acil uyarı bulunmuyor" JENERİK kalıbı YAZILMAZ.
+ * - Ham sensör/jargon ("Grup A", "senkronize edildi", "spike") sızmaz.
+ * - Gerçek fırtına/trafik/ADM kesintisi başlıkları gazeteci cümlesiyle özetlenir.
+ */
+export function buildJournalisticDailySummary({
+  dateOnly,
+  activeAlerts = [],
+  findings = {},
+  avgDamOccupancy = null,
+  group = null,
+  now = new Date(),
+} = {}) {
+  const districtLabel =
+    group && Array.isArray(group.districts) && group.districts.length > 0
+      ? ` (${group.districts.join(", ")} bölgesi)`
+      : "";
+
+  const sentenceCase = (value) => {
+    const text = String(value ?? "").trim();
+    if (!text) return "";
+    return text.charAt(0).toLocaleUpperCase("tr-TR") + text.slice(1);
+  };
+  const clampSummarySentence = (value, max = 130) =>
+    truncateAtBoundary(String(value ?? ""), max, { preferSentence: false });
+
+  const visibleAlertItems = extractStructuredAlerts(
+    sortRowsByRecency(
+      filterRowsByFreshness(Array.isArray(activeAlerts) ? activeAlerts : [], ALERT_RECENCY_FIELDS, now),
+      ALERT_RECENCY_FIELDS
+    ),
+    SUMMARY_VISIBLE_ALERT_LIMIT
+  );
+  const visibleAlertTotal = visibleAlertItems.length;
+
+  const alertClauses = visibleAlertItems
+    .slice(0, 3)
+    .map((item) => item.headline)
+    .filter(Boolean)
+    .map((headline) => sentenceCase(clampSummarySentence(headline, 120)));
+
+  const activeIncidentTotal = findings?.transportIncidents?.length ?? 0;
+  const activeOutageTotal =
+    findings?.energyOutages?.length || findings?.energyHighlights?.length || 0;
+  const transportHeadline =
+    (findings?.transportIncidents ?? []).find((r) => r?.title)?.title || "";
+  const energyHeadline =
+    (findings?.energyOutages ?? []).find((r) => r?.summary)?.summary || "";
+  const freshEconomyItem = (findings?.economyUpdates?.items ?? []).find(
+    (item) => item && typeof item.title === "string" && item.title.trim()
+  );
+
+  const alertSummaryLine =
+    visibleAlertTotal > 0
+      ? `Güncel Uyarılar: ${visibleAlertTotal} aktif uyarı — ${alertClauses.join("; ")}.`
+      : `Güncel Uyarılar: Bugün için acil uyarı bulunmuyor.`;
+
+  const sections = [
+    `Muğla Monitör ${dateOnly} Günlük Şehir Özeti${districtLabel}:`,
+    alertSummaryLine,
+    activeIncidentTotal > 0
+      ? `Ulaşım & Altyapı: ${
+          transportHeadline
+            ? clampSummarySentence(transportHeadline, 130)
+            : `${activeIncidentTotal} aktif yol/altyapı bildirimi`
+        }.`
+      : "",
+    activeOutageTotal > 0
+      ? `Enerji & Kesintiler: ${
+          energyHeadline
+            ? clampSummarySentence(energyHeadline, 130)
+            : `ADM Elektrik bölgesinde ${activeOutageTotal} aktif kesinti bildirimi`
+        }.`
+      : "",
+    freshEconomyItem
+      ? `Kent & Ekonomi: ${clampSummarySentence(freshEconomyItem.title, 120)}${
+          freshEconomyItem.amountLabel ? ` — ${freshEconomyItem.amountLabel}` : ""
+        }.`
+      : "",
+    avgDamOccupancy !== null
+      ? `Hava & Deniz: Muğla barajlarında ortalama doluluk %${avgDamOccupancy}.`
+      : "",
+  ].filter((line) => line && line.trim());
+
+  const DAILY_SUMMARY_BUDGET = 640;
+  const kept = [];
+  let used = 0;
+  for (const section of sections) {
+    const projected = (kept.length > 0 ? 1 : 0) + section.length;
+    if (kept.length >= 2 && used + projected > DAILY_SUMMARY_BUDGET) continue;
+    kept.push(section);
+    used += projected;
+  }
+  return kept.join(" ");
+}
+
+/**
  * 7 çekirdek Supabase tablosunun (`monitor_data`, `districts`, `protocol_members`,
  * `protocol_changes`, `alert_events`, `ai_summaries`, `live_data_cache`) tamamı için
  * canlı şemayla birebir uyumlu upsert/insert payload'larını üretir.
@@ -2527,6 +2670,7 @@ export function buildBridgeTablePayloads({
   recentSocialPosts = [],
   existingAlertTitles = [],
   existingAlertRows = [],
+  validatedAlertRows = [],
   existingProtocolChangesCount = 0,
   existingDistrictRows = [],
   now = new Date(),
@@ -3032,18 +3176,34 @@ export function buildBridgeTablePayloads({
           .join(", ")
       : group.districts.join(", ");
 
-  // Günün Özeti, bültenin `Güncel Uyarılar` bölümüyle AYNI tazelik + spike filtresinden geçen
-  // gerçek uyarı kümesini kullanır (mevcut DB uyarıları + bu turun uyarıları); böylece özet
-  // asla "acil uyarı yok" derken liste dolu olmaz.
+  // Günün Özeti, bültenin `Güncel Uyarılar` bölümüyle AYNI DOĞRULANMIŞ uyarı kümesini kullanır.
+  // Ham `findings.alerts` KULLANILMAZ; yalnızca kalıcılığa giden doğrulanmış payload satırları
+  // (`validatedAlertRows`) + sosyal gönderilerden türetilen uyarılar + mevcut DB kayıtları
+  // dikkate alınır. Böylece reddedilen orta-şiddetli ya da doğrulanmamış bulgular `Günün
+  // Özeti`ne asla sızmaz. Yayın zaman damgaları (`metadata.published_at`) korunur.
+  const groupDistrictSet = new Set((group?.districts ?? []).map((d) => normalizeTextForMatch(d)));
+  const provinceLevelKey = normalizeTextForMatch(DEFAULT_PROVINCE_FALLBACK_NAME);
+  const isAlertInGroupScope = (alert) => {
+    const districtKey = normalizeTextForMatch(extractAlertDistrict(alert));
+    return groupDistrictSet.has(districtKey) || districtKey === provinceLevelKey;
+  };
+
   const effectiveAlertRows = [
     ...(Array.isArray(existingAlertRows) ? existingAlertRows : []),
     ...derivedAlertRows,
-    ...(findings?.alerts ?? []),
-  ];
+    ...(Array.isArray(validatedAlertRows) ? validatedAlertRows : []),
+  ].filter(isAlertInGroupScope);
+
+  // Teslimatta kullanılan kümeyle birebir aynı: 48 saat tazelik + en yeni → en eski sıralama,
+  // ardından sınır. Yeni kabul edilen uyarılar eski depo satırları tarafından dışarı itilmez.
   const visibleAlertItems = extractStructuredAlerts(
-    filterRowsByFreshness(effectiveAlertRows, ALERT_FRESHNESS_FIELDS, now),
-    4
+    sortRowsByRecency(
+      filterRowsByFreshness(effectiveAlertRows, ALERT_RECENCY_FIELDS, now),
+      ALERT_RECENCY_FIELDS
+    ),
+    SUMMARY_VISIBLE_ALERT_LIMIT
   );
+  // Bültenin `Güncel Uyarılar (6)` sınırıyla hizalı gerçek görünür uyarı toplamı.
   const visibleAlertTotal = visibleAlertItems.length;
 
   const activeIncidentTotal = findings?.transportIncidents?.length ?? 0;
@@ -3075,16 +3235,16 @@ export function buildBridgeTablePayloads({
     (item) => item && typeof item.title === "string" && item.title.trim()
   );
 
-  const dailySummaryText = [
+  const alertSummaryLine =
+    visibleAlertTotal > 0
+      ? `Güncel Uyarılar: ${visibleAlertTotal} aktif uyarı — ${alertClauses.join("; ")}.`
+      : `Güncel Uyarılar: Bugün için acil uyarı bulunmuyor.`;
+
+  // Kritik uyarı bilgisi özetin EN BAŞINA yakın durur; uzun ulaşım/enerji satırları Telegram
+  // (680) veya e-posta (760) kırpmasında uyarı özetini asla kesip atamaz.
+  const dailySummarySections = [
     `Muğla Monitör ${dateOnly} Günlük Şehir Özeti (${group.districts.join(", ")} bölgesi):`,
-    freshEconomyItem
-      ? `Kent & Ekonomi: ${clampSummarySentence(freshEconomyItem.title, 120)}${
-          freshEconomyItem.amountLabel ? ` — ${freshEconomyItem.amountLabel}` : ""
-        }.`
-      : "",
-    avgDamOccupancy !== null
-      ? `Hava & Deniz: Muğla barajlarında ortalama doluluk %${avgDamOccupancy}.`
-      : "",
+    alertSummaryLine,
     activeIncidentTotal > 0
       ? `Ulaşım & Altyapı: ${
           transportHeadline
@@ -3099,12 +3259,31 @@ export function buildBridgeTablePayloads({
             : `ADM Elektrik bölgesinde ${activeOutageTotal} aktif kesinti bildirimi`
         }.`
       : "",
-    visibleAlertTotal > 0
-      ? `Güncel Uyarılar: ${visibleAlertTotal} aktif uyarı — ${alertClauses.join("; ")}.`
-      : `Güncel Uyarılar: Bugün için acil uyarı bulunmuyor.`,
-  ]
-    .filter((line) => line && line.trim())
-    .join(" ");
+    freshEconomyItem
+      ? `Kent & Ekonomi: ${clampSummarySentence(freshEconomyItem.title, 120)}${
+          freshEconomyItem.amountLabel ? ` — ${freshEconomyItem.amountLabel}` : ""
+        }.`
+      : "",
+    avgDamOccupancy !== null
+      ? `Hava & Deniz: Muğla barajlarında ortalama doluluk %${avgDamOccupancy}.`
+      : "",
+  ].filter((line) => line && line.trim());
+
+  // Telegram (SUMMARY_MAX_VISIBLE_LENGTH=680) ve e-posta (760) kırpmalarına güvenli pay.
+  // İlk iki bölüm (başlık + uyarı özeti) her koşulda korunur; kalan bölümler bütçeye sığdıkça
+  // eklenir, böylece uzun satırlar renderer kırpmasından önce bütçelenir.
+  const DAILY_SUMMARY_BUDGET = 640;
+  const keptSummarySections = [];
+  let summaryUsedLength = 0;
+  for (const section of dailySummarySections) {
+    const projected = (keptSummarySections.length > 0 ? 1 : 0) + section.length;
+    if (keptSummarySections.length >= 2 && summaryUsedLength + projected > DAILY_SUMMARY_BUDGET) {
+      continue;
+    }
+    keptSummarySections.push(section);
+    summaryUsedLength += projected;
+  }
+  const dailySummaryText = keptSummarySections.join(" ");
 
   const pulseSummaryText = [
     `Muğla Günlük Şehir Özeti (${dateOnly}):`,
@@ -3791,6 +3970,7 @@ export async function runAutonomousAgent(options = {}) {
       ...alertRows.map((a) => a.title),
     ],
     existingAlertRows,
+    validatedAlertRows: alertRows,
     existingProtocolChangesCount,
     existingDistrictRows,
     now,

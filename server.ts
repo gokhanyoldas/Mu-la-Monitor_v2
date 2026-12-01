@@ -9,12 +9,14 @@ import {
   markGeminiRateLimited,
   RATE_LIMIT_COOLDOWN_MS,
 } from "./api/intel/topic-grounding.ts";
+import { logGeminiModelError, resolveGeminiModel } from "./api/intel/_guard.ts";
+import { buildHealthPayload } from "./api/health.ts";
 import { getFlightsPayload } from "./api/flights.ts";
 import sendTelegramDigestHandler from "./api/telegram/send-digest.ts";
 import sendNewsletterDigestHandler from "./api/newsletter/send-digest.ts";
 
 const PORT = Number(process.env.PORT || 3000);
-const GEMINI_MODEL = process.env.GEMINI_MODEL || "gemini-4-hydrogen";
+const GEMINI_MODEL = resolveGeminiModel();
 
 function getGeminiClient(): GoogleGenAI | null {
   const apiKey = process.env.GEMINI_API_KEY || "";
@@ -56,10 +58,9 @@ async function startServer() {
   const app = express();
   app.use(express.json({ limit: "12mb" }));
 
-  // Healthcheck
+  // Healthcheck — tanınmayan GEMINI_MODEL artık sessizce ok:true dönmez
   app.get("/api/health", (_req, res) => {
-    const geminiConfigured = Boolean(process.env.GEMINI_API_KEY);
-    res.json({ ok: true, geminiConfigured, model: GEMINI_MODEL });
+    res.json(buildHealthPayload());
   });
 
   // DLM & BJV ADS-B flight tracker proxy (transit-filtered, clean DHMİ reference fallback)
@@ -187,6 +188,7 @@ ${String(text).slice(0, 6000)}
         analysis: parsed,
       });
     } catch (err) {
+      logGeminiModelError("/api/intel/analyze-post", GEMINI_MODEL, err);
       console.error("[/api/intel/analyze-post] error:", err);
       return res.json({
         ok: false,
@@ -267,6 +269,7 @@ Bulduğun güncel olay ve vatandaş gündemlerini aşağıdaki JSON formatında 
         groundingSources,
       });
     } catch (err) {
+      logGeminiModelError("/api/intel/district-grounding", GEMINI_MODEL, err);
       console.error("[/api/intel/district-grounding] error:", err);
       return res.json({
         ok: false,
@@ -289,6 +292,7 @@ Bulduğun güncel olay ve vatandaş gündemlerini aşağıdaki JSON formatında 
       if (bullets.length < 3) return res.json({ ok: false, fallback: true, reason: "Yapılandırılmış protocol yanıtı alınamadı." });
       return res.json({ ok: true, model: GEMINI_MODEL, analysis: { bullets } });
     } catch (err) {
+      logGeminiModelError("/api/intel/protocol-node", GEMINI_MODEL, err);
       console.error("[/api/intel/protocol-node] error:", err);
       return res.json({ ok: false, fallback: true, reason: "Gemini servisine geçici olarak ulaşılamadı." });
     }
@@ -317,6 +321,7 @@ Bulduğun güncel olay ve vatandaş gündemlerini aşağıdaki JSON formatında 
         });
       }
       console.error("[/api/intel/topic-grounding] error:", err);
+      logGeminiModelError("/api/intel/topic-grounding", GEMINI_MODEL, err);
       return res.json({
         ok: false,
         fallback: true,

@@ -1,10 +1,11 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { GoogleGenAI } from "@google/genai";
+import { evaluateIntelGuards, logGeminiModelError, resolveGeminiModel } from "./_guard.ts";
 
 type VercelRequest = IncomingMessage & { method?: string; body?: Record<string, unknown> };
 type VercelResponse = ServerResponse & { status?: (code: number) => VercelResponse; json?: (body: unknown) => void };
 
-const GEMINI_MODEL = process.env.GEMINI_MODEL || "gemini-4-hydrogen";
+const GEMINI_MODEL = resolveGeminiModel();
 
 function sendJson(res: VercelResponse, statusCode: number, body: unknown) {
   if (typeof res.status === "function" && typeof res.json === "function") return res.status(statusCode).json(body);
@@ -25,6 +26,8 @@ function extractJson(raw: string): { bullets?: unknown } | null {
 
 export default async function handler(req: VercelRequest, res: VercelResponse) {
   if (req.method !== "POST") return sendJson(res, 405, { ok: false, error: "Method Not Allowed" });
+  const guard = evaluateIntelGuards(req, { route: "protocol-node" });
+  if (guard) return sendJson(res, guard.status, guard.body);
   const body = req.body && typeof req.body === "object" ? req.body : {};
   const node = body.node && typeof body.node === "object" ? body.node as Record<string, unknown> : null;
   const connections = Array.isArray(body.connections) ? body.connections.slice(0, 40) : [];
@@ -42,6 +45,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     if (bullets.length < 3) return sendJson(res, 200, { ok: false, fallback: true, reason: "Yapılandırılmış protocol yanıtı alınamadı." });
     return sendJson(res, 200, { ok: true, model: GEMINI_MODEL, analysis: { bullets } });
   } catch (error) {
+    logGeminiModelError("/api/intel/protocol-node", GEMINI_MODEL, error);
     console.error("[/api/intel/protocol-node] error:", error);
     return sendJson(res, 200, { ok: false, fallback: true, reason: "Gemini servisine geçici olarak ulaşılamadı." });
   }

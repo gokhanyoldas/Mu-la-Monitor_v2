@@ -2,6 +2,9 @@
   "buildCommand": "npm run build",
   "outputDirectory": "dist",
   "framework": "vite",
+  "env": {
+    "GEMINI_MODEL": "gemini-3.5-flash-lite"
+  },
   "headers": [
     {
       "source": "/(.*)",

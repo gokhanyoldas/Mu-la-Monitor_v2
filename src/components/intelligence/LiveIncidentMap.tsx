@@ -9,10 +9,12 @@ import "leaflet/dist/leaflet.css";
 import "leaflet.markercluster";
 import "leaflet.markercluster/dist/MarkerCluster.css";
 import "leaflet.markercluster/dist/MarkerCluster.Default.css";
-import "leaflet.heat";
 import { supabase } from "@/integrations/supabase/client";
 import { useRealtimeAlerts } from "@/hooks/useRealtimeAlerts";
-import { Layers, Flame, MapPin } from "lucide-react";
+import { useLeafletHeatmap, useMuglaHeatmapPoints } from "@/hooks/useLeafletHeatmap";
+import { HeatmapToggleButton } from "@/components/map/HeatmapToggleButton";
+import type { HeatmapPoint } from "@/lib/heatmapUtils";
+import { MapPin } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 const MUGLA_CENTER: [number, number] = [37.05, 28.25];
@@ -44,8 +46,6 @@ interface IncidentPoint {
   platform: string;
   published_at: string;
 }
-
-type LayerMode = "cluster" | "heat" | "both";
 
 function useIncidentPoints(districtFilter: string | null) {
   return useQuery({
@@ -83,9 +83,10 @@ const markerIcon = (category: string, sentiment: string | null) => {
 export function LiveIncidentMap({ districtFilter = null, className }: { districtFilter?: string | null; className?: string }) {
   const containerRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<L.Map | null>(null);
+  const [mapInstance, setMapInstance] = useState<L.Map | null>(null);
   const clusterRef = useRef<L.MarkerClusterGroup | null>(null);
-  const heatRef = useRef<L.Layer | null>(null);
-  const [mode, setMode] = useState<LayerMode>("both");
+  const [showClusters, setShowClusters] = useState(true);
+  const [showHeatmap, setShowHeatmap] = useState(false);
   const { data: points } = useIncidentPoints(districtFilter);
   const { alerts } = useRealtimeAlerts({ minSeverity: "high" });
 
@@ -103,102 +104,120 @@ export function LiveIncidentMap({ districtFilter = null, className }: { district
       maxZoom: 18,
     }).addTo(map);
     mapRef.current = map;
-    return () => { map.remove(); mapRef.current = null; };
+    setMapInstance(map);
+    return () => {
+      map.remove();
+      mapRef.current = null;
+      setMapInstance(null);
+    };
   }, []);
 
-  // Katmanları güncelle
+  const socialExtraPoints = useMemo<HeatmapPoint[]>(() => {
+    if (!points?.length) return [];
+    return points.map((p) => {
+      const intensity =
+        p.sentiment === "negative" ? 0.95 : p.category === "fire_disaster" ? 0.9 : 0.45;
+      return [p.lat, p.lon, intensity];
+    });
+  }, [points]);
+
+  const heatmapPoints = useMuglaHeatmapPoints({
+    districtFilter,
+    extraPoints: socialExtraPoints,
+  });
+
+  // İsteğe bağlı "Yoğunluk Isı Haritası" katmanı (varsayılan kapalı — işaretçileri karıştırmaz)
+  useLeafletHeatmap(mapInstance, heatmapPoints, showHeatmap);
+
+  // İşaretçi küme katmanını güncelle
   useEffect(() => {
     const map = mapRef.current;
-    if (!map || !points) return;
+    if (!map) return;
 
-    // Eski katmanları temizle
-    if (clusterRef.current) { map.removeLayer(clusterRef.current); clusterRef.current = null; }
-    if (heatRef.current) { map.removeLayer(heatRef.current); heatRef.current = null; }
-
-    const showCluster = mode !== "heat";
-    const showHeat = mode !== "cluster";
-
-    if (showHeat && points.length > 0) {
-      const heatPoints = points.map(p => {
-        const intensity = p.sentiment === "negative" ? 1.0 : p.category === "fire_disaster" ? 0.9 : 0.5;
-        return [p.lat, p.lon, intensity] as [number, number, number];
-      });
-      // @ts-expect-error — leaflet.heat L.heatLayer ekler
-      heatRef.current = L.heatLayer(heatPoints, {
-        radius: 28, blur: 22, maxZoom: 12, minOpacity: 0.25,
-        gradient: { 0.2: "#22d3ee", 0.5: "#f59e0b", 0.8: "#ef4444", 1.0: "#dc2626" },
-      }).addTo(map);
+    if (clusterRef.current) {
+      map.removeLayer(clusterRef.current);
+      clusterRef.current = null;
     }
 
-    if (showCluster) {
-      const cluster = L.markerClusterGroup({
-        maxClusterRadius: 48,
-        spiderfyOnMaxZoom: true,
-        showCoverageOnHover: false,
-        iconCreateFunction: (c) => {
-          const n = c.getChildCount();
-          const size = n < 10 ? 34 : n < 50 ? 42 : 50;
-          const color = n < 10 ? "#2563eb" : n < 50 ? "#f59e0b" : "#ef4444";
-          return L.divIcon({
-            html: `<div style="width:${size}px;height:${size}px;border-radius:50%;background:${color}cc;border:2px solid ${color};color:#fff;display:flex;align-items:center;justify-content:center;font:700 12px/1 ui-monospace,monospace;box-shadow:0 0 12px ${color}60">${n}</div>`,
-            className: "",
-            iconSize: [size, size],
-          });
-        },
-      });
+    if (!showClusters) return;
 
-      for (const p of points) {
-        const marker = L.marker([p.lat, p.lon], { icon: markerIcon(p.category, p.sentiment) });
-        const sentLabel = p.sentiment === "negative" ? "🔴 Olumsuz" : p.sentiment === "positive" ? "🟢 Olumlu" : "⚪ Nötr";
-        marker.bindPopup(`
-          <div style="font:12px/1.5 system-ui;max-width:260px">
-            <div style="font-weight:700;margin-bottom:4px">${CATEGORY_LABELS[p.category] ?? "Genel"} — ${p.district ?? "Muğla"}</div>
-            <div style="opacity:.8">${(p.content ?? "").slice(0, 180)}${(p.content ?? "").length > 180 ? "…" : ""}</div>
-            <div style="margin-top:6px;font-size:10px;opacity:.6">${sentLabel} · ${p.platform} · ${new Date(p.published_at).toLocaleString("tr-TR")}</div>
-          </div>`);
-        cluster.addLayer(marker);
-      }
-
-      // Kritik Realtime uyarıları (koordinatlı olanlar)
-      for (const a of alerts) {
-        if (a.lat == null || a.lon == null) continue;
-        const icon = L.divIcon({
+    const cluster = L.markerClusterGroup({
+      maxClusterRadius: 48,
+      spiderfyOnMaxZoom: true,
+      showCoverageOnHover: false,
+      iconCreateFunction: (c) => {
+        const n = c.getChildCount();
+        const size = n < 10 ? 34 : n < 50 ? 42 : 50;
+        const color = n < 10 ? "#2563eb" : n < 50 ? "#f59e0b" : "#ef4444";
+        return L.divIcon({
+          html: `<div style="width:${size}px;height:${size}px;border-radius:50%;background:${color}cc;border:2px solid ${color};color:#fff;display:flex;align-items:center;justify-content:center;font:700 12px/1 ui-monospace,monospace;box-shadow:0 0 12px ${color}60">${n}</div>`,
           className: "",
-          html: `<div style="width:18px;height:18px;border-radius:50%;background:#dc2626;border:3px solid #fff;box-shadow:0 0 14px #dc2626;animation:pulse 1.2s infinite"></div>`,
-          iconSize: [18, 18], iconAnchor: [9, 9],
+          iconSize: [size, size],
         });
-        L.marker([a.lat, a.lon], { icon, zIndexOffset: 1000 })
-          .bindPopup(`<b style="font:700 12px system-ui">${a.title}</b><br/><span style="font:11px system-ui">${a.body ?? ""}</span>`)
-          .addTo(cluster);
-      }
+      },
+    });
 
-      cluster.addTo(map);
-      clusterRef.current = cluster;
+    for (const p of points ?? []) {
+      const marker = L.marker([p.lat, p.lon], { icon: markerIcon(p.category, p.sentiment) });
+      const sentLabel = p.sentiment === "negative" ? "🔴 Olumsuz" : p.sentiment === "positive" ? "🟢 Olumlu" : "⚪ Nötr";
+      marker.bindPopup(`
+        <div style="font:12px/1.5 system-ui;max-width:260px">
+          <div style="font-weight:700;margin-bottom:4px">${CATEGORY_LABELS[p.category] ?? "Genel"} — ${p.district ?? "Muğla"}</div>
+          <div style="opacity:.8">${(p.content ?? "").slice(0, 180)}${(p.content ?? "").length > 180 ? "…" : ""}</div>
+          <div style="margin-top:6px;font-size:10px;opacity:.6">${sentLabel} · ${p.platform} · ${new Date(p.published_at).toLocaleString("tr-TR")}</div>
+        </div>`);
+      cluster.addLayer(marker);
     }
-  }, [points, alerts, mode]);
+
+    // Kritik Realtime uyarıları (koordinatlı olanlar)
+    for (const a of alerts) {
+      if (a.lat == null || a.lon == null) continue;
+      const icon = L.divIcon({
+        className: "",
+        html: `<div style="width:18px;height:18px;border-radius:50%;background:#dc2626;border:3px solid #fff;box-shadow:0 0 14px #dc2626;animation:pulse 1.2s infinite"></div>`,
+        iconSize: [18, 18],
+        iconAnchor: [9, 9],
+      });
+      L.marker([a.lat, a.lon], { icon, zIndexOffset: 1000 })
+        .bindPopup(`<b style="font:700 12px system-ui">${a.title}</b><br/><span style="font:11px system-ui">${a.body ?? ""}</span>`)
+        .addTo(cluster);
+    }
+
+    cluster.addTo(map);
+    clusterRef.current = cluster;
+
+    return () => {
+      if (clusterRef.current) {
+        map.removeLayer(clusterRef.current);
+        clusterRef.current = null;
+      }
+    };
+  }, [points, alerts, showClusters]);
 
   const negativeCount = useMemo(() => (points ?? []).filter(p => p.sentiment === "negative").length, [points]);
 
   return (
     <div className={cn("relative w-full rounded-xl overflow-hidden border border-border/40 bg-card", className)}>
-      {/* Katman geçiş çubuğu */}
-      <div className="absolute top-3 right-3 z-[1000] flex gap-1 bg-background/90 backdrop-blur border border-border/50 rounded-lg p-1">
-        {([
-          { key: "cluster" as const, icon: MapPin, label: "Küme" },
-          { key: "heat" as const, icon: Flame, label: "Isı" },
-          { key: "both" as const, icon: Layers, label: "İkisi" },
-        ]).map(({ key, icon: Icon, label }) => (
-          <button
-            key={key}
-            onClick={() => setMode(key)}
-            className={cn(
-              "flex items-center gap-1 px-2.5 py-1.5 rounded-md text-[10px] font-mono transition-colors",
-              mode === key ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:text-foreground",
-            )}
-          >
-            <Icon className="w-3 h-3" /> {label}
-          </button>
-        ))}
+      {/* Harita katman kontrolleri */}
+      <div className="absolute top-3 right-3 z-[1000] flex items-center gap-1.5 flex-wrap justify-end">
+        <button
+          type="button"
+          aria-pressed={showClusters}
+          onClick={() => setShowClusters((prev) => !prev)}
+          className={cn(
+            "inline-flex items-center gap-1 rounded-md border px-2.5 py-1.5 text-[10px] font-mono font-medium transition-colors shadow-sm backdrop-blur focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary",
+            showClusters
+              ? "border-primary/60 bg-primary/20 text-primary"
+              : "border-border/70 bg-background/90 text-muted-foreground hover:text-foreground",
+          )}
+        >
+          <MapPin className="w-3 h-3" aria-hidden="true" /> Olay İşaretleri
+        </button>
+        <HeatmapToggleButton
+          enabled={showHeatmap}
+          onToggle={() => setShowHeatmap((prev) => !prev)}
+          pointCount={heatmapPoints.length}
+        />
       </div>
 
       {/* Canlı sayaç */}

@@ -17,7 +17,8 @@ Muğla'nın 13 ilçesi için gerçek zamanlı kentsel izleme, çevre/afet sensö
 - `VITE_SUPABASE_URL` — Supabase proje URL'si (`https://<project-ref>.supabase.co`)
 - `VITE_SUPABASE_ANON_KEY` (veya `VITE_SUPABASE_PUBLISHABLE_KEY`) — Supabase public anon/publishable key
 - `VITE_TOMTOM_API_KEY` — İsteğe bağlı harita trafik/olay tile anahtarı (yoksa açık harita katmanı kullanılır)
-- `VITE_GEMINI_API_KEY` — İsteğe bağlı geliştirme / ağ topolojisi istemci testi; üretimde AI çağrıları Edge Function üzerinden sunucu tarafı `GEMINI_API_KEY` ile çalıştırılmalıdır
+
+> **Güvenlik Notu:** Gemini anahtarı yalnızca sunucu tarafında (`GEMINI_API_KEY`) tutulur ve asla `VITE_` öneki ile tanımlanmaz; aksi halde istemci JS paketine gömülür.
 
 > **Güvenlik Notu:** `VITE_SUPABASE_URL` ve `VITE_SUPABASE_ANON_KEY` üretim (`vite build`) derlemesinde zorunludur; kaynak kodda hardcoded fallback veya `service_role` anahtarı bulunmaz.
 

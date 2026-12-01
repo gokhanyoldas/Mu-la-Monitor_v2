@@ -22,14 +22,13 @@ describe("Bug 1 — Günün Özeti, Güncel Uyarılar ile tutarlıdır (çelişk
     const payloads = buildBridgeTablePayloads({
       findings: {
         alerts: [
+          // Doğrulanmamış / orta şiddetli ham bulgu: `Günün Özeti`ne ASLA sızmamalı (Bug 1)
           {
-            title: "Marmaris kıyılarında kuvvetli fırtına uyarısı",
-            body: "Meteoroloji akşam saatlerinde kuvvetli rüzgar ve fırtına bekliyor.",
+            title: "Doğrulanmamış iddia: Marmaris'te bir şeyler olabilir",
+            body: "Kaynaksız ve doğrulanmamış ham model bulgusu.",
             district: "Marmaris",
-            severity: "high",
+            severity: "medium",
             type: "acil_durum",
-            sourceUrl: "https://example.com/storm",
-            publishedAt: "2026-12-01T05:00:00Z",
           },
         ],
         transportIncidents: [
@@ -51,6 +50,18 @@ describe("Bug 1 — Günün Özeti, Güncel Uyarılar ile tutarlıdır (çelişk
       },
       group: GROUP,
       recentSocialPosts: [],
+      // Yalnızca kalıcılığa giden DOĞRULANMIŞ payload satırları özete girer (Bug 1)
+      validatedAlertRows: [
+        {
+          type: "acil_durum",
+          severity: "high",
+          title: "Bodrum kıyılarında kuvvetli fırtına uyarısı",
+          body: "Meteoroloji akşam saatlerinde kuvvetli rüzgar ve fırtına bekliyor.",
+          source: "autonomous-intel-agent",
+          metadata: { district: "Bodrum", published_at: "2026-12-01T05:00:00Z" },
+          created_at: "2026-12-01T06:00:00Z",
+        },
+      ],
       now: NOW,
     });
 
@@ -64,9 +75,13 @@ describe("Bug 1 — Günün Özeti, Güncel Uyarılar ile tutarlıdır (çelişk
 
     // Gerçek başlıklar sentezlenir (fırtına, yol, ADM kesintisi)
     expect(daily).toMatch(/fırtına/i);
-    expect(daily).toContain("Marmaris");
+    expect(daily).toContain("Bodrum");
     expect(daily).toContain("Datça yolunda heyelan");
     expect(daily).toContain("ADM Elektrik");
+
+    // Ham `findings.alerts` doğrudan özete sızmaz (Bug 1): doğrulanmamış bulgu ve yabancı grup ilçesi yok
+    expect(daily).not.toContain("Doğrulanmamış iddia");
+    expect(daily).not.toContain("Marmaris");
 
     // Genel "izleniyor"/"bildirilmedi" kalıpları kaldırıldı
     expect(daily).not.toContain("Baraj ve deniz durumu izleniyor");
@@ -83,7 +98,8 @@ describe("Bug 1 — Günün Özeti, Güncel Uyarılar ile tutarlıdır (çelişk
         protocolActivities: [],
         damUpdates: [],
       },
-      group: GROUP,
+      // Marmaris, B grubunun ilçesidir; grup kapsamlı özet kendi ilçe kümesini görür (Bug 9)
+      group: DISTRICT_GROUPS[1],
       recentSocialPosts: [],
       existingAlertRows: [
         {
@@ -193,7 +209,8 @@ describe("Bug 1 — Günün Özeti, Güncel Uyarılar ile tutarlıdır (çelişk
         protocolActivities: [],
         damUpdates: [],
       },
-      group: GROUP,
+      // Marmaris B grubunda; grup kapsamlı özet sayımı grup ilçeleriyle hizalıdır (Bug 9)
+      group: DISTRICT_GROUPS[1],
       recentSocialPosts: [],
       existingAlertRows: alerts,
       now: NOW,
