@@ -768,12 +768,116 @@ function isBodyDuplicateOfTitle(cleanTitle, cleanBody) {
   return false;
 }
 
+// Başlıklara "yapışık" eklenmiş kare/daire renk emojileri (🟥 🟧 🟨 🟩 🟦 🟪 ⬛ ⬜ 🔴 🟠 🟡 ...)
+const LEADING_ALERT_EMOJI_RE =
+  /^[\s\uFEFF]*(?:[\u{1F534}\u{1F535}\u{1F7E0}-\u{1F7EB}\u{26AA}\u{26AB}\u{2B1B}\u{2B1C}]+\s*)+/u;
+
+/** Bir uyarı başlığının başına yapıştırılmış kare/daire emojisini temizler. */
+function stripLeadingAlertEmoji(rawText) {
+  return String(rawText ?? "").replace(LEADING_ALERT_EMOJI_RE, "").trim();
+}
+
+function severityRankOf(severity) {
+  return severity === "critical" ? 3 : severity === "high" ? 2 : 1;
+}
+
+/** Metindeki ilk "%NN" yoğunluk yüzdesini sayı olarak çıkarır. */
+function extractTrafficDensityPct(text) {
+  const match = String(text ?? "").match(/%\s?(\d{1,3})/);
+  if (!match) return null;
+  const value = Number(match[1]);
+  return Number.isFinite(value) ? value : null;
+}
+
+/**
+ * "Trafik" ve "Trafik anomali" kayıtları dâhil tüm trafik/yoğunluk uyarılarını tanır;
+ * bunlar aynı ilçe için tekilleştirilerek gösterilmelidir (çelişkili %74 / %72 önlenir).
+ */
+function isTrafficFamilyAlert(rawTitle, alert) {
+  const type = String(alert?.type || alert?.metadata?.type || "").trim().toLowerCase();
+  if (type === "traffic") return true;
+  const norm = normalizeTurkishForMatch(rawTitle);
+  if (!norm) return false;
+  if (/\btrafik\b/.test(norm)) return true;
+  if (/\byogunlug/.test(norm) && /\b(?:trafik|anomali|tikanik)/.test(norm)) return true;
+  return false;
+}
+
+/** İlçe adına Türkçe bulunma hâli ekini üretir (Bodrum'da, Marmaris'te, Fethiye'de ...). */
+function turkishLocativeSuffix(name) {
+  const lower = String(name ?? "").toLocaleLowerCase("tr-TR");
+  const vowels = "aeıioöuü";
+  let lastVowel = "";
+  for (let i = lower.length - 1; i >= 0; i -= 1) {
+    if (vowels.includes(lower[i])) {
+      lastVowel = lower[i];
+      break;
+    }
+  }
+  const frontVowels = "eiöü";
+  const hardConsonants = "fstkçşhp";
+  let suffix = frontVowels.includes(lastVowel) ? "de" : "da";
+  if (hardConsonants.includes(lower.slice(-1))) suffix = suffix.replace("d", "t");
+  return `'${suffix}`;
+}
+
+/**
+ * Trafik uyarısından temiz, gazeteci üslubu tek satırlık başlık üretir:
+ * "Trafik: Bodrum: Bodrum yoğunluğu %74" -> "Bodrum'da trafik yoğunluğu %74".
+ */
+function buildTrafficHeadline(district, rawTitle, rawBody) {
+  const density = extractTrafficDensityPct(rawBody) ?? extractTrafficDensityPct(rawTitle);
+  const normAll = normalizeTurkishForMatch(`${rawTitle} ${rawBody}`);
+  const isAnomaly = /anomali|ani artis|yukselis|sicrama/.test(normAll);
+  const place = `${district}${turkishLocativeSuffix(district)}`;
+  const densityText = density !== null ? ` %${density}` : "";
+  return isAnomaly
+    ? `${place} trafik yoğunluğu ani artış gösterdi${densityText}`
+    : `${place} trafik yoğunluğu${densityText}`;
+}
+
 /**
  * `alert_events` kayıtlarını tekilleştirip temiz yapılandırılmış öğelere dönüştürür
  * (hem Telegram hem E-Posta bülteni tarafından ortak kullanılır).
  */
 export function extractStructuredAlerts(alerts, maxAlerts = 4) {
   const list = Array.isArray(alerts) ? alerts : [];
+
+  const readSeverity = (alert) => {
+    const sev = String(alert?.severity || "").toLowerCase();
+    return sev === "critical" || sev === "kritik"
+      ? "critical"
+      : sev === "high" || sev === "yuksek" || sev === "yüksek"
+        ? "high"
+        : "medium";
+  };
+
+  // Trafik + trafik-anomali ailelerini ilçe bazında ön grupla; yalnızca en güçlü
+  // (en yüksek şiddet, sonra en yüksek yoğunluk) kaydı gösterilecek.
+  const bestTrafficByDistrict = new Map();
+  for (const alert of list) {
+    if (isSuppressedInternalAlert(alert)) continue;
+    if (typeof alert?.title !== "string" || !alert.title.trim()) continue;
+    const rawTitle = stripLeadingAlertEmoji(alert.title.trim());
+    if (!rawTitle) continue;
+    const rawBodyCandidate =
+      alert.description || alert.summary || alert.body || alert.message || "";
+    const rawBody = typeof rawBodyCandidate === "string" ? rawBodyCandidate.trim() : "";
+    if (!isTrafficFamilyAlert(rawTitle, alert)) continue;
+
+    const district = extractDistrictForAlert(alert, rawTitle, rawBody);
+    const severity = readSeverity(alert);
+    const density = extractTrafficDensityPct(rawBody) ?? extractTrafficDensityPct(rawTitle) ?? 0;
+    const existing = bestTrafficByDistrict.get(district);
+    if (
+      !existing ||
+      severityRankOf(severity) > severityRankOf(existing.severity) ||
+      (severityRankOf(severity) === severityRankOf(existing.severity) && density > existing.density)
+    ) {
+      bestTrafficByDistrict.set(district, { severity, density, alert });
+    }
+  }
+
   const seenKeys = new Set();
   const items = [];
 
@@ -782,50 +886,64 @@ export function extractStructuredAlerts(alerts, maxAlerts = 4) {
     if (isSuppressedInternalAlert(alert)) continue;
     if (typeof alert?.title !== "string" || !alert.title.trim()) continue;
 
-    const rawTitle = alert.title.trim();
+    const rawTitle = stripLeadingAlertEmoji(alert.title.trim());
+    if (!rawTitle) continue;
     const rawBodyCandidate = alert.description || alert.summary || alert.body || alert.message || "";
     const rawBody = typeof rawBodyCandidate === "string" ? rawBodyCandidate.trim() : "";
 
-    const sev = String(alert.severity || "").toLowerCase();
-    const severity =
-      sev === "critical" || sev === "kritik"
-        ? "critical"
-        : sev === "high" || sev === "yuksek" || sev === "yüksek"
-          ? "high"
-          : "medium";
+    const severity = readSeverity(alert);
     const icon = severity === "critical" ? "🔴" : severity === "high" ? "🟠" : "🟡";
 
     const district = extractDistrictForAlert(alert, rawTitle, rawBody);
     const sourceLabel = cleanSourceLabel(alert.source, alert.metadata);
 
-    const cleanTitle = stripRedundantPrefixesFromTitle(rawTitle, district, sourceLabel);
-    if (!cleanTitle) continue;
-
-    const dedupeKey = `${normalizeTurkishForMatch(district)}|${normalizeTurkishForMatch(cleanTitle).slice(0, 80)}`;
-    if (seenKeys.has(dedupeKey)) continue;
-    seenKeys.add(dedupeKey);
-
-    const cleanBody = stripRedundantPrefixesFromTitle(rawBody, district, sourceLabel);
-    const duplicateBody = isBodyDuplicateOfTitle(cleanTitle, cleanBody);
+    const isTraffic = isTrafficFamilyAlert(rawTitle, alert);
+    if (isTraffic) {
+      const best = bestTrafficByDistrict.get(district);
+      // Aynı ilçedeki trafik ailesinden yalnızca en güçlü kaydı bültene al
+      if (best && best.alert !== alert) continue;
+    }
 
     // Görünür uzunluk bütçesi: `${icon} [${district}] ${headline}${sourcePart}` <= 140
     const prefixPlain = `${icon} [${district}] `;
     const sourcePlain = sourceLabel ? ` — ${sourceLabel}` : "";
     const headlineBudget = Math.max(36, ALERT_MAX_VISIBLE_LENGTH - prefixPlain.length - sourcePlain.length);
 
-    let combinedHeadline = cleanTitle;
-    if (!duplicateBody && cleanBody) {
-      const candidateWithBody = `${cleanTitle}: ${cleanBody}`;
-      if (candidateWithBody.length <= headlineBudget) {
-        combinedHeadline = candidateWithBody;
-      } else if (cleanTitle.length + 24 <= headlineBudget) {
-        combinedHeadline = candidateWithBody;
-      }
+    let titlePart;
+    let descriptionPart = "";
+
+    if (isTraffic) {
+      titlePart = buildTrafficHeadline(district, rawTitle, rawBody);
+    } else {
+      const cleanTitle = stripRedundantPrefixesFromTitle(rawTitle, district, sourceLabel);
+      if (!cleanTitle) continue;
+      const cleanBody = stripRedundantPrefixesFromTitle(rawBody, district, sourceLabel);
+      const duplicateBody = isBodyDuplicateOfTitle(cleanTitle, cleanBody);
+
+      const dedupeKey = `${normalizeTurkishForMatch(district)}|${normalizeTurkishForMatch(cleanTitle).slice(0, 80)}`;
+      if (seenKeys.has(dedupeKey)) continue;
+      seenKeys.add(dedupeKey);
+
+      titlePart = cleanTitle;
+      descriptionPart = duplicateBody ? "" : cleanBody;
     }
 
+    if (isTraffic) {
+      const dedupeKey = `${normalizeTurkishForMatch(district)}|__traffic__`;
+      if (seenKeys.has(dedupeKey)) continue;
+      seenKeys.add(dedupeKey);
+    }
+
+    // Yalnızca tamamı bütçeye sığan başlık+gövde birleşimi kullanılır; asla kelime ortasından kesilmez.
+    let combinedHeadline = titlePart;
+    if (descriptionPart) {
+      const candidateWithBody = `${titlePart}: ${descriptionPart}`;
+      if (candidateWithBody.length <= headlineBudget) combinedHeadline = candidateWithBody;
+    }
     const headline = truncateAtBoundary(combinedHeadline, headlineBudget, {
       preferSentence: false,
     });
+    if (!headline) continue;
 
     items.push({
       icon,
@@ -833,6 +951,8 @@ export function extractStructuredAlerts(alerts, maxAlerts = 4) {
       district,
       headline,
       sourceLabel,
+      title: titlePart,
+      description: descriptionPart,
     });
 
     if (items.length >= maxAlerts) break;
@@ -1295,8 +1415,6 @@ export function buildDailyDigestHtml({
         `• ${escapeTelegramHtml(mayor.unvan)}: <b>${escapeTelegramHtml(mayor.isim)}</b>`
       );
     }
-    const activeCount = Math.max(activeMembers.length, (governor ? 1 : 0) + (mayor ? 1 : 0));
-    lines.push(`• İzlenen aktif protokol kaydı: <b>${activeCount}</b>`);
     lines.push("");
   }
 

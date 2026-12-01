@@ -101,6 +101,10 @@ export interface StructuredDigestAlert {
   district: string;
   headline: string;
   sourceLabel: string;
+  /** Temiz, öneksiz kısa başlık (e-posta kartında ayrı satır). */
+  title: string;
+  /** Başlığı yinelemeyen ek açıklama; tekrar/boşsa "". */
+  description: string;
 }
 
 export interface CitizenMonitorItem {

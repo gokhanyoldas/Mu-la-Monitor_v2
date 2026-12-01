@@ -332,13 +332,22 @@ export function buildNewsletterEmailContent({
             const sourcePart = item.sourceLabel
               ? ` <span style="color:#94a3b8;font-style:italic;">— ${escapeTelegramHtml(item.sourceLabel)}</span>`
               : "";
+            // Başlık ve açıklama asla tek cümlede birleşmez; başlık rozetten sonra, açıklama alt satırda.
+            const cardTitle = escapeTelegramHtml(item.title || item.headline);
+            const cardDescription =
+              typeof item.description === "string" &&
+              item.description.trim() &&
+              item.description !== item.title
+                ? escapeTelegramHtml(item.description)
+                : "";
             return `
               <tr>
                 <td style="padding:10px 12px;background:${isFocus ? "#0b221c" : "#111b29"};border:1px solid ${isFocus ? "#10b981" : "#1e293b"};border-radius:8px;">
                   <div style="font-size:13px;line-height:1.55;color:#f1f5f9;">
                     <span style="display:inline-block;padding:1px 7px;border-radius:4px;background:${colors.bg};border:1px solid ${colors.border};color:${colors.text};font-size:11px;font-weight:700;margin-right:6px;">${item.icon} ${escapeTelegramHtml(item.district)}</span>${focusBadge}
-                    <span style="display:inline-block;margin-top:4px;">${escapeTelegramHtml(item.headline)}${sourcePart}</span>
+                    <span style="display:inline-block;margin-top:4px;">${cardTitle}${sourcePart}</span>
                   </div>
+                  ${cardDescription ? `<div style="font-size:12px;line-height:1.5;color:#cbd5e1;margin-top:4px;">${cardDescription}</div>` : ""}
                 </td>
               </tr>
               <tr><td style="height:8px;font-size:0;line-height:0;">&nbsp;</td></tr>`;
@@ -419,7 +428,6 @@ export function buildNewsletterEmailContent({
                     ? `<div>${escapeTelegramHtml(mayor.unvan)}: <strong style="color:#f8fafc;">${escapeTelegramHtml(mayor.isim)}</strong></div>`
                     : ""
                 }
-                <div style="color:#94a3b8;font-size:12px;margin-top:4px;">İzlenen aktif protokol kaydı: <strong style="color:#34d399;">${activeProtocolCount}</strong></div>
               </td>
             </tr>
           </table>
@@ -503,7 +511,13 @@ export function buildNewsletterEmailContent({
   if (sortedAlerts.length > 0) {
     for (const item of sortedAlerts) {
       const src = item.sourceLabel ? ` — ${item.sourceLabel}` : "";
-      textParts.push(`- [${item.district}] ${item.headline}${src}`);
+      const detail =
+        typeof item.description === "string" &&
+        item.description.trim() &&
+        item.description !== item.title
+          ? ` — ${item.description}`
+          : "";
+      textParts.push(`- [${item.district}] ${item.title || item.headline}${detail}${src}`);
     }
   } else {
     textParts.push("Kayıtlı kritik şehir uyarısı bulunmuyor.");
@@ -521,7 +535,7 @@ export function buildNewsletterEmailContent({
     textParts.push("MUĞLA PROTOKOL İZLEME");
     if (governor) textParts.push(`- ${governor.unvan}: ${governor.isim}`);
     if (mayor) textParts.push(`- ${mayor.unvan}: ${mayor.isim}`);
-    textParts.push(`- İzlenen aktif protokol kaydı: ${activeProtocolCount}`, "");
+    textParts.push("");
   }
   textParts.push(
     `Canlı Panel: ${safeSiteUrl}`,

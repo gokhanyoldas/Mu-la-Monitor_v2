@@ -19,8 +19,11 @@ import crypto from "node:crypto";
 import {
   buildDailyDigestHtml,
   escapeTelegramHtml,
+  extractStructuredAlerts,
+  filterRowsByFreshness,
   getFreshnessCutoffIso,
   getIstanbulDateKey,
+  truncateAtBoundary,
 } from "../api/_lib/telegramDigestFormatter.mjs";
 import {
   buildNewsletterEmailContent,
@@ -38,6 +41,17 @@ export {
 export const AGENT_MODEL = "gemini-4-hydrogen";
 export const AGENT_SOURCE = "autonomous-intel-agent";
 export const MONTHLY_FREE_GROUNDING_QUOTA = 1500;
+
+// Bültenin `Güncel Uyarılar` bölümüyle aynı tazelik alanları (önce olayın GERÇEK
+// yayın/olay tarihi, en son `created_at`). Günün Özeti bu kümeyle tutarlı olmalıdır.
+const ALERT_FRESHNESS_FIELDS = [
+  "metadata.published_at",
+  "published_at",
+  "occurred_at",
+  "detected_at",
+  "created_at",
+  "timestamp",
+];
 
 const INVISIBLE_ENV_CHARS_RE = /[\r\n\t\u200B-\u200D\uFEFF]+/g;
 const EDGE_QUOTES_AND_SPACE_RE =
@@ -373,6 +387,18 @@ export function isValidExternalSourceUrl(uri) {
 }
 
 /**
+ * Metni asla kelime ortasından kesmeden sınırda kısaltır (bülten hijyeni).
+ * Ham `.slice(0, N)` yerine kullanılır; böylece "...itibariyle Bod" gibi yarım
+ * kelimeler e-posta/Telegram çıktısına sızmaz.
+ */
+function clipPlain(raw, maxLength) {
+  if (typeof raw !== "string") return "";
+  const trimmed = raw.trim();
+  if (!trimmed) return "";
+  return truncateAtBoundary(trimmed, maxLength, { preferSentence: false });
+}
+
+/**
  * Gemini Grounding çıktısını doğrular ve standart yapıya dönüştürür.
  * Canlı modda (allowDryRun !== true) doğrulanmış dış kaynak URL'si veya
  * Google Search Grounding kaynağı olmayan hiçbir gönderi, uyarı veya kelime üretilmez.
@@ -479,8 +505,8 @@ export function normalizeAgentFindings(rawJson, group, groundingChunks = [], opt
   const rawAlerts = Array.isArray(rawJson?.alerts) ? rawJson.alerts : [];
   const alerts = rawAlerts
     .map((item) => {
-      const title = typeof item?.title === "string" ? item.title.trim().slice(0, 200) : "";
-      const body = typeof item?.body === "string" ? item.body.trim().slice(0, 800) : "";
+      const title = clipPlain(item?.title, 200);
+      const body = clipPlain(item?.body, 800);
       if (!title) return null;
 
       // Olayın gerçek yayın/olay tarihi 48 saatten eskiyse uyarıyı hiçbir aşamada üretme.
@@ -561,7 +587,7 @@ export function normalizeAgentFindings(rawJson, group, groundingChunks = [], opt
 
   const transportIncidents = (Array.isArray(rawJson?.transport_incidents) ? rawJson.transport_incidents : [])
     .map((item, idx) => {
-      const title = typeof item?.title === "string" ? item.title.trim().slice(0, 180) : "";
+      const title = clipPlain(item?.title, 180);
       const sourceUrl = resolveUrl(item?.source_url, idx);
       if (!title || (!allowUnverified && !sourceUrl)) return null;
       return {
@@ -586,7 +612,7 @@ export function normalizeAgentFindings(rawJson, group, groundingChunks = [], opt
 
   const energyOutages = (Array.isArray(rawJson?.energy_outages) ? rawJson.energy_outages : [])
     .map((item, idx) => {
-      const summary = typeof item?.summary === "string" ? item.summary.trim().slice(0, 200) : "";
+      const summary = clipPlain(item?.summary, 200);
       const sourceUrl = resolveUrl(item?.source_url, idx);
       if (!summary || (!allowUnverified && !sourceUrl)) return null;
       return {
@@ -611,7 +637,7 @@ export function normalizeAgentFindings(rawJson, group, groundingChunks = [], opt
 
   const securityEvents = (Array.isArray(rawJson?.security_events) ? rawJson.security_events : [])
     .map((item, idx) => {
-      const title = typeof item?.title === "string" ? item.title.trim().slice(0, 180) : "";
+      const title = clipPlain(item?.title, 180);
       const sourceUrl = resolveUrl(item?.source_url, idx);
       if (!title || (!allowUnverified && !sourceUrl)) return null;
       const mag = item?.magnitude !== undefined && item?.magnitude !== null ? Number(item.magnitude) : null;
@@ -798,7 +824,7 @@ export function normalizeAgentFindings(rawJson, group, groundingChunks = [], opt
           category: ["butce", "ihale", "yatirim", "isgucu"].includes(it.category)
             ? it.category
             : "yatirim",
-          title: String(it.title).trim().slice(0, 180),
+          title: clipPlain(String(it.title), 180),
           amountLabel:
             typeof it.amount_label === "string" && it.amount_label.trim()
               ? it.amount_label.trim().slice(0, 40)
@@ -2273,8 +2299,8 @@ export function extractSignalsFromSocialPosts(recentSocialPosts = [], now = new 
       urgentAlertCandidates.push({
         type: alertType,
         severity,
-        title: `[${postDistrictName}] ${content.slice(0, 110)}`,
-        body: content.slice(0, 280),
+        title: `[${postDistrictName}] ${clipPlain(content, 110)}`,
+        body: clipPlain(content, 280),
         source: AGENT_SOURCE,
         lat: matchedDistrict?.lat ?? 37.2153,
         lon: matchedDistrict?.lng ?? 28.3636,
@@ -2496,6 +2522,7 @@ export function buildBridgeTablePayloads({
   group,
   recentSocialPosts = [],
   existingAlertTitles = [],
+  existingAlertRows = [],
   existingProtocolChangesCount = 0,
   existingDistrictRows = [],
   now = new Date(),
@@ -2999,31 +3026,75 @@ export function buildBridgeTablePayloads({
           .join(", ")
       : group.districts.join(", ");
 
-  const urgentAlertTotal = derivedAlertRows.length + (findings?.alerts?.length ?? 0);
+  // Günün Özeti, bültenin `Güncel Uyarılar` bölümüyle AYNI tazelik + spike filtresinden geçen
+  // gerçek uyarı kümesini kullanır (mevcut DB uyarıları + bu turun uyarıları); böylece özet
+  // asla "acil uyarı yok" derken liste dolu olmaz.
+  const effectiveAlertRows = [
+    ...(Array.isArray(existingAlertRows) ? existingAlertRows : []),
+    ...derivedAlertRows,
+    ...(findings?.alerts ?? []),
+  ];
+  const visibleAlertItems = extractStructuredAlerts(
+    filterRowsByFreshness(effectiveAlertRows, ALERT_FRESHNESS_FIELDS, now),
+    4
+  );
+  const visibleAlertTotal = visibleAlertItems.length;
+
   const activeIncidentTotal = findings?.transportIncidents?.length ?? 0;
   const activeOutageTotal = findings?.energyOutages?.length || signals.energyHighlights.length;
+
+  const sentenceCase = (value) => {
+    const text = String(value ?? "").trim();
+    if (!text) return "";
+    return text.charAt(0).toLocaleUpperCase("tr-TR") + text.slice(1);
+  };
+  const clampSummarySentence = (value, max = 130) =>
+    truncateAtBoundary(String(value ?? ""), max, { preferSentence: false });
+
+  // Meteorolojik/fırtına, trafik sıçraması ve ADM kesintisi gibi gerçek taze başlıklar
+  // gazeteci üslubuyla tek cümleye sıkıştırılır (genel "izleniyor" kalıbı yerine).
+  const alertClauses = visibleAlertItems
+    .slice(0, 3)
+    .map((item) => item.headline)
+    .filter(Boolean)
+    .map((headline) => sentenceCase(clampSummarySentence(headline, 120)));
+
+  const transportHeadline = (findings?.transportIncidents ?? []).find((r) => r?.title)?.title || "";
+  const energyHeadline =
+    (findings?.energyOutages ?? []).find((r) => r?.summary)?.summary || "";
+
   const dailySummaryText = [
     `Muğla Monitör ${dateOnly} Günlük Şehir Özeti (${group.districts.join(", ")} bölgesi):`,
     `Kent & Ekonomi: Yerel yönetim bütçesi ${ecoBudgetTotal} Milyar ₺ (${ecoBudgetYear}).`,
     avgDamOccupancy !== null
       ? `Hava & Deniz: Muğla barajlarında ortalama doluluk %${avgDamOccupancy}.`
-      : `Hava & Deniz: Baraj ve deniz durumu izleniyor.`,
+      : "",
     activeIncidentTotal > 0
-      ? `Ulaşım & Altyapı: ${activeIncidentTotal} aktif yol/altyapı bildirimi izleniyor.`
-      : `Ulaşım & Altyapı: Yol ve altyapı akışında güncel bir aksama bildirilmedi.`,
+      ? `Ulaşım & Altyapı: ${
+          transportHeadline
+            ? clampSummarySentence(transportHeadline, 130)
+            : `${activeIncidentTotal} aktif yol/altyapı bildirimi`
+        }.`
+      : "",
     activeOutageTotal > 0
-      ? `Enerji & Kesintiler: ADM Elektrik bölgesinde ${activeOutageTotal} aktif kesinti bildirimi var.`
-      : `Enerji & Kesintiler: ADM Elektrik bölgesinde bildirilmiş aktif kesinti yok.`,
-    urgentAlertTotal > 0
-      ? `Güncel Uyarılar: Bugün ${urgentAlertTotal} acil uyarı yayınlandı.`
+      ? `Enerji & Kesintiler: ${
+          energyHeadline
+            ? clampSummarySentence(energyHeadline, 130)
+            : `ADM Elektrik bölgesinde ${activeOutageTotal} aktif kesinti bildirimi`
+        }.`
+      : "",
+    visibleAlertTotal > 0
+      ? `Güncel Uyarılar: ${visibleAlertTotal} aktif uyarı — ${alertClauses.join("; ")}.`
       : `Güncel Uyarılar: Bugün için acil uyarı bulunmuyor.`,
-  ].join(" ");
+  ]
+    .filter((line) => line && line.trim())
+    .join(" ");
 
   const pulseSummaryText = [
     `Muğla Günlük Şehir Özeti (${dateOnly}):`,
     `Öne çıkan ilçeler: ${topDistrictNames}.`,
-    urgentAlertTotal > 0
-      ? `Güncel acil uyarı: ${urgentAlertTotal}.`
+    visibleAlertTotal > 0
+      ? `Güncel uyarı: ${visibleAlertTotal} aktif bildirim — ${alertClauses.join("; ")}.`
       : `Bugün için acil uyarı bulunmuyor.`,
   ].join(" ");
 
@@ -3525,12 +3596,14 @@ export async function runAutonomousAgent(options = {}) {
 
   // 1c. Son alert_events başlıkları (tekrarlı uyarı engelleme) ve protocol_changes sayısı
   let existingAlertTitles = [];
+  let existingAlertRows = [];
   try {
     const { data, error } = await supabase.select(
       "alert_events",
-      "select=title&order=created_at.desc&limit=50"
+      "select=type,severity,title,body,source,lat,lon,metadata,created_at&order=created_at.desc&limit=50"
     );
     if (!error && Array.isArray(data)) {
+      existingAlertRows = data;
       existingAlertTitles = data.map((r) => r.title).filter(Boolean);
     }
   } catch {
@@ -3647,6 +3720,7 @@ export async function runAutonomousAgent(options = {}) {
       ...existingAlertTitles,
       ...alertRows.map((a) => a.title),
     ],
+    existingAlertRows,
     existingProtocolChangesCount,
     existingDistrictRows,
     now,
