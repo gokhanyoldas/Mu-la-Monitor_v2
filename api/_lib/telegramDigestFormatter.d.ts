@@ -81,6 +81,11 @@ export declare function filterRowsByFreshness<T>(
   now?: Date,
   hours?: number
 ): T[];
+export declare const ALERT_RECENCY_FIELDS: string[];
+export declare function sortRowsByRecency<T>(rows: T[] | undefined, fields?: string[]): T[];
+export declare function extractAlertDistrict(
+  alert: AlertEventRow | Record<string, unknown> | null | undefined
+): string;
 export declare function isSuppressedInternalAlert(
   alert: AlertEventRow | Record<string, unknown> | null | undefined
 ): boolean;
