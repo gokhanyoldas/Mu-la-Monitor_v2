@@ -409,7 +409,7 @@ describe("Telegram Günlük Bülten API (api/telegram/send-digest.ts)", () => {
     expect(html).toContain("Baraj doluluğu ort. %54.2 (3/8 baraj)");
   });
 
-  it("Protokol doğruluk koruması: Seddar YAVUZ, pasif kayıtlar ve Vali Yardımcısı karışmasını engeller; Dr. İdris Akbıyık'ı doğrular", () => {
+  it("Protokol doğruluk koruması: güncel Vali Seddar YAVUZ'u doğrular; eski İdris Akbıyık, pasif kayıtlar ve Vali Yardımcısı karışmasını engeller", () => {
     const resolved = resolveActiveMuglaProtocol([
       { isim: "Seddar YAVUZ", unvan: "Muğla Valisi", updated_at: "2026-11-30T08:00:00Z" },
       { isim: "Mehmet Yardımcı", unvan: "Muğla Vali Yardımcısı", updated_at: "2026-11-30T07:00:00Z" },
@@ -420,10 +420,10 @@ describe("Telegram Günlük Bülten API (api/telegram/send-digest.ts)", () => {
 
     expect(resolved.governor?.isim).toBe("Seddar YAVUZ");
     expect(resolved.mayor?.isim).toBe("Ahmet Aras");
-    // Eski/yanlış "İdris Akbıyık" kaydı aktif üye listesine girmemeli
-    expect(resolved.activeMembers.some((m) => /akbiyik/i.test(String(m.isim)))).toBe(false);
+    // Eski/yanlış "Dr. İdris Akbıyık" kaydı (Türkçe ı varyasyonu dahil) aktif üye listesine girmemeli
+    expect(resolved.activeMembers.some((m) => /akb[iı]y[iı]k/i.test(String(m.isim)))).toBe(false);
 
-    // Yalnızca stale "Seddar YAVUZ" kaydı gelse bile bültende asla görünmemeli, Dr. İdris Akbıyık gösterilmeli
+    // Yalnızca güncel "Seddar YAVUZ" kaydı gelse bile bültende görünmeli; eski Akbıyık görünmemeli
     const agentHtml = buildAgentTelegramDigestHtml({
       now: new Date("2026-11-30T07:00:00Z"),
       protocolMembers: [

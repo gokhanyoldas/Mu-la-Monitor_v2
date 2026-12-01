@@ -9,7 +9,7 @@ import {
   softenBureaucraticTone,
   resolveActiveMuglaProtocol,
   VERIFIED_ACTIVE_MUGLA_GOVERNOR,
-  COMMUNITY_ENGAGEMENT_LINE,
+  DIGEST_COMMUNITY_FOOTER,
 } from "../../api/_lib/telegramDigestFormatter.mjs";
 import { buildNewsletterEmailContent } from "../../api/_lib/newsletterMailer.mjs";
 import { buildSocialSharePack } from "../../scripts/run-autonomous-agent.mjs";
@@ -127,7 +127,29 @@ describe("Yüksek güven bülteni — güncel Vali Seddar Yavuz", () => {
       { isim: "Dr. İdris Akbıyık", unvan: "Muğla Valisi", is_active: true, updated_at: "2026-11-29T06:00:00Z" },
     ]);
     expect(resolved.governor?.isim).toBe("Seddar YAVUZ");
-    expect(resolved.activeMembers.some((m) => /akbiyik/i.test(String(m.isim)))).toBe(false);
+    expect(resolved.activeMembers.some((m) => /akb[iı]y[iı]k/i.test(String(m.isim)))).toBe(false);
+  });
+
+  it("Türkçe yazımlı 'Dr. İdris Akbıyık' özet metninde tam ad olarak Seddar Yavuz'a dönüşür (parçalı kalmaz)", () => {
+    const html = buildDailyDigestHtml({
+      dateHeader: "1 Aralık 2026 Salı",
+      now: NOW,
+      alerts: [],
+      monitorData: [],
+      protocolMembers: [],
+      aiSummaries: [
+        {
+          type: "daily",
+          summary: "## Günlük Durum\nProtokol: Muğla Valisi Dr. İdris Akbıyık ile 412 kayıt senkronize edildi.",
+        },
+      ],
+    });
+
+    expect(html).toContain("Seddar Yavuz");
+    expect(html).not.toMatch(/İdris/i);
+    expect(html).not.toMatch(/Akbıyık/i);
+    // "Dr. İdris Seddar Yavuz" gibi parçalı/melez ad oluşmamalı
+    expect(html).not.toMatch(/İdris\s+Seddar/i);
   });
 });
 
@@ -168,15 +190,77 @@ describe("Yüksek güven bülteni — tek kaynak trafik tutarlılığı", () => 
     });
     expect(html).not.toMatch(/yoğunluk %100/i);
   });
+
+  it("teyitli (corroborated) %100 trafik uyarısı korunur; teyitsiz %100 elenir", () => {
+    const corroborated = [
+      {
+        type: "traffic",
+        title: "Marmaris'te trafik yoğunluğu %100",
+        district: "Marmaris",
+        severity: "high",
+        created_at: RECENT,
+        metadata: {
+          verified: true,
+          verified_sources: [
+            { source: "Yerel Basın", text: "Marmaris'te yoğunluk arttı", url: "https://example.com/1" },
+          ],
+        },
+      },
+    ];
+    const kept = extractStructuredAlerts(corroborated, 4);
+    expect(kept).toHaveLength(1);
+    expect(kept[0].headline).toContain("%100");
+
+    const unverified = [
+      { type: "traffic", title: "Marmaris'te trafik yoğunluğu %100", district: "Marmaris", severity: "high", created_at: RECENT },
+    ];
+    expect(extractStructuredAlerts(unverified, 4)).toHaveLength(0);
+  });
+
+  it("trafik-dışı %100 anomalisi (ekonomi/enerji) bastırılmaz", () => {
+    expect(isUnverifiedTrafficNoise("Ekonomi %100 değişiklik", "")).toBe(false);
+    expect(isUnverifiedTrafficNoise("Enerji üretimi %100 arttı", "")).toBe(false);
+
+    const items = extractStructuredAlerts(
+      [
+        {
+          type: "economy",
+          title: "Ekonomi %100 değişiklik: Muğla ihracatı iki katına çıktı",
+          district: "Menteşe",
+          severity: "medium",
+          created_at: RECENT,
+        },
+      ],
+      4
+    );
+    expect(items).toHaveLength(1);
+    expect(items[0].headline).toContain("%100");
+  });
 });
 
 describe("Yüksek güven bülteni — sıcak topluluk satırı ve sade Türkçe", () => {
   it("Telegram ve e-posta bülteninde topluluk/paylaşım daveti bulunur", () => {
     const html = buildDailyDigestHtml({ dateHeader: "1 Aralık 2026 Salı", now: NOW, aiSummaries: [], alerts: [], monitorData: [], protocolMembers: [] });
     const { text } = buildNewsletterEmailContent({ dateHeader: "1 Aralık 2026 Salı", now: NOW, alerts: [], aiSummaries: [], monitorData: [], protocolMembers: [] });
-    const plain = COMMUNITY_ENGAGEMENT_LINE.replace(/<[^>]+>/g, "");
+    const plain = DIGEST_COMMUNITY_FOOTER.replace(/<[^>]+>/g, "");
     expect(html).toContain("Siz de katkı sunun");
     expect(text).toContain(plain.replace(/💬\s*/, "").trim());
+  });
+
+  it("e-posta bülteninde ortak topluluk alt bilgisi HTML (kaçışlanmış) ve düz metinde bulunur", () => {
+    const { html, text } = buildNewsletterEmailContent({
+      dateHeader: "1 Aralık 2026 Salı",
+      now: NOW,
+      alerts: [],
+      aiSummaries: [],
+      monitorData: [],
+      protocolMembers: [],
+    });
+    const plain = DIGEST_COMMUNITY_FOOTER.replace(/<[^>]+>/g, "");
+    // HTML ve düz metin, aynı ortak alt bilgiyi içerir (metin zaten düz olduğundan
+    // HTML'deki kaçışlanmış hâli de aynı dizgiyi taşır).
+    expect(html).toContain(plain);
+    expect(text).toContain(plain);
   });
 
   it("softenBureaucraticTone kuru -mıştır/-miştir eklerini aktif Türkçeye çevirir", () => {

@@ -14,10 +14,11 @@ const ALERT_MAX_VISIBLE_LENGTH = 140;
 const SUMMARY_MAX_VISIBLE_LENGTH = 680;
 const MONITOR_SNIPPET_MAX_LENGTH = 135;
 
-// Vatandaşları organik paylaşım ve yanıt vermeye teşvik eden sıcak topluluk satırı
-// (hem Telegram hem e-posta bülteninin altında ortak kullanılır).
-export const COMMUNITY_ENGAGEMENT_LINE =
-  "💬 <b>Siz de katkı sunun:</b> Yol, kesinti ya da yoğunluk bildiriminizi iletin; bu bülteni komşularınızla paylaşın.";
+// Vatandaşları organik paylaşım ve yanıt vermeye teşvik eden sıcak topluluk satırı.
+// TEK KAYNAK (düz metin): hem Telegram hem e-posta bülteninin altında ortak kullanılır;
+// HTML tarafı bu metni kaçışlayarak (escape) render eder, böylece metin asla dağılmaz.
+export const DIGEST_COMMUNITY_FOOTER =
+  "💬 Siz de katkı sunun: Yol, kesinti ya da yoğunluk bildiriminizi iletin; bu bülteni komşularınızla paylaşın.";
 
 export const VERIFIED_ACTIVE_MUGLA_GOVERNOR = {
   isim: "Seddar Yavuz",
@@ -91,8 +92,20 @@ const ZERO_SIGNAL_LINE_RE =
 
 // Stale / Muğla dışı yanlış vali kaydı koruması.
 // Güncel aktif Muğla Valisi Seddar Yavuz'dur (25 Kasım 2026, 2026/398 sayılı Kararname);
-// eski/yanlış "İdris Akbıyık" kayıtları vatandaş bültenine asla girmemelidir.
-const BLOCKED_GOVERNOR_NAME_RE = /\bakb[iı]y[iı]k\b/i;
+// eski/yanlış "Dr. İdris Akbıyık" kayıtları vatandaş bültenine asla girmemelidir.
+// Türkçe-bilinçli eşleştirme: hem noktalı (İ/i) hem noktasız (ı) varyasyonları ve
+// "Dr." öneki birlikte tanınır; tam ad "Seddar Yavuz" ile değiştirilir (parçalı kalmaz).
+const STALE_GOVERNOR_FULL_NAME_RE =
+  /(?<![\p{L}])(?:dr\.?\s*)?[iİı]dr[iİı]s\s+akb[iİı]y[iİı]k(?![\p{L}])/giu;
+const STALE_GOVERNOR_SURNAME_RE = /\bakb[iİı]y[iİı]k\b/gi;
+
+// Türkçe-bilinçli normalizasyon (normalizeTurkishForMatch) ile yaşlı vali adı tespiti.
+// "Dr. İdris Akbıyık", "idrıs akbıyık", "AKBİYIK" vb. tüm varyasyonları yakalar.
+function isStaleMuglaGovernorName(name) {
+  const norm = normalizeTurkishForMatch(name);
+  if (!norm) return false;
+  return /(?:^|\s)akbiyik(?:\s|$)/.test(norm);
+}
 
 const INACTIVE_STATUS_RE = /^(?:inactive|passive|pasif|eski|archived|arsiv|removed|deleted|false|0)$/i;
 
@@ -630,7 +643,8 @@ export function formatMarkdownToTelegramHtml(rawMarkdown, maxVisibleChars = SUMM
     const sanitizedLine = sanitizeTelemetryText(trimmed)
       .replace(/\s*\(Grup\s+[A-D]\s*[—–-]\s*[^)]+\)/gi, "")
       .replace(/\bGrup\s+[A-D]\s+canlı\s+senkronizasyon\b[^.!?]*/gi, "")
-      .replace(BLOCKED_GOVERNOR_NAME_RE, VERIFIED_ACTIVE_MUGLA_GOVERNOR.isim)
+      .replace(STALE_GOVERNOR_FULL_NAME_RE, VERIFIED_ACTIVE_MUGLA_GOVERNOR.isim)
+      .replace(STALE_GOVERNOR_SURNAME_RE, VERIFIED_ACTIVE_MUGLA_GOVERNOR.isim)
       .replace(/\bsenkronize\s+edildi\b/gi, "güncellendi")
       .trim();
 
@@ -897,11 +911,40 @@ function isVerifiedTrafficIncidentText(text) {
   return VERIFIED_TRAFFIC_INCIDENT_RE.test(String(text ?? ""));
 }
 
+/**
+ * Metinde açık bir trafik/yoğunluk sinyali var mı?
+ * Yalnızca "yoğunluk(ları)" / "trafik yoğunluğu" / "tıkanıklık" gibi trafik-density
+ * ifadeleri yeterlidir. Ekonomi/enerji "%100 değişiklik" gibi trafik-olmayan
+ * yüzdelik anomaliler trafik sayılmaz ve ASLA bastırılmaz.
+ */
+function hasTrafficDensitySignal(rawTitle, rawBody) {
+  const norm = normalizeTurkishForMatch(`${rawTitle} ${rawBody}`);
+  if (!norm) return false;
+  return /yogunlug|trafik yogunlugu|tikanik|trafik sikismasi/.test(norm);
+}
+
+/**
+ * Teyitli (corroborated) trafik uyarısı mı?
+ * `traffic-teyit` edge function'ı doğrulandığında `metadata.verified=true` ve
+ * `metadata.verified_sources=[...]` yazar. Bu tür kayıtlar %100 bile olsa bastırılmaz.
+ */
+function hasTrafficVerification(alert) {
+  if (!alert || typeof alert !== "object") return false;
+  const meta = alert.metadata && typeof alert.metadata === "object" ? alert.metadata : {};
+  if (alert.verified === true || meta.verified === true || meta.corroborated === true) {
+    return true;
+  }
+  const sources = meta.verified_sources ?? meta.verifiedSources ?? alert.verified_sources;
+  return Array.isArray(sources) && sources.length > 0;
+}
+
 export function isUnverifiedTrafficNoise(rawTitle, rawBody) {
-  const density = extractTrafficDensityPct(rawBody) ?? extractTrafficDensityPct(rawTitle);
+  // Trafik-density sinyali yoksa (%100 ekonomi/enerji anomalisi dahil) bastırma UYGULANMAZ.
+  if (!hasTrafficDensitySignal(rawTitle, rawBody)) return false;
   if (isVerifiedTrafficIncidentText(`${rawTitle} ${rawBody}`)) return false;
+  const density = extractTrafficDensityPct(rawBody) ?? extractTrafficDensityPct(rawTitle);
   if (density === null) return false; // Yoğunluk bilgisi yoksa standart eleme geçerli
-  if (density >= 100) return true; // %100 kış/probe yanılgısı
+  if (density >= 100) return true; // %100 kış/probe yanılgısı (teyitsiz)
   if (density < SEVERE_CONGESTION_PCT) return true; // Teyitli ağır tıkanıklık değil
   return false; // %85+ ağır tıkanıklık (teyitli sayılır)
 }
@@ -973,8 +1016,9 @@ export function extractStructuredAlerts(alerts, maxAlerts = 4) {
       alert.description || alert.summary || alert.body || alert.message || "";
     const rawBody = typeof rawBodyCandidate === "string" ? rawBodyCandidate.trim() : "";
     if (!isTrafficFamilyAlert(rawTitle, alert)) continue;
-    // %100 kış yanılgısı / teyitsiz düşük-orta yoğunluk gürültüsünü ele
-    if (isUnverifiedTrafficNoise(rawTitle, rawBody)) continue;
+    // %100 kış yanılgısı / teyitsiz düşük-orta yoğunluk gürültüsünü ele;
+    // teyitli (corroborated) trafik uyarıları korunur.
+    if (!hasTrafficVerification(alert) && isUnverifiedTrafficNoise(rawTitle, rawBody)) continue;
 
     const district = extractDistrictForAlert(alert, rawTitle, rawBody);
     const severity = readSeverity(alert);
@@ -1011,8 +1055,9 @@ export function extractStructuredAlerts(alerts, maxAlerts = 4) {
     const sourceLabel = cleanSourceLabel(alert.source, alert.metadata);
 
     const isTraffic = isTrafficFamilyAlert(rawTitle, alert);
-    // %100 kış yanılgısı / teyitsiz düşük-orta yoğunluk gürültüsünü ele
-    if (isTraffic && isUnverifiedTrafficNoise(rawTitle, rawBody)) continue;
+    // %100 kış yanılgısı / teyitsiz düşük-orta yoğunluk gürültüsünü ele;
+    // teyitli (corroborated) trafik uyarıları korunur.
+    if (isTraffic && !hasTrafficVerification(alert) && isUnverifiedTrafficNoise(rawTitle, rawBody)) continue;
     if (isTraffic) {
       const best = bestTrafficByDistrict.get(district);
       // Aynı ilçedeki trafik ailesinden yalnızca en güçlü kaydı bültene al
@@ -1282,8 +1327,8 @@ function isProtocolRowActive(member) {
   const name = String(member.isim || member.name || "").trim();
   if (!name) return false;
 
-  // Stale / yanlış Muğla Valisi kaydını kesinlikle ele
-  if (BLOCKED_GOVERNOR_NAME_RE.test(name)) return false;
+  // Stale / yanlış Muğla Valisi kaydını (Dr. İdris Akbıyık) Türkçe-bilinçli eşleştirmeyle kesinlikle ele
+  if (isStaleMuglaGovernorName(name)) return false;
 
   return true;
 }
@@ -1341,7 +1386,7 @@ export function resolveActiveMuglaProtocol(protocolMembers) {
 
   const activeMembers = rawList.filter(isProtocolRowActive);
 
-  // Vali adaylarını sırala: önce en güncel kayıt, eşitlikte doğrulanmış Dr. İdris Akbıyık öncelikli
+  // Vali adaylarını sırala: önce en güncel kayıt, eşitlikte doğrulanmış Seddar Yavuz öncelikli
   const governorCandidates = activeMembers
     .filter((m) => isExactMuglaGovernorTitle(m?.unvan || m?.title || ""))
     .sort((a, b) => {
@@ -1550,6 +1595,6 @@ export function buildDailyDigestHtml({
     lines.push("");
   }
 
-  const footerLine = `${COMMUNITY_ENGAGEMENT_LINE}\n🔗 <a href="${escapeTelegramHtml(safeSiteUrl)}">Muğla Monitör Canlı Panel</a>`;
+  const footerLine = `<b>${escapeTelegramHtml(DIGEST_COMMUNITY_FOOTER)}</b>\n🔗 <a href="${escapeTelegramHtml(safeSiteUrl)}">Muğla Monitör Canlı Panel</a>`;
   return clampTelegramHtmlSafely(lines, footerLine, TELEGRAM_MAX_MESSAGE_LENGTH);
 }

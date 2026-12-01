@@ -15,7 +15,7 @@
 //     ve RFC 8058 `List-Unsubscribe` başlıkları yer alır.
 
 import {
-  COMMUNITY_ENGAGEMENT_LINE,
+  DIGEST_COMMUNITY_FOOTER,
   escapeTelegramHtml,
   extractCitizenMonitorItems,
   extractStructuredAlerts,
@@ -470,13 +470,13 @@ export function buildNewsletterEmailContent({
             ${monitorSection}
             ${protocolSection}
 
-            <!-- Topluluk & Organik Paylaşım Daveti -->
+            <!-- Topluluk & Organik Paylaşım Daveti (ortak DIGEST_COMMUNITY_FOOTER, kaçışlanmış) -->
             <tr>
               <td style="padding:16px 24px 0;">
                 <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background:#08241d;border:1px solid #10b981;border-radius:10px;">
                   <tr>
                     <td style="padding:12px 16px;font-size:13px;line-height:1.6;color:#d1fae5;">
-                      💬 <strong style="color:#34d399;">Siz de katkı sunun:</strong> Yol, kesinti ya da yoğunluk bildiriminizi iletin; bu bülteni komşularınızla paylaşın.
+                      ${escapeTelegramHtml(DIGEST_COMMUNITY_FOOTER)}
                     </td>
                   </tr>
                 </table>
@@ -557,7 +557,7 @@ export function buildNewsletterEmailContent({
   );
   textParts.push(
     "",
-    COMMUNITY_ENGAGEMENT_LINE.replace(/<[^>]+>/g, "")
+    DIGEST_COMMUNITY_FOOTER.replace(/<[^>]+>/g, "")
   );
 
   return {
