@@ -18,8 +18,15 @@ const MONITOR_SNIPPET_MAX_LENGTH = 135;
 const ALERT_CARD_TITLE_MAX_LENGTH = 120;
 const ALERT_CARD_DESCRIPTION_MAX_LENGTH = 260;
 
+// Vatandaş katılımını ve organik paylaşımı teşvik eden sıcak topluluk alt satırı
+// (hem Telegram hem E-posta bülteninde kullanılır).
+export const DIGEST_COMMUNITY_FOOTER =
+  "📣 Muğla'da yeni bir yol, kesinti veya deniz durumu gelişmesi mi var? Bu bülteni komşularınızla paylaşın; sizden gelen ihbarlarla şehri birlikte izliyoruz.";
+
+// 25 Kasım 2026 tarihli 2026/398 sayılı Cumhurbaşkanlığı Atama Kararnamesi ile
+// Muğla Valiliği'ne atanan GÜNCEL vali. Eski kayıt (Dr. İdris Akbıyık) stale'dir.
 export const VERIFIED_ACTIVE_MUGLA_GOVERNOR = {
-  isim: "Dr. İdris Akbıyık",
+  isim: "Seddar Yavuz",
   unvan: "Muğla Valisi",
 };
 
@@ -83,13 +90,14 @@ const SENTENCE_ABBREVIATION_RE =
 
 // Mutfak (dahili ajan/sistem) dili tespiti — vatandaş bülteninde ASLA görünmemeli
 const ROBOTIC_SYNC_LINE_RE =
-  /(?:grup\s+[a-d]\b|canlı\s+senkronizasyon|senkronize\s+edildi|baraj\s+düğümü|protokol\s+düğümü|ilçe\s+düğümü|düğümü\s+senkronize|canlı\s+veritabanına\s+bağlandı|öncelikli\s+tarama|seddar\s+yavuz)/i;
+  /(?:grup\s+[a-d]\b|canlı\s+senkronizasyon|senkronize\s+edildi|baraj\s+düğümü|protokol\s+düğümü|ilçe\s+düğümü|düğümü\s+senkronize|canlı\s+veritabanına\s+bağlandı|öncelikli\s+tarama)/i;
 
 const ZERO_SIGNAL_LINE_RE =
   /(?:^|[\s(;,.])0\s+(?:güncel|yeni|aktif|barajda|kayıt|sinyal|bildirim|gelişme|sosyal|turizm|güvenlik|acil|ekonomi|enerji|yol)|son\s+0\s+sosyal|\(0\s+kayıt\)/i;
 
-// Stale / Muğla dışı yanlış vali kayıt koruması
-const BLOCKED_GOVERNOR_NAME_RE = /\bseddar\s+yavuz\b/i;
+// Stale / görevden alınmış eski Muğla Valisi kayıt koruması (25.11.2026 kararnamesiyle
+// görev değişimi). Bu isim bültende güncel vali adına dönüştürülür/elenir.
+const STALE_GOVERNOR_NAME_RE = /\b(?:dr\.?\s+)?idris\s+akbiyik\b/i;
 
 const INACTIVE_STATUS_RE = /^(?:inactive|passive|pasif|eski|archived|arsiv|removed|deleted|false|0)$/i;
 
@@ -149,6 +157,62 @@ export function isSuppressedInternalAlert(alert) {
     .join(" ");
   if (!haystack) return false;
   return SPIKE_SCANNER_TELEMETRY_RE.test(haystack);
+}
+
+// Bültene girmemesi gereken mikro-deprem eşiği (M < 3.0 hissedilmez, gürültüdür).
+export const MICRO_EARTHQUAKE_MAGNITUDE_THRESHOLD = 3.0;
+const EARTHQUAKE_HINT_RE = /deprem|sismik|earthquake|afad|kandilli/i;
+
+/** Uyarı kaydının deprem ile ilgili olup olmadığını tespit eder. */
+export function isEarthquakeAlert(alert) {
+  if (!alert || typeof alert !== "object") return false;
+  const type = String(
+    alert.type || alert.category || alert.metadata?.type || alert.metadata?.category || ""
+  )
+    .trim()
+    .toLowerCase();
+  if (type === "deprem" || type === "earthquake") return true;
+  const haystack = [alert.title, alert.description, alert.summary, alert.body, alert.message]
+    .filter((value) => typeof value === "string" && value.trim())
+    .join(" ");
+  return EARTHQUAKE_HINT_RE.test(haystack);
+}
+
+/** Uyarı kaydından deprem büyüklüğünü (magnitude) çıkarır; yoksa `null`. */
+export function extractEarthquakeMagnitude(alert) {
+  if (!alert || typeof alert !== "object") return null;
+  const numericCandidates = [
+    alert.magnitude,
+    alert.mag,
+    alert.metadata?.magnitude,
+    alert.metadata?.mag,
+  ];
+  for (const candidate of numericCandidates) {
+    if (candidate === null || candidate === undefined || candidate === "") continue;
+    const value = Number(candidate);
+    if (Number.isFinite(value) && value > 0 && value < 10) return value;
+  }
+  const haystack = [alert.title, alert.description, alert.summary, alert.body, alert.message]
+    .filter((value) => typeof value === "string" && value.trim())
+    .join(" ");
+  if (!haystack) return null;
+  const normalized = haystack.replace(/(\d),(\d)/g, "$1.$2");
+  const match =
+    normalized.match(/([0-9](?:\.[0-9]{1,2})?)\s*(?:büyüklüğünde|büyüklüğü|şiddetinde|magnitude)/i) ||
+    normalized.match(/\b(?:m|mw|ml)\s*[:=]?\s*([0-9](?:\.[0-9]{1,2})?)/i);
+  if (!match) return null;
+  const value = Number(match[1]);
+  return Number.isFinite(value) && value > 0 && value < 10 ? value : null;
+}
+
+/**
+ * Mikro-deprem (M < 3.0) uyarılarını tespit eder. Bunlar vatandaş bültenine girmemelidir;
+ * yalnızca hissedilir/önemli depremler (M ≥ 3.0) yüzeye çıkar.
+ */
+export function isMicroEarthquakeAlert(alert) {
+  if (!isEarthquakeAlert(alert)) return false;
+  const magnitude = extractEarthquakeMagnitude(alert);
+  return magnitude !== null && magnitude < MICRO_EARTHQUAKE_MAGNITUDE_THRESHOLD;
 }
 
 // Telegram/HTML çıktısında ham görünmemesi gereken yaygın HTML varlıkları (entity).
@@ -620,7 +684,7 @@ export function formatMarkdownToTelegramHtml(rawMarkdown, maxVisibleChars = SUMM
     const sanitizedLine = sanitizeTelemetryText(trimmed)
       .replace(/\s*\(Grup\s+[A-D]\s*[—–-]\s*[^)]+\)/gi, "")
       .replace(/\bGrup\s+[A-D]\s+canlı\s+senkronizasyon\b[^.!?]*/gi, "")
-      .replace(BLOCKED_GOVERNOR_NAME_RE, VERIFIED_ACTIVE_MUGLA_GOVERNOR.isim)
+      .replace(STALE_GOVERNOR_NAME_RE, VERIFIED_ACTIVE_MUGLA_GOVERNOR.isim)
       .replace(/\bsenkronize\s+edildi\b/gi, "güncellendi")
       .trim();
 
@@ -876,6 +940,37 @@ function buildTrafficHeadline(district, rawTitle, rawBody) {
     : `${place} trafik yoğunluğu${densityText}`;
 }
 
+// TomTom probe gürültüsünden kaynaklanan gerçek dışı %100 (tam tıkanıklık) değerleri:
+// kış aylarında sık görülen bu uç değerler vatandaş bülteninde yanlış alarmdır.
+export const UNREALISTIC_TRAFFIC_DENSITY_THRESHOLD = 100;
+
+/**
+ * Gerçek dışı trafik yoğunluğu uyarısını (örn. kışın `%100`) tespit eder. Trafik ailesine
+ * girmeyen kaza/kapanma kayıtları bu filtreden etkilenmez.
+ */
+export function isUnrealisticTrafficAlert(alert) {
+  if (!alert || typeof alert !== "object") return false;
+  const rawTitle = typeof alert.title === "string" ? alert.title.trim() : "";
+  const rawBodyCandidate = alert.description || alert.summary || alert.body || alert.message || "";
+  const rawBody = typeof rawBodyCandidate === "string" ? rawBodyCandidate.trim() : "";
+  if (!isTrafficFamilyAlert(rawTitle, alert, rawBody)) return false;
+  const density = extractTrafficDensityPct(rawBody) ?? extractTrafficDensityPct(rawTitle);
+  return density !== null && density >= UNREALISTIC_TRAFFIC_DENSITY_THRESHOLD;
+}
+
+/**
+ * Günlük vatandaş bülteninden (Telegram + E-Posta) tamamen çıkarılması gereken uyarıları
+ * tek noktadan tespit eder: dahili spike-scanner telemetrisi, mikro-deprem (M < 3.0) ve
+ * gerçek dışı %100 trafik yoğunluğu.
+ */
+export function isSuppressedDigestAlert(alert) {
+  return (
+    isSuppressedInternalAlert(alert) ||
+    isMicroEarthquakeAlert(alert) ||
+    isUnrealisticTrafficAlert(alert)
+  );
+}
+
 /**
  * Bir `alert_events` satırının ait olduğu Muğla ilçesini (ya da il düzeyi `"Muğla"`
  * yedeğini) çözer. Bölgesel grupla sınırlı özet, yalnızca kendi ilçe kümesine (ve il
@@ -926,7 +1021,7 @@ export function extractStructuredAlerts(alerts, maxAlerts = 4) {
   const bestTrafficByDistrict = new Map();
   const firstTrafficIndexByDistrict = new Map();
   list.forEach((alert, index) => {
-    if (isSuppressedInternalAlert(alert)) return;
+    if (isSuppressedDigestAlert(alert)) return;
     const { rawTitle, rawBody } = readText(alert);
     if (!rawTitle) return;
     if (!isTrafficFamilyAlert(rawTitle, alert, rawBody)) return;
@@ -952,7 +1047,7 @@ export function extractStructuredAlerts(alerts, maxAlerts = 4) {
   // sınırı uygulanmadan önce listeye girer, eski depo kayıtları onu dışarı itemez.
   const preparedAlerts = [];
   list.forEach((alert, index) => {
-    if (isSuppressedInternalAlert(alert)) return;
+    if (isSuppressedDigestAlert(alert)) return;
     const { rawTitle, rawBody } = readText(alert);
     if (!rawTitle) return;
     if (isTrafficFamilyAlert(rawTitle, alert, rawBody)) {
@@ -1074,11 +1169,9 @@ function buildCitizenMetricSummary(catKey, metrics) {
   };
 
   if (catKey === "ekonomi") {
-    const totalBn = num(metrics.combinedTotalBillionTry);
-    const year = num(metrics.budgetYear);
-    if (totalBn && totalBn > 0) {
-      return `Yerel yönetim bütçesi ${totalBn} Milyar ₺${year ? ` (${year})` : ""}`;
-    }
+    // Statik, her gün aynı yinelenen yerel yönetim bütçesi satırı
+    // ("Yerel yönetim bütçesi 44.8 Milyar ₺ (2026)") günlük bültenden KALDIRILDI;
+    // yalnızca gerçek 24-48 saatlik yeni ekonomik gelişmeler yüzeye çıkar.
     return "";
   }
 
@@ -1238,8 +1331,8 @@ function isProtocolRowActive(member) {
   const name = String(member.isim || member.name || "").trim();
   if (!name) return false;
 
-  // Stale / yanlış Muğla Valisi kaydını kesinlikle ele
-  if (BLOCKED_GOVERNOR_NAME_RE.test(name)) return false;
+  // Stale / görevden alınmış eski Muğla Valisi kaydını kesinlikle ele
+  if (STALE_GOVERNOR_NAME_RE.test(name)) return false;
 
   return true;
 }
@@ -1285,9 +1378,10 @@ function isExactMuglaMayorTitle(rawTitle) {
 
 /**
  * Protokol doğruluk koruması:
- * - Yalnızca aktif Muğla protokol kayıtlarını süzer, `"Seddar YAVUZ"` ve pasif/eski kayıtları kesinlikle eler.
- * - Muğla Valisi seçiminde `"Vali Yardımcısı"` karışmasını önler, güncel aktif valiyi doğrular
- *   (gerekirse doğrulanan aktif `Dr. İdris Akbıyık` kaydına güvenli düşüş yapar).
+ * - Yalnızca aktif Muğla protokol kayıtlarını süzer; görevden alınmış eski vali
+ *   (`"Dr. İdris Akbıyık"`) ve pasif/eski kayıtları kesinlikle eler.
+ * - Muğla Valisi seçiminde `"Vali Yardımcısı"` karışmasını önler, 25.11.2026 kararnamesiyle
+ *   atanan GÜNCEL valiyi (`"Seddar Yavuz"`) doğrular; kayıt yoksa güvenli düşüş yapar.
  */
 export function resolveActiveMuglaProtocol(protocolMembers) {
   const rawList = Array.isArray(protocolMembers) ? protocolMembers : [];
@@ -1297,12 +1391,12 @@ export function resolveActiveMuglaProtocol(protocolMembers) {
 
   const activeMembers = rawList.filter(isProtocolRowActive);
 
-  // Vali adaylarını sırala: önce en güncel kayıt, eşitlikte doğrulanmış Dr. İdris Akbıyık öncelikli
+  // Vali adaylarını sırala: önce doğrulanmış güncel vali (Seddar Yavuz), eşitlikte en güncel kayıt
   const governorCandidates = activeMembers
     .filter((m) => isExactMuglaGovernorTitle(m?.unvan || m?.title || ""))
     .sort((a, b) => {
-      const aVerified = normalizeTurkishForMatch(a?.isim || a?.name).includes("idris akbiyik") ? 1 : 0;
-      const bVerified = normalizeTurkishForMatch(b?.isim || b?.name).includes("idris akbiyik") ? 1 : 0;
+      const aVerified = normalizeTurkishForMatch(a?.isim || a?.name).includes("seddar yavuz") ? 1 : 0;
+      const bVerified = normalizeTurkishForMatch(b?.isim || b?.name).includes("seddar yavuz") ? 1 : 0;
       if (aVerified !== bVerified) return bVerified - aVerified;
       return getRowTimestampMs(b) - getRowTimestampMs(a);
     });
@@ -1468,7 +1562,7 @@ export function buildDailyDigestHtml({
   if (alertLines.length > 0) {
     lines.push(...alertLines);
   } else {
-    lines.push(`✅ Kayıtlı kritik şehir uyarısı bulunmuyor.`);
+    lines.push(`✅ Bugün Muğla'da kayda geçen kritik bir şehir uyarısı yok.`);
   }
   lines.push("");
 
@@ -1502,6 +1596,10 @@ export function buildDailyDigestHtml({
     }
     lines.push("");
   }
+
+  // Vatandaş topluluk/katılım alt satırı: organik paylaşımı ve geri bildirimi teşvik eder.
+  lines.push(`<i>${escapeTelegramHtml(DIGEST_COMMUNITY_FOOTER)}</i>`);
+  lines.push("");
 
   const footerLine = `🔗 <a href="${escapeTelegramHtml(safeSiteUrl)}">Muğla Monitör Canlı Panel</a>`;
   return clampTelegramHtmlSafely(lines, footerLine, TELEGRAM_MAX_MESSAGE_LENGTH);
