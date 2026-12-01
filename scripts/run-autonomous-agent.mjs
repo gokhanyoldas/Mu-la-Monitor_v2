@@ -17,12 +17,15 @@ import { fileURLToPath } from "node:url";
 import path from "node:path";
 import crypto from "node:crypto";
 import {
+  ALERT_RECENCY_FIELDS,
   buildDailyDigestHtml,
   escapeTelegramHtml,
+  extractAlertDistrict,
   extractStructuredAlerts,
   filterRowsByFreshness,
   getFreshnessCutoffIso,
   getIstanbulDateKey,
+  sortRowsByRecency,
   truncateAtBoundary,
 } from "../api/_lib/telegramDigestFormatter.mjs";
 import {
@@ -42,16 +45,12 @@ export const AGENT_MODEL = "gemini-4-hydrogen";
 export const AGENT_SOURCE = "autonomous-intel-agent";
 export const MONTHLY_FREE_GROUNDING_QUOTA = 1500;
 
-// Bültenin `Güncel Uyarılar` bölümüyle aynı tazelik alanları (önce olayın GERÇEK
-// yayın/olay tarihi, en son `created_at`). Günün Özeti bu kümeyle tutarlı olmalıdır.
-const ALERT_FRESHNESS_FIELDS = [
-  "metadata.published_at",
-  "published_at",
-  "occurred_at",
-  "detected_at",
-  "created_at",
-  "timestamp",
-];
+// Günün Özeti'nin kullandığı görünür uyarı sınırı: bültenin `Güncel Uyarılar (6)` bölümüyle
+// birebir hizalıdır; özet asla daha fazla uyarı sayıp listeden fazla gösteremez.
+export const SUMMARY_VISIBLE_ALERT_LIMIT = 6;
+// İlçeye çözülemeyen (il düzeyi) uyarıların kapsam yedeği: bölgesel grupların dışındaki genel
+// Muğla uyarıları da özetten dışlanmaz.
+export const DEFAULT_PROVINCE_FALLBACK_NAME = "Muğla";
 
 const INVISIBLE_ENV_CHARS_RE = /[\r\n\t\u200B-\u200D\uFEFF]+/g;
 const EDGE_QUOTES_AND_SPACE_RE =
@@ -2523,6 +2522,7 @@ export function buildBridgeTablePayloads({
   recentSocialPosts = [],
   existingAlertTitles = [],
   existingAlertRows = [],
+  validatedAlertRows = [],
   existingProtocolChangesCount = 0,
   existingDistrictRows = [],
   now = new Date(),
@@ -3026,18 +3026,34 @@ export function buildBridgeTablePayloads({
           .join(", ")
       : group.districts.join(", ");
 
-  // Günün Özeti, bültenin `Güncel Uyarılar` bölümüyle AYNI tazelik + spike filtresinden geçen
-  // gerçek uyarı kümesini kullanır (mevcut DB uyarıları + bu turun uyarıları); böylece özet
-  // asla "acil uyarı yok" derken liste dolu olmaz.
+  // Günün Özeti, bültenin `Güncel Uyarılar` bölümüyle AYNI DOĞRULANMIŞ uyarı kümesini kullanır.
+  // Ham `findings.alerts` KULLANILMAZ; yalnızca kalıcılığa giden doğrulanmış payload satırları
+  // (`validatedAlertRows`) + sosyal gönderilerden türetilen uyarılar + mevcut DB kayıtları
+  // dikkate alınır. Böylece reddedilen orta-şiddetli ya da doğrulanmamış bulgular `Günün
+  // Özeti`ne asla sızmaz. Yayın zaman damgaları (`metadata.published_at`) korunur.
+  const groupDistrictSet = new Set((group?.districts ?? []).map((d) => normalizeTextForMatch(d)));
+  const provinceLevelKey = normalizeTextForMatch(DEFAULT_PROVINCE_FALLBACK_NAME);
+  const isAlertInGroupScope = (alert) => {
+    const districtKey = normalizeTextForMatch(extractAlertDistrict(alert));
+    return groupDistrictSet.has(districtKey) || districtKey === provinceLevelKey;
+  };
+
   const effectiveAlertRows = [
     ...(Array.isArray(existingAlertRows) ? existingAlertRows : []),
     ...derivedAlertRows,
-    ...(findings?.alerts ?? []),
-  ];
+    ...(Array.isArray(validatedAlertRows) ? validatedAlertRows : []),
+  ].filter(isAlertInGroupScope);
+
+  // Teslimatta kullanılan kümeyle birebir aynı: 48 saat tazelik + en yeni → en eski sıralama,
+  // ardından sınır. Yeni kabul edilen uyarılar eski depo satırları tarafından dışarı itilmez.
   const visibleAlertItems = extractStructuredAlerts(
-    filterRowsByFreshness(effectiveAlertRows, ALERT_FRESHNESS_FIELDS, now),
-    4
+    sortRowsByRecency(
+      filterRowsByFreshness(effectiveAlertRows, ALERT_RECENCY_FIELDS, now),
+      ALERT_RECENCY_FIELDS
+    ),
+    SUMMARY_VISIBLE_ALERT_LIMIT
   );
+  // Bültenin `Güncel Uyarılar (6)` sınırıyla hizalı gerçek görünür uyarı toplamı.
   const visibleAlertTotal = visibleAlertItems.length;
 
   const activeIncidentTotal = findings?.transportIncidents?.length ?? 0;
@@ -3063,12 +3079,16 @@ export function buildBridgeTablePayloads({
   const energyHeadline =
     (findings?.energyOutages ?? []).find((r) => r?.summary)?.summary || "";
 
-  const dailySummaryText = [
+  const alertSummaryLine =
+    visibleAlertTotal > 0
+      ? `Güncel Uyarılar: ${visibleAlertTotal} aktif uyarı — ${alertClauses.join("; ")}.`
+      : `Güncel Uyarılar: Bugün için acil uyarı bulunmuyor.`;
+
+  // Kritik uyarı bilgisi özetin EN BAŞINA yakın durur; uzun ulaşım/enerji satırları Telegram
+  // (680) veya e-posta (760) kırpmasında uyarı özetini asla kesip atamaz.
+  const dailySummarySections = [
     `Muğla Monitör ${dateOnly} Günlük Şehir Özeti (${group.districts.join(", ")} bölgesi):`,
-    `Kent & Ekonomi: Yerel yönetim bütçesi ${ecoBudgetTotal} Milyar ₺ (${ecoBudgetYear}).`,
-    avgDamOccupancy !== null
-      ? `Hava & Deniz: Muğla barajlarında ortalama doluluk %${avgDamOccupancy}.`
-      : "",
+    alertSummaryLine,
     activeIncidentTotal > 0
       ? `Ulaşım & Altyapı: ${
           transportHeadline
@@ -3083,12 +3103,27 @@ export function buildBridgeTablePayloads({
             : `ADM Elektrik bölgesinde ${activeOutageTotal} aktif kesinti bildirimi`
         }.`
       : "",
-    visibleAlertTotal > 0
-      ? `Güncel Uyarılar: ${visibleAlertTotal} aktif uyarı — ${alertClauses.join("; ")}.`
-      : `Güncel Uyarılar: Bugün için acil uyarı bulunmuyor.`,
-  ]
-    .filter((line) => line && line.trim())
-    .join(" ");
+    `Kent & Ekonomi: Yerel yönetim bütçesi ${ecoBudgetTotal} Milyar ₺ (${ecoBudgetYear}).`,
+    avgDamOccupancy !== null
+      ? `Hava & Deniz: Muğla barajlarında ortalama doluluk %${avgDamOccupancy}.`
+      : "",
+  ].filter((line) => line && line.trim());
+
+  // Telegram (SUMMARY_MAX_VISIBLE_LENGTH=680) ve e-posta (760) kırpmalarına güvenli pay.
+  // İlk iki bölüm (başlık + uyarı özeti) her koşulda korunur; kalan bölümler bütçeye sığdıkça
+  // eklenir, böylece uzun satırlar renderer kırpmasından önce bütçelenir.
+  const DAILY_SUMMARY_BUDGET = 640;
+  const keptSummarySections = [];
+  let summaryUsedLength = 0;
+  for (const section of dailySummarySections) {
+    const projected = (keptSummarySections.length > 0 ? 1 : 0) + section.length;
+    if (keptSummarySections.length >= 2 && summaryUsedLength + projected > DAILY_SUMMARY_BUDGET) {
+      continue;
+    }
+    keptSummarySections.push(section);
+    summaryUsedLength += projected;
+  }
+  const dailySummaryText = keptSummarySections.join(" ");
 
   const pulseSummaryText = [
     `Muğla Günlük Şehir Özeti (${dateOnly}):`,
@@ -3721,6 +3756,7 @@ export async function runAutonomousAgent(options = {}) {
       ...alertRows.map((a) => a.title),
     ],
     existingAlertRows,
+    validatedAlertRows: alertRows,
     existingProtocolChangesCount,
     existingDistrictRows,
     now,

@@ -13,6 +13,10 @@ export const TELEGRAM_MAX_MESSAGE_LENGTH = 3900;
 const ALERT_MAX_VISIBLE_LENGTH = 140;
 const SUMMARY_MAX_VISIBLE_LENGTH = 680;
 const MONITOR_SNIPPET_MAX_LENGTH = 135;
+// E-posta/Telegram uyarı kartındaki ayrı başlık ve açıklama alanlarının üst sınırları
+// (kelime sınırında kesilir); aşırı uzun DB satırları kartları şişiremez.
+const ALERT_CARD_TITLE_MAX_LENGTH = 120;
+const ALERT_CARD_DESCRIPTION_MAX_LENGTH = 260;
 
 export const VERIFIED_ACTIVE_MUGLA_GOVERNOR = {
   isim: "Dr. İdris Akbıyık",
@@ -309,6 +313,38 @@ export function filterRowsByFreshness(rows, fields, now = new Date(), hours = DI
     if (ms === null) return true;
     return ms >= cutoff;
   });
+}
+
+/**
+ * Uyarı kayıtlarının tazelik/sıralama alanları: önce olayın GERÇEK yayın/olay tarihi,
+ * en son ingest anındaki `created_at`. Hem 48 saat filtresi hem en-yeni-önce sıralaması
+ * aynı sırayı kullanır; böylece bülten teslimi ile özet aynı kümeyi görür.
+ */
+export const ALERT_RECENCY_FIELDS = [
+  "metadata.published_at",
+  "published_at",
+  "occurred_at",
+  "detected_at",
+  "created_at",
+  "timestamp",
+];
+
+/**
+ * Satırları en yeni (en güncel zaman damgası) önce olacak şekilde sıralar. Zaman damgası
+ * olmayan satırlar en sona düşer; eşitlikte özgün sıra korunur (stable). Böylece yeni kabul
+ * edilen uyarılar eski depo satırları tarafından sınırın dışına itilmez.
+ */
+export function sortRowsByRecency(rows, fields = ALERT_RECENCY_FIELDS) {
+  const list = Array.isArray(rows) ? rows : [];
+  return list
+    .map((row, index) => ({ row, index, ms: readRowFreshnessMs(row, fields) }))
+    .sort((a, b) => {
+      const am = a.ms === null ? -Infinity : a.ms;
+      const bm = b.ms === null ? -Infinity : b.ms;
+      if (bm !== am) return bm - am;
+      return a.index - b.index;
+    })
+    .map((entry) => entry.row);
 }
 
 export function sanitizePublicSiteUrl(raw) {
@@ -790,17 +826,21 @@ function extractTrafficDensityPct(text) {
 }
 
 /**
- * "Trafik" ve "Trafik anomali" kayıtları dâhil tüm trafik/yoğunluk uyarılarını tanır;
- * bunlar aynı ilçe için tekilleştirilerek gösterilmelidir (çelişkili %74 / %72 önlenir).
+ * "Trafik"/"Trafik anomali" YOĞUNLUK uyarılarını tanır; bunlar aynı ilçe için
+ * tekilleştirilerek gösterilmelidir (çelişkili %74 / %72 önlenir).
+ *
+ * ÖNEMLİ: Kaza / yol kapanması gibi olaylar trafik ailesi SAYILMAZ. Yalnızca:
+ * - `type === "traffic"`, VEYA
+ * - normalize başlık/gövdede yoğunluk sinyali (`yogunlug` / `anomali`) + `%NN` değeri
+ *   birlikte bulunan kayıtlar bu aileye girer.
  */
-function isTrafficFamilyAlert(rawTitle, alert) {
+function isTrafficFamilyAlert(rawTitle, alert, rawBody = "") {
   const type = String(alert?.type || alert?.metadata?.type || "").trim().toLowerCase();
   if (type === "traffic") return true;
-  const norm = normalizeTurkishForMatch(rawTitle);
-  if (!norm) return false;
-  if (/\btrafik\b/.test(norm)) return true;
-  if (/\byogunlug/.test(norm) && /\b(?:trafik|anomali|tikanik)/.test(norm)) return true;
-  return false;
+  const rawCombined = `${rawTitle} ${rawBody}`;
+  if (!/%\s?\d{1,3}/.test(rawCombined)) return false;
+  const norm = normalizeTurkishForMatch(rawCombined);
+  return /\byogunlug/.test(norm) || /\banomali/.test(norm);
 }
 
 /** İlçe adına Türkçe bulunma hâli ekini üretir (Bodrum'da, Marmaris'te, Fethiye'de ...). */
@@ -837,8 +877,29 @@ function buildTrafficHeadline(district, rawTitle, rawBody) {
 }
 
 /**
+ * Bir `alert_events` satırının ait olduğu Muğla ilçesini (ya da il düzeyi `"Muğla"`
+ * yedeğini) çözer. Bölgesel grupla sınırlı özet, yalnızca kendi ilçe kümesine (ve il
+ * düzeyi uyarılara) ait kayıtları sayıp alıntılamak için bunu kullanır.
+ */
+export function extractAlertDistrict(alert) {
+  const rawTitle =
+    typeof alert?.title === "string" ? stripLeadingAlertEmoji(alert.title.trim()) : "";
+  const rawBodyCandidate =
+    alert?.description || alert?.summary || alert?.body || alert?.message || "";
+  const rawBody = typeof rawBodyCandidate === "string" ? rawBodyCandidate.trim() : "";
+  return extractDistrictForAlert(alert, rawTitle, rawBody);
+}
+
+/**
  * `alert_events` kayıtlarını tekilleştirip temiz yapılandırılmış öğelere dönüştürür
  * (hem Telegram hem E-Posta bülteni tarafından ortak kullanılır).
+ *
+ * - Kaza / yol kapanması gibi olaylar trafik yoğunluk ailesine SOKULMAZ (bkz. `isTrafficFamilyAlert`).
+ * - Trafik ailesi ilçe başına en güçlü temsilciyle değiştirilir ve bu temsilci, uyarı sınırı
+ *   (`maxAlerts`) uygulanmadan ÖNCE ilk görülme konumuna yerleştirilir; böylece en güçlü trafik
+ *   uyarısı sıradan uyarıların ardında kalıp düşmez.
+ * - Başlık/açıklama kelime sınırında sınırlanır; başlık bütçede yer bırakıyorsa tekrar olmayan
+ *   açıklamadan kısa bir alıntı `headline`a eklenir.
  */
 export function extractStructuredAlerts(alerts, maxAlerts = 4) {
   const list = Array.isArray(alerts) ? alerts : [];
@@ -852,20 +913,28 @@ export function extractStructuredAlerts(alerts, maxAlerts = 4) {
         : "medium";
   };
 
-  // Trafik + trafik-anomali ailelerini ilçe bazında ön grupla; yalnızca en güçlü
-  // (en yüksek şiddet, sonra en yüksek yoğunluk) kaydı gösterilecek.
-  const bestTrafficByDistrict = new Map();
-  for (const alert of list) {
-    if (isSuppressedInternalAlert(alert)) continue;
-    if (typeof alert?.title !== "string" || !alert.title.trim()) continue;
-    const rawTitle = stripLeadingAlertEmoji(alert.title.trim());
-    if (!rawTitle) continue;
-    const rawBodyCandidate =
-      alert.description || alert.summary || alert.body || alert.message || "";
+  const readText = (alert) => {
+    const rawTitle =
+      typeof alert?.title === "string" ? stripLeadingAlertEmoji(alert.title.trim()) : "";
+    const rawBodyCandidate = alert?.description || alert?.summary || alert?.body || alert?.message || "";
     const rawBody = typeof rawBodyCandidate === "string" ? rawBodyCandidate.trim() : "";
-    if (!isTrafficFamilyAlert(rawTitle, alert)) continue;
+    return { rawTitle, rawBody };
+  };
+
+  // 1. Geçiş: her ilçe için en güçlü trafik kaydını (en yüksek şiddet, sonra en yüksek
+  // yoğunluk) ve o ilçenin trafik kaydının ilk görülme konumunu belirle.
+  const bestTrafficByDistrict = new Map();
+  const firstTrafficIndexByDistrict = new Map();
+  list.forEach((alert, index) => {
+    if (isSuppressedInternalAlert(alert)) return;
+    const { rawTitle, rawBody } = readText(alert);
+    if (!rawTitle) return;
+    if (!isTrafficFamilyAlert(rawTitle, alert, rawBody)) return;
 
     const district = extractDistrictForAlert(alert, rawTitle, rawBody);
+    if (!firstTrafficIndexByDistrict.has(district)) {
+      firstTrafficIndexByDistrict.set(district, index);
+    }
     const severity = readSeverity(alert);
     const density = extractTrafficDensityPct(rawBody) ?? extractTrafficDensityPct(rawTitle) ?? 0;
     const existing = bestTrafficByDistrict.get(district);
@@ -876,33 +945,39 @@ export function extractStructuredAlerts(alerts, maxAlerts = 4) {
     ) {
       bestTrafficByDistrict.set(district, { severity, density, alert });
     }
-  }
+  });
+
+  // 2. Geçiş: trafik ailesini ilçe başına en güçlü temsilciyle (ilk görülme konumunda) değiştir;
+  // sıradan uyarılar özgün sırasını korur. Böylece en güçlü trafik uyarısı `maxAlerts`
+  // sınırı uygulanmadan önce listeye girer, eski depo kayıtları onu dışarı itemez.
+  const preparedAlerts = [];
+  list.forEach((alert, index) => {
+    if (isSuppressedInternalAlert(alert)) return;
+    const { rawTitle, rawBody } = readText(alert);
+    if (!rawTitle) return;
+    if (isTrafficFamilyAlert(rawTitle, alert, rawBody)) {
+      const district = extractDistrictForAlert(alert, rawTitle, rawBody);
+      if (firstTrafficIndexByDistrict.get(district) !== index) return;
+      const best = bestTrafficByDistrict.get(district);
+      preparedAlerts.push(best?.alert ? best.alert : alert);
+      return;
+    }
+    preparedAlerts.push(alert);
+  });
 
   const seenKeys = new Set();
   const items = [];
 
-  for (const alert of list) {
-    // Dahili spike-scanner / hacim sıçraması telemetrisi vatandaşa asla gösterilmez.
-    if (isSuppressedInternalAlert(alert)) continue;
-    if (typeof alert?.title !== "string" || !alert.title.trim()) continue;
-
-    const rawTitle = stripLeadingAlertEmoji(alert.title.trim());
+  for (const alert of preparedAlerts) {
+    const { rawTitle, rawBody } = readText(alert);
     if (!rawTitle) continue;
-    const rawBodyCandidate = alert.description || alert.summary || alert.body || alert.message || "";
-    const rawBody = typeof rawBodyCandidate === "string" ? rawBodyCandidate.trim() : "";
 
     const severity = readSeverity(alert);
     const icon = severity === "critical" ? "🔴" : severity === "high" ? "🟠" : "🟡";
 
     const district = extractDistrictForAlert(alert, rawTitle, rawBody);
     const sourceLabel = cleanSourceLabel(alert.source, alert.metadata);
-
-    const isTraffic = isTrafficFamilyAlert(rawTitle, alert);
-    if (isTraffic) {
-      const best = bestTrafficByDistrict.get(district);
-      // Aynı ilçedeki trafik ailesinden yalnızca en güçlü kaydı bültene al
-      if (best && best.alert !== alert) continue;
-    }
+    const isTraffic = isTrafficFamilyAlert(rawTitle, alert, rawBody);
 
     // Görünür uzunluk bütçesi: `${icon} [${district}] ${headline}${sourcePart}` <= 140
     const prefixPlain = `${icon} [${district}] `;
@@ -913,6 +988,9 @@ export function extractStructuredAlerts(alerts, maxAlerts = 4) {
     let descriptionPart = "";
 
     if (isTraffic) {
+      const dedupeKey = `${normalizeTurkishForMatch(district)}|__traffic__`;
+      if (seenKeys.has(dedupeKey)) continue;
+      seenKeys.add(dedupeKey);
       titlePart = buildTrafficHeadline(district, rawTitle, rawBody);
     } else {
       const cleanTitle = stripRedundantPrefixesFromTitle(rawTitle, district, sourceLabel);
@@ -928,19 +1006,26 @@ export function extractStructuredAlerts(alerts, maxAlerts = 4) {
       descriptionPart = duplicateBody ? "" : cleanBody;
     }
 
-    if (isTraffic) {
-      const dedupeKey = `${normalizeTurkishForMatch(district)}|__traffic__`;
-      if (seenKeys.has(dedupeKey)) continue;
-      seenKeys.add(dedupeKey);
-    }
+    if (!titlePart) continue;
 
-    // Yalnızca tamamı bütçeye sığan başlık+gövde birleşimi kullanılır; asla kelime ortasından kesilmez.
-    let combinedHeadline = titlePart;
-    if (descriptionPart) {
-      const candidateWithBody = `${titlePart}: ${descriptionPart}`;
-      if (candidateWithBody.length <= headlineBudget) combinedHeadline = candidateWithBody;
-    }
-    const headline = truncateAtBoundary(combinedHeadline, headlineBudget, {
+    // E-posta kartındaki ayrı başlık/açıklama alanları kelime sınırında sınırlanır (kart şişmez).
+    const boundedTitle = truncateAtBoundary(titlePart, ALERT_CARD_TITLE_MAX_LENGTH, {
+      preferSentence: false,
+    });
+    const boundedDescription = descriptionPart
+      ? truncateAtBoundary(descriptionPart, ALERT_CARD_DESCRIPTION_MAX_LENGTH, {
+          preferSentence: false,
+        })
+      : "";
+
+    // Başlık bütçede yer bırakıyorsa, tekrar olmayan açıklamadan kelime sınırında kısa bir
+    // alıntı `headline`a katılır; açıklama tümden düşürülmez.
+    const roomForDescription = headlineBudget - boundedTitle.length - 2;
+    const headlineSource =
+      descriptionPart && roomForDescription >= 12
+        ? `${boundedTitle}: ${descriptionPart}`
+        : boundedTitle;
+    const headline = truncateAtBoundary(headlineSource, headlineBudget, {
       preferSentence: false,
     });
     if (!headline) continue;
@@ -951,8 +1036,8 @@ export function extractStructuredAlerts(alerts, maxAlerts = 4) {
       district,
       headline,
       sourceLabel,
-      title: titlePart,
-      description: descriptionPart,
+      title: boundedTitle,
+      description: boundedDescription,
     });
 
     if (items.length >= maxAlerts) break;

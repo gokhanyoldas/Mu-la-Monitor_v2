@@ -15,6 +15,7 @@
 //     ve RFC 8058 `List-Unsubscribe` başlıkları yer alır.
 
 import {
+  ALERT_RECENCY_FIELDS,
   escapeTelegramHtml,
   extractCitizenMonitorItems,
   extractStructuredAlerts,
@@ -26,13 +27,19 @@ import {
   resolveActiveMuglaProtocol,
   sanitizePublicSiteUrl,
   selectPrimaryAiSummary,
+  sortRowsByRecency,
   stripMarkdownPlain,
+  truncateAtBoundary,
 } from "./telegramDigestFormatter.mjs";
 
 export const NEWSLETTER_SUBJECT = "Muğla Monitör — Günlük Şehir Bülteni";
 export const NEWSLETTER_DEDUP_CACHE_KEY = "newsletter_digest_last_sent";
 const EMAIL_BATCH_LIMIT = 200;
 const EMAIL_ADDRESS_RE = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
+// E-posta uyarı kartındaki ayrı başlık/açıklama alanlarının kelime sınırı üst limitleri
+// (extractStructuredAlerts ile aynı) — aşırı uzun DB satırları kartı şişiremez.
+const EMAIL_CARD_TITLE_MAX_LENGTH = 120;
+const EMAIL_CARD_DESCRIPTION_MAX_LENGTH = 260;
 
 const inMemoryNewsletterSentDates = new Set();
 
@@ -223,17 +230,10 @@ export function buildNewsletterEmailContent({
   // Veri tazeliği: yalnızca son 48 saat içindeki kayıtlar e-posta bültenine girer.
   // Uyarılarda önce olayın GERÇEK yayın/olay tarihi değerlendirilir; aylar önce yayınlanıp
   // yeni ingest edilen arşiv haberleri (örn. yaz yangını) `created_at` tazeliğine rağmen elenir.
-  const freshAlerts = filterRowsByFreshness(
-    alerts,
-    [
-      "metadata.published_at",
-      "published_at",
-      "occurred_at",
-      "detected_at",
-      "created_at",
-      "timestamp",
-    ],
-    now
+  // Ardından en yeni-önce sıralanır; böylece 6 uyarı sınırı yeni kabul edilen uyarıları eler değil.
+  const freshAlerts = sortRowsByRecency(
+    filterRowsByFreshness(alerts, ALERT_RECENCY_FIELDS, now),
+    ALERT_RECENCY_FIELDS
   );
   const freshMonitorData = filterRowsByFreshness(monitorData, ["created_at", "updated_at"], now);
   const freshAiSummaries = filterRowsByFreshness(aiSummaries, ["generated_at", "created_at", "date"], now);
@@ -333,12 +333,22 @@ export function buildNewsletterEmailContent({
               ? ` <span style="color:#94a3b8;font-style:italic;">— ${escapeTelegramHtml(item.sourceLabel)}</span>`
               : "";
             // Başlık ve açıklama asla tek cümlede birleşmez; başlık rozetten sonra, açıklama alt satırda.
-            const cardTitle = escapeTelegramHtml(item.title || item.headline);
+            // Her iki alan da kelime sınırında sınırlanır (aşırı uzun DB satırı kartı şişiremez).
+            const titleText = truncateAtBoundary(
+              String(item.title || item.headline || ""),
+              EMAIL_CARD_TITLE_MAX_LENGTH,
+              { preferSentence: false }
+            );
+            const cardTitle = escapeTelegramHtml(titleText);
             const cardDescription =
               typeof item.description === "string" &&
               item.description.trim() &&
               item.description !== item.title
-                ? escapeTelegramHtml(item.description)
+                ? escapeTelegramHtml(
+                    truncateAtBoundary(item.description, EMAIL_CARD_DESCRIPTION_MAX_LENGTH, {
+                      preferSentence: false,
+                    })
+                  )
                 : "";
             return `
               <tr>
@@ -511,13 +521,20 @@ export function buildNewsletterEmailContent({
   if (sortedAlerts.length > 0) {
     for (const item of sortedAlerts) {
       const src = item.sourceLabel ? ` — ${item.sourceLabel}` : "";
+      const plainTitle = truncateAtBoundary(
+        String(item.title || item.headline || ""),
+        EMAIL_CARD_TITLE_MAX_LENGTH,
+        { preferSentence: false }
+      );
       const detail =
         typeof item.description === "string" &&
         item.description.trim() &&
         item.description !== item.title
-          ? ` — ${item.description}`
+          ? ` — ${truncateAtBoundary(item.description, EMAIL_CARD_DESCRIPTION_MAX_LENGTH, {
+              preferSentence: false,
+            })}`
           : "";
-      textParts.push(`- [${item.district}] ${item.title || item.headline}${detail}${src}`);
+      textParts.push(`- [${item.district}] ${plainTitle}${detail}${src}`);
     }
   } else {
     textParts.push("Kayıtlı kritik şehir uyarısı bulunmuyor.");
