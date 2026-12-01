@@ -41,8 +41,6 @@ function readStaticImportMetaEnv(key: string): string | undefined {
           return import.meta.env.VITE_SUPABASE_ANON_KEY;
         case "VITE_SUPABASE_PUBLISHABLE_KEY":
           return import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY;
-        case "VITE_GEMINI_API_KEY":
-          return import.meta.env.VITE_GEMINI_API_KEY;
         case "VITE_TOMTOM_API_KEY":
           return import.meta.env.VITE_TOMTOM_API_KEY;
         case "VITE_APP_URL":
@@ -156,7 +154,6 @@ function resolveSupabaseClientKey(): string {
  * Merkezi ENV nesnesi:
  * - VITE_SUPABASE_URL (normalizeSupabaseUrl ile otomatik temizlenmiş kök adres)
  * - VITE_SUPABASE_ANON_KEY (VITE_SUPABASE_ANON_KEY || VITE_SUPABASE_PUBLISHABLE_KEY)
- * - VITE_GEMINI_API_KEY (yalnızca açıkça frontend ortamına verilmiş legacy uyumluluk alanı)
  * - VITE_TOMTOM_API_KEY
  */
 export const ENV = {
@@ -178,9 +175,6 @@ export const ENV = {
       sanitizeSupabaseKey(resolveEnv("VITE_SUPABASE_ANON_KEY")) ||
       sanitizeSupabaseKey(resolveEnv("SUPABASE_PUBLISHABLE_KEY", "SUPABASE_ANON_KEY"))
     );
-  },
-  get VITE_GEMINI_API_KEY(): string {
-    return resolveEnv("VITE_GEMINI_API_KEY");
   },
   get GEMINI_API_KEY(): string {
     return "";
@@ -222,7 +216,7 @@ export function getRuntimeEnvSummary() {
     appUrl: ENV.VITE_APP_URL,
     supabaseUrl: ENV.VITE_SUPABASE_URL,
     hasSupabaseKey: Boolean(ENV.VITE_SUPABASE_ANON_KEY),
-    hasGeminiKey: Boolean(ENV.VITE_GEMINI_API_KEY),
+    hasGeminiKey: false,
     hasTomTomKey: Boolean(ENV.VITE_TOMTOM_API_KEY),
     hasSentryDsn: Boolean(ENV.VITE_SENTRY_DSN),
     isProd: ENV.IS_PROD,
@@ -241,11 +235,6 @@ export function validateEnvAndWarn(): string[] {
   if (!ENV.VITE_SUPABASE_URL || !ENV.VITE_SUPABASE_ANON_KEY) {
     warnings.push(
       "[ENV] VITE_SUPABASE_URL veya VITE_SUPABASE_ANON_KEY tanımlı değil — Supabase bağlantısı salt-okunur yerel yedek modda çalışacak."
-    );
-  }
-  if (!ENV.VITE_GEMINI_API_KEY) {
-    warnings.push(
-      "[ENV] VITE_GEMINI_API_KEY tanımlı değil — Gemini çağrıları server-side proxy üzerinden yapılacak."
     );
   }
   if (!ENV.VITE_TOMTOM_API_KEY) {

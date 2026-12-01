@@ -29,6 +29,8 @@ jobs:
     timeout-minutes: 10
     env:
       GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+      # Kanonik model adı: uydurma "gemini-4-hydrogen" 400/404 üretiyordu.
+      GEMINI_MODEL: gemini-3.5-flash-lite
       SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
       SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
       AGENT_SYSTEM_USER_ID: ${{ secrets.AGENT_SYSTEM_USER_ID }}

@@ -4,8 +4,15 @@ import {
   isGeminiRateLimitError,
   getGeminiRateLimitState,
   markGeminiRateLimited,
+  PER_CALLER_COOLDOWN_MS,
 } from "./topic-grounding.ts";
 import { persistDistrictGroundingToSupabase } from "./_supabaseBridge.ts";
+import {
+  evaluateIntelGuards,
+  extractClientIp,
+  logGeminiModelError,
+  resolveGeminiModel,
+} from "./_guard.ts";
 
 type VercelRequest = IncomingMessage & {
   method?: string;
@@ -16,7 +23,7 @@ type VercelResponse = ServerResponse & {
   json?: (body: unknown) => void;
 };
 
-const GEMINI_MODEL = process.env.GEMINI_MODEL || "gemini-4-hydrogen";
+export const GEMINI_MODEL = resolveGeminiModel();
 
 function sendJson(res: VercelResponse, statusCode: number, body: unknown) {
   if (typeof res.status === "function" && typeof res.json === "function") {
@@ -55,10 +62,16 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     return sendJson(res, 405, { ok: false, error: "Method Not Allowed" });
   }
 
+  const guard = evaluateIntelGuards(req, { route: "district-grounding" });
+  if (guard) {
+    return sendJson(res, guard.status, guard.body);
+  }
+
   const body = req.body && typeof req.body === "object" ? req.body : {};
   const districtName = typeof body.districtName === "string" ? body.districtName : "";
   const aliases = Array.isArray(body.aliases) ? body.aliases.map(String) : [];
   const lexiconTerms = Array.isArray(body.lexiconTerms) ? body.lexiconTerms.map(String) : [];
+  const callerKey = `ip:${extractClientIp(req)}`;
 
   if (!districtName) {
     return sendJson(res, 400, { ok: false, error: "districtName gereklidir." });
@@ -73,7 +86,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     });
   }
 
-  const rateState = getGeminiRateLimitState();
+  const rateState = getGeminiRateLimitState(Date.now(), callerKey);
   if (rateState.rateLimited) {
     return sendJson(res, 200, {
       ok: false,
@@ -158,12 +171,8 @@ Bulduğun güncel olay ve vatandaş gündemlerini aşağıdaki JSON formatında 
     });
   } catch (err) {
     if (isGeminiRateLimitError(err)) {
-      const retryAfterMs = markGeminiRateLimited();
-      console.warn(
-        `[vercel /api/intel/district-grounding] Gemini 429 RESOURCE_EXHAUSTED — ${Math.round(
-          retryAfterMs / 60000
-        )} dk bekleme modu.`
-      );
+      const retryAfterMs = markGeminiRateLimited(PER_CALLER_COOLDOWN_MS, callerKey);
+      logGeminiModelError("/api/intel/district-grounding", GEMINI_MODEL, err);
       return sendJson(res, 200, {
         ok: false,
         fallback: true,
@@ -172,6 +181,7 @@ Bulduğun güncel olay ve vatandaş gündemlerini aşağıdaki JSON formatında 
         reason: "Gemini API kota/hız limiti nedeniyle geçici bekleme modunda.",
       });
     }
+    logGeminiModelError("/api/intel/district-grounding", GEMINI_MODEL, err);
     console.error("[vercel /api/intel/district-grounding] error:", err);
     return sendJson(res, 200, {
       ok: false,
