@@ -1,6 +1,12 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { GoogleGenAI, ThinkingLevel } from "@google/genai";
 import { persistTopicGroundingToSupabase } from "./_supabaseBridge.ts";
+import {
+  evaluateIntelGuards,
+  extractClientIp,
+  logGeminiModelError,
+  resolveGeminiModel,
+} from "./_guard.ts";
 
 type VercelRequest = IncomingMessage & {
   method?: string;
@@ -41,13 +47,18 @@ export function normalizeTopicKey(raw: unknown): TopicGroundingKey {
   return "environment_dams";
 }
 
-const GEMINI_MODEL = process.env.GEMINI_MODEL || "gemini-4-hydrogen";
+const GEMINI_MODEL = resolveGeminiModel();
 
 export const RATE_LIMIT_COOLDOWN_MS = 15 * 60 * 1000;
+// HTTP uçları için IP başına kısa süreli geri çekilme: tek bir çağıranın 429'u
+// artık tüm kullanıcıları 15 dk kilitlemez.
+export const PER_CALLER_COOLDOWN_MS = 60 * 1000;
 const TOPIC_RESULT_CACHE_TTL_MS = 30 * 60 * 1000;
 const DEFAULT_GROUNDING_SPACING_MS = 450;
+const DEFAULT_CALLER_KEY = "__default__";
 
-let geminiQuotaCooldownUntil = 0;
+// Gemini 429 kotası artık çağıran anahtarına (IP) göre izole edilir.
+const geminiQuotaCooldownByKey = new Map<string, number>();
 let lastGroundedCallEndedAt = 0;
 let groundingQueueTail: Promise<void> = Promise.resolve();
 const topicResultCache = new Map<TopicGroundingKey, { expiresAt: number; payload: Record<string, unknown> }>();
@@ -73,29 +84,37 @@ export function isGeminiRateLimitError(err: unknown): boolean {
   );
 }
 
-export function getGeminiRateLimitState(now = Date.now()): {
+export function getGeminiRateLimitState(
+  now = Date.now(),
+  callerKey: string = DEFAULT_CALLER_KEY
+): {
   rateLimited: boolean;
   retryAfterMs: number;
   cooldownUntil: number;
 } {
-  const retryAfterMs = Math.max(0, geminiQuotaCooldownUntil - now);
+  const cooldownUntil = geminiQuotaCooldownByKey.get(callerKey) ?? 0;
+  const retryAfterMs = Math.max(0, cooldownUntil - now);
   return {
     rateLimited: retryAfterMs > 0,
     retryAfterMs,
-    cooldownUntil: geminiQuotaCooldownUntil,
+    cooldownUntil,
   };
 }
 
-export function markGeminiRateLimited(cooldownMs = RATE_LIMIT_COOLDOWN_MS): number {
+export function markGeminiRateLimited(
+  cooldownMs = RATE_LIMIT_COOLDOWN_MS,
+  callerKey: string = DEFAULT_CALLER_KEY
+): number {
   const nextUntil = Date.now() + Math.max(60_000, cooldownMs);
-  if (nextUntil > geminiQuotaCooldownUntil) {
-    geminiQuotaCooldownUntil = nextUntil;
+  const current = geminiQuotaCooldownByKey.get(callerKey) ?? 0;
+  if (nextUntil > current) {
+    geminiQuotaCooldownByKey.set(callerKey, nextUntil);
   }
-  return Math.max(0, geminiQuotaCooldownUntil - Date.now());
+  return Math.max(0, (geminiQuotaCooldownByKey.get(callerKey) ?? 0) - Date.now());
 }
 
 export function resetTopicGroundingRuntimeState() {
-  geminiQuotaCooldownUntil = 0;
+  geminiQuotaCooldownByKey.clear();
   lastGroundedCallEndedAt = 0;
   groundingQueueTail = Promise.resolve();
   topicResultCache.clear();
@@ -464,6 +483,8 @@ export interface ExecuteTopicGroundingDeps {
     }>;
   }>;
   spacingMs?: number;
+  /** 429 kota izolasyonu için çağıran anahtarı (ör. `ip:1.2.3.4`). */
+  callerKey?: string;
 }
 
 export async function executeTopicGrounding(
@@ -486,7 +507,8 @@ export async function executeTopicGrounding(
     return cached.payload;
   }
 
-  const limitState = getGeminiRateLimitState();
+  const callerKey = deps?.callerKey ?? DEFAULT_CALLER_KEY;
+  const limitState = getGeminiRateLimitState(Date.now(), callerKey);
   if (limitState.rateLimited) {
     return buildRateLimitedPayload(topic, limitState.retryAfterMs);
   }
@@ -503,7 +525,7 @@ export async function executeTopicGrounding(
       return queuedCached.payload;
     }
 
-    const queuedLimit = getGeminiRateLimitState();
+    const queuedLimit = getGeminiRateLimitState(Date.now(), callerKey);
     if (queuedLimit.rateLimited) {
       return buildRateLimitedPayload(topic, queuedLimit.retryAfterMs);
     }
@@ -568,17 +590,19 @@ async function runTopicGroundingCall(
     }
   } catch (err) {
     if (isGeminiRateLimitError(err)) {
-      const wasAlreadyLimited = getGeminiRateLimitState().rateLimited;
-      const retryAfterMs = markGeminiRateLimited(RATE_LIMIT_COOLDOWN_MS);
+      const callerKey = deps?.callerKey ?? DEFAULT_CALLER_KEY;
+      const wasAlreadyLimited = getGeminiRateLimitState(Date.now(), callerKey).rateLimited;
+      const retryAfterMs = markGeminiRateLimited(RATE_LIMIT_COOLDOWN_MS, callerKey);
       if (!wasAlreadyLimited) {
         console.warn(
           `[/api/intel/topic-grounding] Gemini 429 RESOURCE_EXHAUSTED — ${Math.round(
             retryAfterMs / 60000
-          )} dk bekleme modu aktif (konu: ${topic}).`
+          )} dk bekleme modu aktif (konu: ${topic}, çağıran: ${callerKey}).`
         );
       }
       return buildRateLimitedPayload(topic, retryAfterMs);
     }
+    logGeminiModelError("/api/intel/topic-grounding", GEMINI_MODEL, err);
     throw err;
   }
 
@@ -994,11 +1018,17 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     return sendJson(res, 405, { ok: false, error: "Method Not Allowed" });
   }
 
+  const guard = evaluateIntelGuards(req, { route: "topic-grounding" });
+  if (guard) {
+    return sendJson(res, guard.status, guard.body);
+  }
+
   const body = req.body && typeof req.body === "object" ? req.body : {};
-  const apiKey = process.env.GEMINI_API_KEY || process.env.VITE_GEMINI_API_KEY || "";
+  const apiKey = process.env.GEMINI_API_KEY || "";
+  const callerKey = `ip:${extractClientIp(req)}`;
 
   try {
-    const payload = await executeTopicGrounding(body.topic, apiKey);
+    const payload = await executeTopicGrounding(body.topic, apiKey, { callerKey });
     if (payload && typeof payload === "object" && "ok" in payload && payload.ok === true) {
       const normalizedTopic = normalizeTopicKey(body.topic);
       await persistTopicGroundingToSupabase(
@@ -1009,14 +1039,11 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     return sendJson(res, 200, payload);
   } catch (err) {
     if (isGeminiRateLimitError(err)) {
-      const retryAfterMs = markGeminiRateLimited(RATE_LIMIT_COOLDOWN_MS);
-      console.warn(
-        `[vercel /api/intel/topic-grounding] Gemini 429 RESOURCE_EXHAUSTED — ${Math.round(
-          retryAfterMs / 60000
-        )} dk bekleme modu.`
-      );
+      const retryAfterMs = markGeminiRateLimited(PER_CALLER_COOLDOWN_MS, callerKey);
+      logGeminiModelError("/api/intel/topic-grounding", GEMINI_MODEL, err);
       return sendJson(res, 200, buildRateLimitedPayload(normalizeTopicKey(body.topic), retryAfterMs));
     }
+    logGeminiModelError("/api/intel/topic-grounding", GEMINI_MODEL, err);
     console.error("[vercel /api/intel/topic-grounding] error:", err);
     return sendJson(res, 200, {
       ok: false,

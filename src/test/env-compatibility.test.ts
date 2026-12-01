@@ -6,11 +6,12 @@ describe("Merkezi ENV Yapılandırması (Vite + Vercel + AI Studio)", () => {
     vi.unstubAllEnvs();
   });
 
-  it("VITE_GEMINI_API_KEY yalnızca açıkça frontend ortamına verilirse okunur", () => {
+  it("VITE_GEMINI_API_KEY istemci paketine asla gömülmez (footgun kaldırıldı)", () => {
     vi.stubEnv("VITE_GEMINI_API_KEY", "vite-key-123");
     vi.stubEnv("GEMINI_API_KEY", "ai-studio-key-456");
 
-    expect(ENV.VITE_GEMINI_API_KEY).toBe("vite-key-123");
+    // ENV üzerinde artık böyle bir alan yok; `VITE_` önekli anahtar client JS'e gömülemez.
+    expect((ENV as Record<string, unknown>).VITE_GEMINI_API_KEY).toBeUndefined();
     expect(getGeminiApiKey()).toBe("");
   });
 
@@ -18,7 +19,7 @@ describe("Merkezi ENV Yapılandırması (Vite + Vercel + AI Studio)", () => {
     vi.stubEnv("VITE_GEMINI_API_KEY", "");
     vi.stubEnv("GEMINI_API_KEY", "ai-studio-key-456");
 
-    expect(ENV.VITE_GEMINI_API_KEY).toBe("");
+    expect((ENV as Record<string, unknown>).VITE_GEMINI_API_KEY).toBeUndefined();
     expect(getGeminiApiKey()).toBe("");
   });
 
@@ -63,9 +64,9 @@ describe("Merkezi ENV Yapılandırması (Vite + Vercel + AI Studio)", () => {
     vi.stubEnv("TOMTOM_API_KEY", "");
 
     const warnings = validateEnvAndWarn();
-    expect(warnings.length).toBe(3);
+    expect(warnings.length).toBe(2);
     expect(ENV.VITE_SUPABASE_URL).toBe("");
-    expect(ENV.VITE_GEMINI_API_KEY).toBe("");
+    expect((ENV as Record<string, unknown>).VITE_GEMINI_API_KEY).toBeUndefined();
     expect(ENV.VITE_TOMTOM_API_KEY).toBe("");
   });
 

@@ -41,7 +41,7 @@ export {
   resolveEmailProvider,
 };
 
-export const AGENT_MODEL = "gemini-4-hydrogen";
+export const AGENT_MODEL = "gemini-3.5-flash-lite";
 export const AGENT_SOURCE = "autonomous-intel-agent";
 export const MONTHLY_FREE_GROUNDING_QUOTA = 1500;
 
@@ -51,6 +51,40 @@ export const SUMMARY_VISIBLE_ALERT_LIMIT = 6;
 // İlçeye çözülemeyen (il düzeyi) uyarıların kapsam yedeği: bölgesel grupların dışındaki genel
 // Muğla uyarıları da özetten dışlanmaz.
 export const DEFAULT_PROVINCE_FALLBACK_NAME = "Muğla";
+
+// Sessiz model arızasını önleme: yanlış GEMINI_MODEL (ör. uydurma "gemini-4-hydrogen")
+// 400/404 üretir ve grounding boş döner. Bu yardımcılar model kaynaklı hataları açıkça raporlar.
+export const MODEL_ERROR_STATUS = new Set([400, 404, 429]);
+
+export function readGeminiErrorStatus(err) {
+  if (!err) return 0;
+  if (typeof err === "object") {
+    const direct = Number(err.status ?? err.statusCode ?? err.code);
+    if (Number.isFinite(direct) && direct > 0) return direct;
+    const nested = err.error;
+    if (nested && typeof nested === "object") {
+      const nestedStatus = Number(nested.code ?? nested.status);
+      if (Number.isFinite(nestedStatus) && nestedStatus > 0) return nestedStatus;
+    }
+  }
+  const msg = err instanceof Error ? err.message : String(err);
+  const match = msg.match(/\b(400|404|429)\b/);
+  return match ? Number(match[1]) : 0;
+}
+
+export function reportGeminiModelFailure(context, model, status, message) {
+  const normalized = Number(status) || 0;
+  if (!MODEL_ERROR_STATUS.has(normalized)) return;
+  const detail = String(message || "").replace(/\s+/g, " ").slice(0, 300);
+  if (normalized === 429) {
+    console.warn(`[${context}] Gemini 429 (kota/hız limiti) — model="${model}": ${detail}`);
+    return;
+  }
+  console.error(
+    `[${context}] Gemini model hatası HTTP ${normalized} — model="${model}" geçersiz/tanınmayan olabilir ` +
+      `(beklenen "${AGENT_MODEL}"): ${detail}`
+  );
+}
 
 const INVISIBLE_ENV_CHARS_RE = /[\r\n\t\u200B-\u200D\uFEFF]+/g;
 const EDGE_QUOTES_AND_SPACE_RE =
@@ -1653,7 +1687,13 @@ export async function callGeminiSearchGrounding({
           };
         } catch (err) {
           lastSdkErr = err;
-          if (isRateLimitMessage(err) || attempt === 2) break;
+          const status = readGeminiErrorStatus(err);
+          const modelFault = status === 400 || status === 404;
+          if (MODEL_ERROR_STATUS.has(status)) {
+            reportGeminiModelFailure("[1. Ajan] [Gemini SDK]", model, status, err?.message || err);
+          }
+          // 400/404 model hatası: tekrar denemenin anlamı yok, hemen çık.
+          if (modelFault || isRateLimitMessage(err) || attempt === 2) break;
           const delay = retryDelayMs * (attempt + 1);
           console.warn(
             `[1. Ajan] [Gemini SDK] Geçici hata (deneme ${attempt + 1}/3): ${err?.message || err} — ${delay}ms sonra tekrar deneniyor...`
@@ -1694,6 +1734,7 @@ export async function callGeminiSearchGrounding({
 
   if (!res.ok) {
     const errMsg = await parseErrorBody(res);
+    reportGeminiModelFailure("[1. Ajan] [Gemini REST]", model, res.status, errMsg);
     const err = new Error(`Gemini API hatası: ${errMsg}`);
     err.status = res.status;
     throw err;
