@@ -124,13 +124,13 @@ describe("Newsletter daily delivery — dark/emerald HTML rendering hygiene & pe
         {
           isim: "Seddar YAVUZ",
           unvan: "Muğla Valisi",
-          status: "archived",
+          status: "active",
           updated_at: "2026-11-30T00:00:00Z",
         },
         {
           isim: "Dr. İdris Akbıyık",
           unvan: "Muğla Valisi",
-          status: "active",
+          status: "archived",
           updated_at: "2026-11-29T10:00:00Z",
         },
         {
@@ -175,9 +175,9 @@ describe("Newsletter daily delivery — dark/emerald HTML rendering hygiene & pe
     expect(result.html).toContain("Fethiye");
     expect(result.html).toContain("Marmaris");
 
-    // Active governor verified, stale Seddar YAVUZ excluded
-    expect(result.html).toContain("Dr. İdris Akbıyık");
-    expect(result.html).not.toContain("Seddar YAVUZ");
+    // Active governor verified (Seddar Yavuz), stale İdris Akbıyık excluded
+    expect(result.html).toContain("Seddar YAVUZ");
+    expect(result.html).not.toContain("İdris Akbıyık");
 
     // No mid-word truncation before ellipsis (if truncated, ends cleanly on a full word/sentence)
     expect(result.html).not.toMatch(/[a-zçğıöşü]{1,2}…/i);

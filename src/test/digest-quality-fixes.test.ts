@@ -90,7 +90,7 @@ describe("Bug 1 — Günün Özeti, Güncel Uyarılar ile tutarlıdır (çelişk
           type: "traffic",
           severity: "high",
           title: "Trafik: Marmaris",
-          body: "Marmaris yoğunluğu %74",
+          body: "Marmaris yoğunluğu %92",
           source: "TomTom",
           created_at: "2026-12-01T05:50:00Z",
         },
@@ -101,7 +101,7 @@ describe("Bug 1 — Günün Özeti, Güncel Uyarılar ile tutarlıdır (çelişk
     const daily = dailySummaryOf(payloads);
     expect(daily).not.toContain("Bugün için acil uyarı bulunmuyor");
     expect(daily).toMatch(/Güncel Uyarılar: 1 aktif uyarı/);
-    expect(daily).toContain("Marmaris'te trafik yoğunluğu %74");
+    expect(daily).toContain("Marmaris'te trafik yoğunluğu %92");
   });
 
   it("hiç uyarı yoksa 'acil uyarı bulunmuyor' cümlesi meşrudur", () => {
@@ -161,7 +161,7 @@ describe("Bug 1 — Günün Özeti, Güncel Uyarılar ile tutarlıdır (çelişk
         type: "traffic",
         severity: "high",
         title: "Trafik: Marmaris",
-        body: "Marmaris yoğunluğu %74",
+        body: "Marmaris yoğunluğu %92",
         source: "TomTom",
         created_at: "2026-12-01T05:50:00Z",
       },
@@ -169,7 +169,7 @@ describe("Bug 1 — Günün Özeti, Güncel Uyarılar ile tutarlıdır (çelişk
         type: "traffic",
         severity: "medium",
         title: "Trafik anomali: Marmaris",
-        body: "Marmaris yoğunluğu %72",
+        body: "Marmaris yoğunluğu %88",
         source: "TomTom",
         created_at: "2026-12-01T05:55:00Z",
       },
@@ -210,7 +210,7 @@ describe("Bug 2 — Trafik + Trafik anomali tekilleştirme ve çift önek temizl
           type: "traffic",
           severity: "high",
           title: "Trafik: Marmaris",
-          body: "Marmaris yoğunluğu %74",
+          body: "Marmaris yoğunluğu %92",
           district: "Marmaris",
           created_at: "2026-12-01T05:50:00Z",
         },
@@ -218,7 +218,7 @@ describe("Bug 2 — Trafik + Trafik anomali tekilleştirme ve çift önek temizl
           type: "traffic",
           severity: "medium",
           title: "Trafik anomali: Marmaris",
-          body: "Marmaris yoğunluğu %72",
+          body: "Marmaris yoğunluğu %88",
           district: "Marmaris",
           created_at: "2026-12-01T05:55:00Z",
         },
@@ -227,8 +227,8 @@ describe("Bug 2 — Trafik + Trafik anomali tekilleştirme ve çift önek temizl
     );
 
     expect(items).toHaveLength(1);
-    expect(items[0].headline).toBe("Marmaris'te trafik yoğunluğu %74");
-    expect(items[0].headline).not.toContain("%72");
+    expect(items[0].headline).toBe("Marmaris'te trafik yoğunluğu %92");
+    expect(items[0].headline).not.toContain("%88");
     expect(items[0].headline).not.toContain("Trafik:");
   });
 
@@ -304,7 +304,7 @@ describe("Bug 3 — Yapışık emoji temizliği, başlık/gövde ayrımı ve kel
           type: "traffic",
           severity: "high",
           title: "🟥 Trafik: Marmaris",
-          body: "Marmaris yoğunluğu %74",
+          body: "Marmaris yoğunluğu %92",
           district: "Marmaris",
           source: "TomTom",
           created_at: "2026-12-01T05:00:00Z",
@@ -316,7 +316,7 @@ describe("Bug 3 — Yapışık emoji temizliği, başlık/gövde ayrımı ve kel
     });
 
     expect(html).not.toContain("🟥");
-    expect(html).toContain("Marmaris'te trafik yoğunluğu %74");
+    expect(html).toContain("Marmaris'te trafik yoğunluğu %92");
   });
 
   it("hiçbir başlık kelime ortasından kesilmez (… öncesi tam kelime)", () => {
@@ -356,7 +356,7 @@ describe("Bug 3 — Yapışık emoji temizliği, başlık/gövde ayrımı ve kel
 describe("Bug 4 — Protokol bölümünde sayım jargonu kaldırıldı", () => {
   const protocolMembers = [
     {
-      isim: "Dr. İdris Akbıyık",
+      isim: "Seddar Yavuz",
       unvan: "Muğla Valisi",
       status: "active",
       updated_at: "2026-11-30T00:00:00Z",
@@ -380,7 +380,7 @@ describe("Bug 4 — Protokol bölümünde sayım jargonu kaldırıldı", () => {
     });
 
     expect(html).toContain("🏛️ Muğla Protokol İzleme");
-    expect(html).toContain("Dr. İdris Akbıyık");
+    expect(html).toContain("Seddar Yavuz");
     expect(html).not.toContain("İzlenen aktif protokol kaydı");
     expect(html).not.toMatch(/aktif protokol kaydı/i);
   });

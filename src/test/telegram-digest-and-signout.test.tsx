@@ -134,14 +134,14 @@ describe("Telegram Günlük Bülten API (api/telegram/send-digest.ts)", () => {
       aiSummaries: [{ type: "daily", summary: "Muğla geneli <sakin> & istikrarlı seyrediyor." }],
       alerts: [{ severity: "high", title: "Bodrum <Su> Kesintisi", body: "Bakım çalışması & hat yenileme." }],
       monitorData: [{ category: "cevre", district_name: "Menteşe", content: "Hava kalitesi 42 AQI" }],
-      protocolMembers: [{ isim: "Dr. İdris Akbıyık", unvan: "Muğla Valisi" }],
+      protocolMembers: [{ isim: "Seddar Yavuz", unvan: "Muğla Valisi" }],
       siteUrl: "https://muglamonitor.example.com",
     });
 
     expect(html).not.toContain("<sakin>");
     expect(html).toContain("&lt;sakin&gt; &amp; istikrarlı");
     expect(html).toContain("Bodrum &lt;Su&gt; Kesintisi");
-    expect(html).toContain("Dr. İdris Akbıyık");
+    expect(html).toContain("Seddar Yavuz");
     expect(html).toContain("https://muglamonitor.example.com");
   });
 
@@ -175,7 +175,7 @@ describe("Telegram Günlük Bülten API (api/telegram/send-digest.ts)", () => {
       }
       if (url.includes("/rest/v1/protocol_members")) {
         return makeJsonResponse([
-          { isim: "Dr. İdris Akbıyık", unvan: "Muğla Valisi" },
+          { isim: "Seddar Yavuz", unvan: "Muğla Valisi" },
         ]);
       }
       if (url.includes("/rest/v1/ai_summaries")) {
@@ -350,7 +350,19 @@ describe("Telegram Günlük Bülten API (api/telegram/send-digest.ts)", () => {
           content: JSON.stringify({
             tabKey: "ekonomi",
             summary: "Toplam yerel yönetim bütçesi 44.8 Milyar ₺ (2026); 0 güncel ekonomi/ihale sinyali işlendi.",
-            metrics: { combinedTotalBillionTry: 44.8, budgetYear: 2026, socialMentions: 0 },
+            metrics: {
+              combinedTotalBillionTry: 44.8,
+              budgetYear: 2026,
+              socialMentions: 0,
+              economyUpdates: {
+                items: [
+                  {
+                    title: "Muğla Büyükşehir 2026 yatırım programı açıklandı",
+                    amountLabel: "14.2 Milyar ₺",
+                  },
+                ],
+              },
+            },
           }),
         },
         {
@@ -391,8 +403,9 @@ describe("Telegram Günlük Bülten API (api/telegram/send-digest.ts)", () => {
     expect(html).not.toContain("DİYAGRAM");
     expect(html).not.toContain("Turizm");
     expect(html).not.toContain("Ulaşım");
-    // Anlamlı vatandaş metrikleri korunmalı
-    expect(html).toContain("Yerel yönetim bütçesi 44.8 Milyar ₺ (2026)");
+    // Statik, her gün tekrarlayan bütçe satırı YASAK; yalnızca bu turun gerçekten yeni gelişmesi gösterilir
+    expect(html).not.toContain("Yerel yönetim bütçesi 44.8 Milyar ₺ (2026)");
+    expect(html).toContain("Muğla Büyükşehir 2026 yatırım programı açıklandı");
     expect(html).toContain("Baraj doluluğu ort. %54.2 (3/8 baraj)");
   });
 
@@ -405,9 +418,10 @@ describe("Telegram Günlük Bülten API (api/telegram/send-digest.ts)", () => {
       { isim: "Ahmet Aras", unvan: "Muğla Büyükşehir Belediye Başkanı", is_active: true },
     ]);
 
-    expect(resolved.governor?.isim).toBe("Dr. İdris Akbıyık");
+    expect(resolved.governor?.isim).toBe("Seddar YAVUZ");
     expect(resolved.mayor?.isim).toBe("Ahmet Aras");
-    expect(resolved.activeMembers.some((m) => /seddar/i.test(String(m.isim)))).toBe(false);
+    // Eski/yanlış "İdris Akbıyık" kaydı aktif üye listesine girmemeli
+    expect(resolved.activeMembers.some((m) => /akbiyik/i.test(String(m.isim)))).toBe(false);
 
     // Yalnızca stale "Seddar YAVUZ" kaydı gelse bile bültende asla görünmemeli, Dr. İdris Akbıyık gösterilmeli
     const agentHtml = buildAgentTelegramDigestHtml({
@@ -424,9 +438,9 @@ describe("Telegram Günlük Bülten API (api/telegram/send-digest.ts)", () => {
       ],
     });
 
-    expect(agentHtml).not.toMatch(/Seddar\s+Yavuz/i);
+    expect(agentHtml).toMatch(/Seddar\s+Yavuz/i);
+    expect(agentHtml).not.toMatch(/Akbıyık/i);
     expect(agentHtml).not.toContain("##");
-    expect(agentHtml).toContain("Dr. İdris Akbıyık");
     expect(agentHtml).toContain("Ahmet Aras");
   });
 });

@@ -1,3 +1,6 @@
+# Muğla Monitör v2 — robots.txt
+# https://muglamonitor.vercel.app/
+
 User-agent: Googlebot
 Allow: /
 
@@ -10,5 +13,32 @@ Allow: /
 User-agent: facebookexternalhit
 Allow: /
 
+# AI / LLM crawler erişimi (GEO — Generative Engine Optimization)
+User-agent: GPTBot
+Allow: /
+
+User-agent: OAI-SearchBot
+Allow: /
+
+User-agent: ChatGPT-User
+Allow: /
+
+User-agent: ClaudeBot
+Allow: /
+
+User-agent: Claude-Web
+Allow: /
+
+User-agent: PerplexityBot
+Allow: /
+
+User-agent: Google-Extended
+Allow: /
+
+User-agent: Applebot-Extended
+Allow: /
+
 User-agent: *
 Allow: /
+
+Sitemap: https://muglamonitor.vercel.app/sitemap.xml
