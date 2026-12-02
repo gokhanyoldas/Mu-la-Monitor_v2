@@ -20,6 +20,7 @@ import {
   escapeTelegramHtml,
   extractCitizenMonitorItems,
   extractStructuredAlerts,
+  filterCitizenProtocolMembers,
   filterRowsByFreshness,
   formatMarkdownToTelegramHtml,
   formatTurkishDateHeader,
@@ -263,6 +264,7 @@ export function buildNewsletterEmailContent({
 
   const monitorItems = extractCitizenMonitorItems(freshMonitorData, 6);
   const { activeMembers, governor, mayor } = resolveActiveMuglaProtocol(protocolMembers);
+  const citizenProtocolMembers = filterCitizenProtocolMembers(protocolMembers);
 
   const scopeLabel = hasSelectedDistricts
     ? `Öncelikli İlçeler: ${selectedDistricts.join(" · ")} (Tam Muğla Bülteni)`
@@ -417,12 +419,18 @@ export function buildNewsletterEmailContent({
         </tr>`
       : "";
 
-  // Muğla Protokol İzleme bölümü
-  const hasProtocol = activeMembers.length > 0 || Boolean(governor) || Boolean(mayor);
-  const activeProtocolCount = Math.max(
-    activeMembers.length,
-    (governor ? 1 : 0) + (mayor ? 1 : 0)
-  );
+  // Muğla Protokol İzleme bölümü - hem senior roller hem de fallback Vali/Büyükşehir Belediye Başkanı
+  // citizenProtocolMembers'dan zaten olanları al, yoksa governor/mayor fallback ekle
+  const protocolMembersForDisplay = [...citizenProtocolMembers];
+  if (governor && !protocolMembersForDisplay.some(m => (m.unvan || m.title || "").includes("Vali"))) {
+    protocolMembersForDisplay.unshift({ unvan: governor.unvan, isim: governor.isim });
+  }
+  if (mayor && !protocolMembersForDisplay.some(m => (m.unvan || m.title || "").includes("Büyükşehir Belediye Başkanı"))) {
+    protocolMembersForDisplay.push({ unvan: mayor.unvan, isim: mayor.isim });
+  }
+
+  const hasProtocol = protocolMembersForDisplay.length > 0;
+  const activeProtocolCount = protocolMembersForDisplay.length;
   const protocolSection = hasProtocol
     ? `
       <tr>
@@ -433,16 +441,16 @@ export function buildNewsletterEmailContent({
           <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background:#111b29;border:1px solid #1e293b;border-radius:8px;">
             <tr>
               <td style="padding:12px 14px;font-size:13px;line-height:1.65;color:#cbd5e1;">
-                ${
-                  governor
-                    ? `<div>${escapeTelegramHtml(governor.unvan)}: <strong style="color:#f8fafc;">${escapeTelegramHtml(governor.isim)}</strong></div>`
-                    : ""
-                }
-                ${
-                  mayor
-                    ? `<div>${escapeTelegramHtml(mayor.unvan)}: <strong style="color:#f8fafc;">${escapeTelegramHtml(mayor.isim)}</strong></div>`
-                    : ""
-                }
+                ${protocolMembersForDisplay
+                  .map(
+                    (member) =>
+                      `<div>${escapeTelegramHtml(
+                        member.unvan || member.title || ""
+                      )}: <strong style="color:#f8fafc;">${escapeTelegramHtml(
+                        member.isim || member.name || ""
+                      )}</strong></div>`
+                  )
+                  .join("")}
               </td>
             </tr>
           </table>
