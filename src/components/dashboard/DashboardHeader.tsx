@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef } from "react";
 import { useNavigate } from "react-router-dom";
 import { DISTRICTS, getDistrictBySlug } from "@/data/districts";
-import { MapPin, ChevronDown, ExternalLink, Send } from "lucide-react";
+import { MapPin, ChevronDown, Send } from "lucide-react";
 import { AlertPanel } from "./AlertPanel";
 import { AccessibilityToolbar } from "./AccessibilityToolbar";
 import { AccountMenu } from "./AccountMenu";
@@ -260,48 +260,24 @@ export const DashboardHeader = ({
                 {DISTRICTS.map((d) => {
                   const isSelected = activeDistrictObj?.slug === d.slug;
                   return (
-                    <div
+                    <button
                       key={d.slug}
-                      className={`flex items-center justify-between transition-colors ${
+                      type="button"
+                      role="menuitem"
+                      data-testid={`district-option-${d.slug}`}
+                      onClick={() => {
+                        navigate(`/ilce/${d.slug}`);
+                        setDistrictOpen(false);
+                      }}
+                      className={`w-full flex items-center justify-between gap-2 px-3 py-1.5 text-[10px] font-mono text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary ${
                         isSelected ? "bg-primary/15 text-primary" : "hover:bg-muted/40"
                       }`}
                     >
-                      <button
-                        type="button"
-                        role="menuitem"
-                        data-testid={`district-option-${d.slug}`}
-                        onClick={() => {
-                          if (onDistrictChange) {
-                            onDistrictChange(d.slug);
-                          } else {
-                            navigate(`/ilce/${d.slug}`);
-                          }
-                          setDistrictOpen(false);
-                        }}
-                        className="flex-1 flex items-center gap-1.5 px-3 py-1.5 text-[10px] font-mono text-foreground text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary"
-                      >
+                      <span className="flex items-center gap-1.5">
                         <span aria-hidden="true">{d.emoji}</span>
                         <span className={isSelected ? "font-bold text-primary" : ""}>{d.name}</span>
-                      </button>
-                      {onDistrictChange && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            navigate(`/ilce/${d.slug}`);
-                            setDistrictOpen(false);
-                          }}
-                          aria-label={
-                            lang === "en"
-                              ? `Open ${d.name} detail page`
-                              : `${d.name} detay sayfasını aç`
-                          }
-                          title={lang === "en" ? `${d.name} detail page` : `${d.name} detay sayfası`}
-                          className="p-1.5 text-muted-foreground hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary"
-                        >
-                          <ExternalLink size={10} aria-hidden="true" />
-                        </button>
-                      )}
-                    </div>
+                      </span>
+                    </button>
                   );
                 })}
               </div>
