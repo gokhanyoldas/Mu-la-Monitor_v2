@@ -1,7 +1,8 @@
 import { useState, useEffect, useCallback, useRef } from "react";
-import { useToast } from "@/hooks/use-toast";
 import { supabase } from "@/integrations/supabase/client";
 import { buildTrafficAlertDedupeKey, extractAlertDistrict } from "@/utils/trafficVerification";
+import { useMonitorStore, selectCitizenAlerts } from "@/store/useMonitorStore";
+import { localizeUsgsLocation, localizeEarthquakeTitle } from "@/utils/usgsLocalization";
 
 export interface AlertRule {
   id: string;
@@ -39,12 +40,20 @@ export function useAlertSystem() {
   const [activeAlerts, setActiveAlerts] = useState<ActiveAlert[]>([]);
   const [lastCheck, setLastCheck] = useState<number>(0);
   const shownAlertKeysRef = useRef<Set<string>>(new Set());
-  const { toast } = useToast();
+  const { addCitizenAlert } = useMonitorStore(selectCitizenAlerts);
 
   // Save rules to localStorage
   useEffect(() => {
     localStorage.setItem("mugla-alert-rules", JSON.stringify(rules));
   }, [rules]);
+
+  const humanizeEarthquakeMessage = useCallback((mag: number, place: string, depthKm?: number): string => {
+    const localized = localizeUsgsLocation(place, depthKm);
+    if (localized && localized !== place) {
+      return `Deprem: M${mag.toFixed(1)} - ${localized}`;
+    }
+    return `Deprem: M${mag.toFixed(1)} - ${place}`;
+  }, []);
 
   const checkAlerts = useCallback(async () => {
     const enabledRules = rules.filter(r => r.enabled);
@@ -87,13 +96,29 @@ export function useAlertSystem() {
             const biggest = recent.sort((a: any, b: any) =>
               (b.properties?.mag ?? 0) - (a.properties?.mag ?? 0)
             )[0];
+            const mag = biggest.properties?.mag ?? 0;
+            const place = biggest.properties?.place ?? "Bilinmeyen konum";
+            const depth = biggest.properties?.depth ?? biggest.geometry?.coordinates?.[2];
+            
+            const humanizedMessage = humanizeEarthquakeMessage(mag, place, depth);
+            const severity = mag >= 5 ? "critical" : "warning";
+            
             newAlerts.push({
               id: `${rule.id}-${Date.now()}`,
               ruleId: rule.id,
-              message: `🔴 Deprem: M${(biggest.properties?.mag ?? 0).toFixed(1)} - ${biggest.properties?.place ?? "Bilinmeyen konum"}`,
-              severity: (biggest.properties?.mag ?? 0) >= 5 ? "critical" : "warning",
+              message: humanizedMessage,
+              severity,
               timestamp: Date.now(),
               dismissed: false,
+            });
+            
+            // Push to Notification Center
+            addCitizenAlert({
+              message: humanizedMessage,
+              severity,
+              timestamp: Date.now(),
+              sourceLabel: "USGS / AFAD",
+              sourceUrl: biggest.properties?.url,
             });
           }
         }
@@ -108,13 +133,25 @@ export function useAlertSystem() {
         if (aqi) {
           for (const rule of aqRules) {
             if (rule.condition === "aqi_gte" && aqi >= rule.threshold) {
+              const aqiLabel = aqi >= 200 ? "TEHLİKELİ" : "SAĞLIKSIZ";
+              const message = `Hava Kalitesi: AQI ${aqi} (${aqiLabel})`;
+              const severity = aqi >= 200 ? "critical" : "warning";
+              
               newAlerts.push({
                 id: `${rule.id}-${Date.now()}`,
                 ruleId: rule.id,
-                message: `🌫️ Hava Kalitesi: AQI ${aqi} (${aqi >= 200 ? "TEHLİKELİ" : "SAĞLIKSIZ"})`,
-                severity: aqi >= 200 ? "critical" : "warning",
+                message,
+                severity,
                 timestamp: Date.now(),
                 dismissed: false,
+              });
+              
+              // Push to Notification Center
+              addCitizenAlert({
+                message,
+                severity,
+                timestamp: Date.now(),
+                sourceLabel: "Open-Meteo / CAMS",
               });
             }
           }
@@ -130,23 +167,45 @@ export function useAlertSystem() {
         if (temp !== undefined) {
           for (const rule of wxRules) {
             if (rule.condition === "temp_gte" && temp >= rule.threshold) {
+              const message = `Yüksek Sıcaklık Uyarısı: ${temp}°C`;
+              const severity = temp >= 45 ? "critical" : "warning";
+              
               newAlerts.push({
                 id: `${rule.id}-${Date.now()}`,
                 ruleId: rule.id,
-                message: `🌡️ Yüksek Sıcaklık: ${temp}°C`,
-                severity: temp >= 45 ? "critical" : "warning",
+                message,
+                severity,
                 timestamp: Date.now(),
                 dismissed: false,
               });
+              
+              // Push to Notification Center
+              addCitizenAlert({
+                message,
+                severity,
+                timestamp: Date.now(),
+                sourceLabel: "Open-Meteo",
+              });
             }
             if (rule.condition === "temp_lte" && temp <= rule.threshold) {
+              const message = `Düşük Sıcaklık Uyarısı: ${temp}°C`;
+              const severity = "warning";
+              
               newAlerts.push({
                 id: `${rule.id}-${Date.now()}`,
                 ruleId: rule.id,
-                message: `❄️ Düşük Sıcaklık: ${temp}°C`,
-                severity: "warning",
+                message,
+                severity,
                 timestamp: Date.now(),
                 dismissed: false,
+              });
+              
+              // Push to Notification Center
+              addCitizenAlert({
+                message,
+                severity,
+                timestamp: Date.now(),
+                sourceLabel: "Open-Meteo",
               });
             }
           }
@@ -156,7 +215,7 @@ export function useAlertSystem() {
       console.error("Alert check failed:", e);
     }
 
-    // Deduplicate by normalized (district + title + sourceUrl) so identical toasts never repeat
+    // Deduplicate by normalized (district + title + sourceUrl) so identical alerts never repeat
     const uniqueNewAlerts: ActiveAlert[] = [];
     const batchKeys = new Set<string>();
     for (const alert of newAlerts) {
@@ -169,15 +228,6 @@ export function useAlertSystem() {
       batchKeys.add(key);
       shownAlertKeysRef.current.add(key);
       uniqueNewAlerts.push(alert);
-    }
-
-    // Show toasts only for deduplicated new alerts
-    for (const alert of uniqueNewAlerts) {
-      toast({
-        title: alert.severity === "critical" ? "⚠️ KRİTİK UYARI" : "⚡ Uyarı",
-        description: alert.message,
-        variant: alert.severity === "critical" ? "destructive" : "default",
-      });
     }
 
     if (uniqueNewAlerts.length > 0) {
@@ -205,7 +255,7 @@ export function useAlertSystem() {
       });
     }
     setLastCheck(Date.now());
-  }, [rules, toast]);
+  }, [rules, addCitizenAlert, humanizeEarthquakeMessage]);
 
   // Auto-check every 5 minutes
   useEffect(() => {

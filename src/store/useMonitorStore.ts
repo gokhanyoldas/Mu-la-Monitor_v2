@@ -155,6 +155,25 @@ export interface MonitorAiSummaryRecord {
   generatedAt: string;
 }
 
+export interface CitizenAlert {
+  id: string;
+  message: string;
+  severity: "info" | "warning" | "critical";
+  timestamp: number;
+  sourceUrl?: string;
+  sourceLabel?: string;
+  dismissed: boolean;
+}
+
+export interface CitizenAlertsSlice {
+  items: CitizenAlert[];
+  unreadCount: number;
+  addCitizenAlert: (alert: Omit<CitizenAlert, "id" | "dismissed">) => void;
+  dismissCitizenAlert: (id: string) => void;
+  clearCitizenAlerts: () => void;
+  markAllRead: () => void;
+}
+
 export interface MonitorStoreState {
   activeDistrict: string | null;
   dams: MonitorDamSlice;
@@ -166,6 +185,7 @@ export interface MonitorStoreState {
   protocolMembers: MonitorProtocolMemberRecord[];
   aiSummaries: Record<string, MonitorAiSummaryRecord>;
   lastSyncedAt: string | null;
+  citizenAlerts: CitizenAlertsSlice;
 
   setActiveDistrict: (slug: string | null) => void;
   setDamsSnapshot: (snapshot: Partial<MonitorDamSlice>) => void;
@@ -197,6 +217,12 @@ export interface MonitorStoreState {
   setDistrictsRegistry: (records: MonitorDistrictRecord[]) => void;
   setProtocolMembers: (records: MonitorProtocolMemberRecord[]) => void;
   upsertAiSummary: (record: MonitorAiSummaryRecord) => void;
+
+  // Citizen Alerts (Notification Center) actions
+  addCitizenAlert: (alert: Omit<CitizenAlert, "id" | "dismissed">) => void;
+  dismissCitizenAlert: (id: string) => void;
+  clearCitizenAlerts: () => void;
+  markAllRead: () => void;
 
   touchLastSynced: (iso?: string) => void;
   resetStore: () => void;
@@ -417,6 +443,15 @@ export function resolveProtocolMembers(
   });
 }
 
+const INITIAL_CITIZEN_ALERTS: CitizenAlertsSlice = {
+  items: [],
+  unreadCount: 0,
+  addCitizenAlert: () => {},
+  dismissCitizenAlert: () => {},
+  clearCitizenAlerts: () => {},
+  markAllRead: () => {},
+};
+
 export const useMonitorStore = create<MonitorStoreState>((set) => ({
   activeDistrict: null,
   dams: INITIAL_DAMS,
@@ -428,6 +463,7 @@ export const useMonitorStore = create<MonitorStoreState>((set) => ({
   protocolMembers: [],
   aiSummaries: {},
   lastSyncedAt: null,
+  citizenAlerts: INITIAL_CITIZEN_ALERTS,
 
   setActiveDistrict: (slug) =>
     set((state) => {
@@ -931,6 +967,56 @@ export const useMonitorStore = create<MonitorStoreState>((set) => ({
       lastSyncedAt: iso || new Date().toISOString(),
     }),
 
+  // Citizen Alerts (Notification Center) actions
+  addCitizenAlert: (alert) =>
+    set((state) => {
+      const newAlert: CitizenAlert = {
+        ...alert,
+        id: `citizen-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`,
+        dismissed: false,
+      };
+      return {
+        citizenAlerts: {
+          ...state.citizenAlerts,
+          items: [newAlert, ...state.citizenAlerts.items].slice(0, 100),
+          unreadCount: state.citizenAlerts.unreadCount + 1,
+        },
+      };
+    }),
+
+  dismissCitizenAlert: (id) =>
+    set((state) => {
+      const item = state.citizenAlerts.items.find((a) => a.id === id);
+      if (!item || item.dismissed) return state;
+      return {
+        citizenAlerts: {
+          ...state.citizenAlerts,
+          items: state.citizenAlerts.items.map((a) =>
+            a.id === id ? { ...a, dismissed: true } : a
+          ),
+          unreadCount: Math.max(0, state.citizenAlerts.unreadCount - 1),
+        },
+      };
+    }),
+
+  clearCitizenAlerts: () =>
+    set((state) => ({
+      citizenAlerts: {
+        ...state.citizenAlerts,
+        items: [],
+        unreadCount: 0,
+      },
+    })),
+
+  markAllRead: () =>
+    set((state) => ({
+      citizenAlerts: {
+        ...state.citizenAlerts,
+        items: state.citizenAlerts.items.map((a) => ({ ...a, dismissed: true })),
+        unreadCount: 0,
+      },
+    })),
+
   resetStore: () =>
     set({
       activeDistrict: null,
@@ -943,6 +1029,7 @@ export const useMonitorStore = create<MonitorStoreState>((set) => ({
       protocolMembers: [],
       aiSummaries: {},
       lastSyncedAt: null,
+      citizenAlerts: INITIAL_CITIZEN_ALERTS,
     }),
 }));
 
@@ -965,3 +1052,6 @@ export const selectDistrictsRegistry = (s: MonitorStoreState) => s.districtsRegi
 export const selectProtocolMembers = (s: MonitorStoreState) => s.protocolMembers;
 export const selectAiSummaries = (s: MonitorStoreState) => s.aiSummaries;
 export const selectLastSyncedAt = (s: MonitorStoreState) => s.lastSyncedAt;
+export const selectCitizenAlerts = (s: MonitorStoreState) => s.citizenAlerts;
+export const selectCitizenAlertsItems = (s: MonitorStoreState) => s.citizenAlerts.items;
+export const selectCitizenAlertsUnreadCount = (s: MonitorStoreState) => s.citizenAlerts.unreadCount;

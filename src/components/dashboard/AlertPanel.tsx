@@ -1,12 +1,12 @@
-import { useAlertSystem } from "@/hooks/useAlertSystem";
+import { useMonitorStore, selectCitizenAlertsItems, selectCitizenAlertsUnreadCount, selectCitizenAlerts } from "@/store/useMonitorStore";
 import { useOptionalUnifiedIntelligence } from "@/contexts/UnifiedIntelligenceContext";
 import { useTranslation } from "@/hooks/useTranslation";
 import { formatRelativeTime } from "@/lib/time-utils";
-import { Bell, BellRing, X, Settings, RefreshCw, Zap } from "lucide-react";
+import { Bell, BellRing, X, Settings, RefreshCw, Zap, ExternalLink } from "lucide-react";
 import { useState, useRef, useEffect } from "react";
 
 export const AlertPanel = () => {
-  const { rules, activeAlerts, lastCheck, dismissAlert, toggleRule, checkNow } = useAlertSystem();
+  const { items: citizenAlerts, unreadCount, dismissCitizenAlert, markAllRead } = useMonitorStore(selectCitizenAlerts);
   const hub = useOptionalUnifiedIntelligence();
   const { lang, t, translate } = useTranslation();
   const isEn = lang === "en";
@@ -34,7 +34,7 @@ export const AlertPanel = () => {
     };
   }, []);
 
-  const totalCount = activeAlerts.length + tabNotifications.length;
+  const totalCount = citizenAlerts.filter((a) => !a.dismissed).length + tabNotifications.length;
   const hasAlerts = totalCount > 0;
 
   const handleToggle = () => {
@@ -52,6 +52,29 @@ export const AlertPanel = () => {
     : hasAlerts
     ? `Bildirim merkezi (${totalCount} aktif bildirim)`
     : "Bildirim merkezi";
+
+  const renderSourceLink = (sourceUrl?: string, sourceLabel?: string) => {
+    if (!sourceUrl) return null;
+    try {
+      const url = new URL(sourceUrl);
+      if (url.protocol !== "http:" && url.protocol !== "https:") return null;
+    } catch {
+      return null;
+    }
+    return (
+      <a
+        href={sourceUrl}
+        target="_blank"
+        rel="noopener noreferrer"
+        className="text-[9px] font-mono text-primary hover:underline ml-1.5 flex items-center gap-0.5"
+        title={sourceLabel ? `Kaynak: ${sourceLabel}` : "Kaynağı gör"}
+        aria-label={sourceLabel ? `Kaynak: ${sourceLabel}` : "Kaynağı gör"}
+      >
+        <ExternalLink size={8} aria-hidden="true" />
+        Kaynağı Gör ↗
+      </a>
+    );
+  };
 
   return (
     <div className="relative" ref={panelRef}>
@@ -90,15 +113,17 @@ export const AlertPanel = () => {
               {isEn ? "ALERT CENTER" : "BİLDİRİM MERKEZİ"}
             </span>
             <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={checkNow}
-                className="p-0.5 rounded text-muted-foreground hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
-                title={isEn ? "Check now" : "Şimdi kontrol et"}
-                aria-label={isEn ? "Check alerts now" : "Uyarıları şimdi kontrol et"}
-              >
-                <RefreshCw size={12} aria-hidden="true" />
-              </button>
+              {unreadCount > 0 && (
+                <button
+                  type="button"
+                  onClick={markAllRead}
+                  className="text-[9px] font-mono px-1.5 py-0.5 rounded bg-primary/15 text-primary border border-primary/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                  title={isEn ? "Mark all as read" : "Tümünü okundu olarak işaretle"}
+                  aria-label={isEn ? "Mark all as read" : "Tümünü okundu olarak işaretle"}
+                >
+                  {isEn ? "Tümünü Okundu" : "Tümünü Okundu"}
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => setShowSettings(!showSettings)}
@@ -126,28 +151,14 @@ export const AlertPanel = () => {
               <span className="text-[10px] font-mono text-muted-foreground mb-2 block">
                 {isEn ? "ALERT RULES" : "UYARI KURALLARI"}
               </span>
-              {rules.map((rule) => (
-                <div key={rule.id} className="flex items-center justify-between py-1">
-                  <span className="text-[10px] font-mono text-foreground/80">{translate(rule.label)}</span>
-                  <button
-                    type="button"
-                    onClick={() => toggleRule(rule.id)}
-                    aria-pressed={rule.enabled}
-                    aria-label={`${translate(rule.label)}: ${rule.enabled ? (isEn ? "ON" : "AÇIK") : isEn ? "OFF" : "KAPALI"}`}
-                    className={`text-[9px] font-mono px-1.5 py-0.5 rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary ${
-                      rule.enabled
-                        ? "bg-success/20 text-success border border-success/30"
-                        : "bg-muted/20 text-muted-foreground border border-border/30"
-                    }`}
-                  >
-                    {rule.enabled ? (isEn ? "ON" : "AÇIK") : isEn ? "OFF" : "KAPALI"}
-                  </button>
-                </div>
-              ))}
+              {/* Alert rules are now managed in useAlertSystem; this panel focuses on Notification Center */}
+              <span className="text-[10px] font-mono text-muted-foreground">
+                {isEn ? "Alert rules are configured in the monitoring settings." : "Uyarı kuralları izleme ayarlarında yapılandırılır."}
+              </span>
             </div>
           )}
 
-          {/* Güncel Şehir Bildirimleri */}
+          {/* Güncel Şehir Bildirimleri (from UnifiedIntelligenceContext) */}
           {tabNotifications.length > 0 && (
             <div className="border-b border-border/50 bg-amber-500/5 max-h-48 overflow-y-auto">
               <div className="px-3 py-1.5 text-[9px] font-mono font-bold uppercase tracking-wider text-amber-300 border-b border-border/30 flex items-center gap-1">
@@ -187,51 +198,57 @@ export const AlertPanel = () => {
             </div>
           )}
 
-          {/* Alerts List */}
+          {/* Citizen Alerts List (Notification Center) */}
           <div className="max-h-60 overflow-y-auto">
-            {activeAlerts.length === 0 && tabNotifications.length === 0 ? (
+            {citizenAlerts.filter((a) => !a.dismissed).length === 0 && tabNotifications.length === 0 ? (
               <div className="p-4 text-center text-[11px] font-mono text-muted-foreground">
                 <Bell size={20} className="mx-auto mb-2 opacity-30" aria-hidden="true" />
                 {isEn ? "No active alerts" : "Aktif uyarı yok"}
               </div>
             ) : (
-              activeAlerts.map((alert) => (
-                <div
-                  key={alert.id}
-                  className={`p-3 border-b border-border/30 flex items-start gap-2 ${
-                    alert.severity === "critical" ? "bg-destructive/5" : "bg-yellow-500/5"
-                  }`}
-                >
-                  <div className="flex-1">
-                    <p className="text-[11px] font-mono text-foreground/90">{translate(alert.message)}</p>
-                    <p
-                      className="text-[9px] font-mono text-muted-foreground mt-0.5"
-                      title={new Date(alert.timestamp).toLocaleString(dateLocale)}
-                    >
-                      {formatRelativeTime(alert.timestamp, lang)}
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => dismissAlert(alert.id)}
-                    aria-label={isEn ? "Dismiss alert" : "Uyarıyı kapat"}
-                    className="p-0.5 rounded text-muted-foreground hover:text-destructive focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+              citizenAlerts
+                .filter((a) => !a.dismissed)
+                .map((alert) => (
+                  <div
+                    key={alert.id}
+                    className={`p-3 border-b border-border/30 flex items-start gap-2 ${
+                      alert.severity === "critical" ? "bg-destructive/5" : "bg-yellow-500/5"
+                    }`}
                   >
-                    <X size={10} aria-hidden="true" />
-                  </button>
-                </div>
-              ))
+                    <div className="flex-1 min-w-0">
+                      <p className="text-[11px] font-mono text-foreground/90">{translate(alert.message)}</p>
+                      <div className="flex items-center gap-1.5 mt-1 flex-wrap">
+                        <p
+                          className="text-[9px] font-mono text-muted-foreground"
+                          title={new Date(alert.timestamp).toLocaleString(dateLocale)}
+                        >
+                          {formatRelativeTime(alert.timestamp, lang)}
+                        </p>
+                        {alert.sourceLabel && (
+                          <span className="text-[9px] font-mono text-muted-foreground/70">
+                            — {translate(alert.sourceLabel)}
+                          </span>
+                        )}
+                        {renderSourceLink(alert.sourceUrl, alert.sourceLabel)}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => dismissCitizenAlert(alert.id)}
+                      aria-label={isEn ? "Dismiss alert" : "Uyarıyı kapat"}
+                      className="p-0.5 rounded text-muted-foreground hover:text-destructive focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary shrink-0"
+                    >
+                      <X size={10} aria-hidden="true" />
+                    </button>
+                  </div>
+                ))
             )}
           </div>
 
           {/* Footer */}
           <div className="p-2 border-t border-border/50 text-center">
-            <span
-              className="text-[9px] font-mono text-muted-foreground/70"
-              title={lastCheck ? new Date(lastCheck).toLocaleString(dateLocale) : undefined}
-            >
-              {isEn ? "Last check" : "Son kontrol"}:{" "}
-              {lastCheck ? formatRelativeTime(lastCheck, lang) : "—"}
+            <span className="text-[9px] font-mono text-muted-foreground/70">
+              {isEn ? "Notification Center" : "Bildirim Merkezi"} • {unreadCount} {isEn ? "unread" : "okunmamış"}
             </span>
           </div>
         </div>
