@@ -66,6 +66,20 @@ async function waitForUlasimPanel(page: import('@playwright/test').Page) {
   await expect(page.locator('[data-testid="transit-plan-btn"]')).toBeVisible();
 }
 
+/**
+ * Helper: wait for route result after clicking Plan button.
+ * MultimodalRoutePlanner renders either:
+ * - plan.found: route summary (from → to, duration dk, fare ₺) + taxi-estimate-card
+ * - plan.found=false: "Rota bulunamadı." with AlertTriangle
+ */
+async function waitForRouteResult(page: import('@playwright/test').Page) {
+  // Wait for either route summary (taxi estimate card always appears when found)
+  // or "Rota bulunamadı" message
+  await expect(
+    page.locator('[data-testid="taxi-estimate-card"], text=Rota bulunamadı, text=No route found').first()
+  ).toBeVisible({ timeout: 20_000 });
+}
+
 test.describe('Live Smoke Tests', () => {
   // Track JS errors and failed network requests
   test.beforeEach(async ({ page }) => {
@@ -186,13 +200,8 @@ test.describe('Live Smoke Tests', () => {
     // Click Plan button
     await planButton.click();
 
-    // Wait for route result to appear (plan.found === true shows route summary + timeline)
-    // Look for the route summary which appears when plan.found is true
-    await expect(page.locator('[data-testid="transit-plan-btn"]')).toBeVisible(); // button remains
-    // Wait for either route found summary or "no route found" message
-    await expect(
-      page.locator('text=Rota bulunamadı, text=No route found, text=Planla, text=Plan').first()
-    ).toBeVisible({ timeout: 15_000 });
+    // Wait for route result: either taxi-estimate-card (plan.found) or "Rota bulunamadı" (plan.found=false)
+    await waitForRouteResult(page);
 
     // Verify no JS errors during route search
     const errors = (page as any).__smokeErrors ?? [];
@@ -263,14 +272,15 @@ test.describe('Live Smoke Tests', () => {
       const errors = (page as any).__smokeErrors ?? [];
       expect(errors).toHaveLength(0);
 
-      // Verify real visible content in the active panel (not desktop-only selector)
-      // Look for visible text/headings inside the main content area
+      // Verify real visible content in the active tab panel
+      // On mobile, main content is in <main> with single-column grid
+      // Check for visible headings/cards/data-testid within main
       const mainContent = page.locator('main').first();
       await expect(mainContent).toBeVisible();
 
       // Check for at least one visible heading or card text in the active tab
       const hasVisibleContent = await mainContent
-        .locator('h1, h2, h3, [data-testid], .card, .panel, .grid, canvas, svg, table')
+        .locator('h1, h2, h3, [data-testid], .card, .panel, .grid, canvas, svg, table, .space-y-5 > *')
         .first()
         .isVisible({ timeout: 5_000 })
         .catch(() => false);
