@@ -1,32 +1,25 @@
 // RealtimeAlertBanner.tsx
-// Floating critical alert banner — WebSocket-driven, instant push.
+// DISABLED: Floating critical alert banner removed to prevent overlap with header/clock.
+// All verified citizen-facing alerts now route to Notification Center (AlertPanel).
+// This component returns null to disable the floating toast stack entirely.
+// Types and utilities are still exported for existing tests.
 
-import { useEffect, useRef } from "react";
+import { useEffect } from "react";
+import { useTranslation } from "@/hooks/useTranslation";
+import { useRealtimeAlerts } from "@/hooks/useRealtimeAlerts";
 import {
-  AlertTriangle,
-  X,
-  Zap,
-  Flame,
-  Droplets,
-  Radio,
-  ShieldAlert,
-  Car,
-  Leaf,
-} from "lucide-react";
-import {
-  useRealtimeAlerts,
   normalizeAlertType,
   normalizeAlertSeverity,
   type RealtimeAlert,
   type RealtimeAlertType,
 } from "@/hooks/useRealtimeAlerts";
-import { useTranslation } from "@/hooks/useTranslation";
 import { cn } from "@/lib/utils";
 import {
   formatAlertSourceLabel,
   isTrafficVerificationAlertSource,
   sanitizeTrafficAlertBody,
 } from "@/utils/trafficVerification";
+import { AlertTriangle, Flame, Droplets, Radio, Zap, ShieldAlert, Car, Leaf, X } from "lucide-react";
 
 interface AlertTypeMeta {
   icon: React.ComponentType<{ className?: string }>;
@@ -68,7 +61,12 @@ function formatAlertClock(rawTimestamp: unknown): string {
   }
 }
 
-export function AlertCard({ alert, onDismiss }: { alert: RealtimeAlert; onDismiss: (id: string) => void }) {
+export interface AlertCardProps {
+  alert: RealtimeAlert;
+  onDismiss: (id: string) => void;
+}
+
+export function AlertCard({ alert, onDismiss }: AlertCardProps) {
   const { lang } = useTranslation();
   const isEn = lang === "en";
   const config = resolveAlertTypeConfig(alert?.type);
@@ -117,52 +115,7 @@ export function AlertCard({ alert, onDismiss }: { alert: RealtimeAlert; onDismis
 }
 
 export function RealtimeAlertBanner() {
-  const { alerts, isConnected, dismissAlert, criticalCount } = useRealtimeAlerts({
-    minSeverity: "high",
-    onCritical: (alert) => {
-      try {
-        if (typeof Notification !== "undefined" && Notification.permission === "granted") {
-          new Notification(`🚨 ${alert.title}`, { body: alert.body, icon: "/favicon.ico", tag: alert.id });
-        }
-      } catch {
-        /* Bildirim API desteklenmiyorsa sessiz geç */
-      }
-    },
-  });
-
-  const permissionAsked = useRef(false);
-  useEffect(() => {
-    try {
-      if (
-        criticalCount > 0 &&
-        !permissionAsked.current &&
-        typeof Notification !== "undefined" &&
-        Notification.permission === "default"
-      ) {
-        permissionAsked.current = true;
-        void Notification.requestPermission();
-      }
-    } catch {
-      /* Bildirim izni desteklenmiyorsa sessiz geç */
-    }
-  }, [criticalCount]);
-
-  if (alerts.length === 0) return null;
-
-  return (
-    <div className="fixed top-4 right-4 z-50 flex flex-col gap-2 w-80 max-w-[calc(100vw-2rem)]" aria-label="Gerçek zamanlı uyarılar">
-      {!isConnected && (
-        <div className="text-[10px] font-mono text-yellow-400 flex items-center gap-1 justify-end">
-          <span className="w-1.5 h-1.5 rounded-full bg-yellow-400 animate-pulse" />
-          yeniden bağlanıyor…
-        </div>
-      )}
-      {alerts.slice(0, 5).map((alert) => (
-        <AlertCard key={alert.id} alert={alert} onDismiss={dismissAlert} />
-      ))}
-      {alerts.length > 5 && (
-        <p className="text-[10px] font-mono text-center text-muted-foreground">+{alerts.length - 5} daha fazla uyarı</p>
-      )}
-    </div>
-  );
+  // Keep the subscription alive for real-time processing, but don't render floating UI
+  useRealtimeAlerts({ minSeverity: "high" });
+  return null;
 }

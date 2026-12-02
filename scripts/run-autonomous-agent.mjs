@@ -2621,7 +2621,6 @@ export function buildJournalisticDailySummary({
       : `Güncel Uyarılar: Bugün için acil uyarı bulunmuyor.`;
 
   const sections = [
-    `Muğla Monitör ${dateOnly} Günlük Şehir Özeti${districtLabel}:`,
     alertSummaryLine,
     activeIncidentTotal > 0
       ? `Ulaşım & Altyapı: ${
@@ -3243,7 +3242,6 @@ export function buildBridgeTablePayloads({
   // Kritik uyarı bilgisi özetin EN BAŞINA yakın durur; uzun ulaşım/enerji satırları Telegram
   // (680) veya e-posta (760) kırpmasında uyarı özetini asla kesip atamaz.
   const dailySummarySections = [
-    `Muğla Monitör ${dateOnly} Günlük Şehir Özeti (${group.districts.join(", ")} bölgesi):`,
     alertSummaryLine,
     activeIncidentTotal > 0
       ? `Ulaşım & Altyapı: ${
@@ -3286,7 +3284,6 @@ export function buildBridgeTablePayloads({
   const dailySummaryText = keptSummarySections.join(" ");
 
   const pulseSummaryText = [
-    `Muğla Günlük Şehir Özeti (${dateOnly}):`,
     `Öne çıkan ilçeler: ${topDistrictNames}.`,
     visibleAlertTotal > 0
       ? `Güncel uyarı: ${visibleAlertTotal} aktif bildirim — ${alertClauses.join("; ")}.`

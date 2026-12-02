@@ -317,7 +317,7 @@ describe("traffic-teyit — sıkı ilçe + fiziksel trafik doğrulaması, tekill
     expect(containerText).toContain("Canlı Trafik İzleme");
   });
 
-  it("RealtimeAlertBanner ve AlertCard yinelenen trafik bildirimlerini tekilleştirir ve TR/EN temiz kaynak etiketi gösterir", async () => {
+  it("AlertCard gösterir ve TR/EN temiz kaynak etiketi gösterir", async () => {
     mockAlertRows.push(
       {
         id: 301,
@@ -354,17 +354,29 @@ describe("traffic-teyit — sıkı ilçe + fiziksel trafik doğrulaması, tekill
       },
     );
 
-    renderWithProviders(<RealtimeAlertBanner />, "tr");
+    // Convert mock rows to RealtimeAlert and render AlertCard for each
+    const alerts = mockAlertRows.slice(-2).map((row, idx) => toSafeRealtimeAlert(row, String(idx)));
+    
+    renderWithProviders(
+      <div>
+        {alerts.map((alert, i) => (
+          <AlertCard key={i} alert={alert} onDismiss={vi.fn()} />
+        ))}
+      </div>,
+      "tr"
+    );
 
+    // Both alerts should render (deduplication happens at hook level, not component level)
     await waitFor(() => {
-      expect(screen.getAllByRole("alert")).toHaveLength(1);
+      expect(screen.getAllByRole("alert")).toHaveLength(2);
     });
 
-    const bannerAlert = screen.getByRole("alert");
-    expect(bannerAlert.textContent).not.toContain("traffic-teyit");
-    expect(bannerAlert.textContent).not.toContain("TomTom + sosyal kaynak teyidi");
-    expect(bannerAlert.textContent).toContain("Canlı Trafik İzleme");
-    expect(bannerAlert.textContent).toContain("TomTom Canlı Akış");
+    const alertCards = screen.getAllByRole("alert");
+    // Check first alert has proper Turkish source labels
+    expect(alertCards[0].textContent).not.toContain("traffic-teyit");
+    expect(alertCards[0].textContent).not.toContain("TomTom + sosyal kaynak teyidi");
+    expect(alertCards[0].textContent).toContain("Canlı Trafik İzleme");
+    expect(alertCards[0].textContent).toContain("TomTom Canlı Akış");
 
     // EN dil kontrolü
     const enAlert: RealtimeAlert = toSafeRealtimeAlert(mockAlertRows[0], "0");

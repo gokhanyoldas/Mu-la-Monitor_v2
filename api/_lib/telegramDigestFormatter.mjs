@@ -118,6 +118,181 @@ const INACTIVE_STATUS_RE = /^(?:inactive|passive|pasif|eski|archived|arsiv|remov
 // Günlük bültende (Telegram + E-Posta) kabul edilen en fazla veri yaşı.
 export const DIGEST_FRESHNESS_HOURS = 48;
 
+// USGS deprem verisi için Türkçe kompas yönü çevirici
+const USGS_COMPASS_TO_TR = {
+  N: "Kuzey",
+  NNE: "Kuzey-Kuzey Doğu",
+  NE: "Kuzey Doğu",
+  ENE: "Doğu-Kuzey Doğu",
+  E: "Doğu",
+  ESE: "Doğu-Güney Doğu",
+  SE: "Güney Doğu",
+  SSE: "Güney-Güney Doğu",
+  S: "Güney",
+  SSW: "Güney-Güney Batı",
+  SW: "Güney Batı",
+  WSW: "Batı-Güney Batı",
+  W: "Batı",
+  WNW: "Batı-Kuzey Batı",
+  NW: "Kuzey Batı",
+  NNW: "Kuzey-Kuzey Batı",
+};
+
+// Türkçe kompas kısaltmaları (DGD, KD, GB, KB vb.)
+const USGS_COMPASS_ABBR_TR = {
+  N: "K",
+  NNE: "KKD",
+  NE: "KD",
+  ENE: "DKD",
+  E: "D",
+  ESE: "DGD",
+  SE: "GD",
+  SSE: "GGD",
+  S: "G",
+  SSW: "GGB",
+  SW: "GB",
+  WSW: "BGB",
+  W: "B",
+  WNW: "BKB",
+  NW: "KB",
+  NNW: "KKB",
+};
+
+// Ülke kısaltmaları / yaygın bölge adları Türkçeleştirme
+const USGS_REGION_TO_TR = {
+  Greece: "Yunanistan",
+  Turkey: "Türkiye",
+  "Aegean Sea": "Ege Denizi",
+  "Mediterranean Sea": "Akdeniz",
+  "Marmara Sea": "Marmara Denizi",
+  "Black Sea": "Karadeniz",
+  Cyprus: "Kıbrıs",
+  Greek: "Yunan",
+  Turkish: "Türk",
+};
+
+/**
+ * USGS deprem konum metnini vatandaş dostu Türkçeye çevirir.
+ * Örn: "35 km ESE of Archángelos, Greece" -> "Archángelos (Yunanistan) 35 km DGD"
+ * Derinlik (varsa) 1 ondalık basamağa yuvarlanarak eklenir: "45.2 km derinlikte"
+ */
+export function localizeUsgsLocation(rawLocation, depthKm = null) {
+  if (!rawLocation || typeof rawLocation !== "string") return "";
+  const text = rawLocation.trim();
+  if (!text) return "";
+
+  // "X km DIR of Place, Country" kalıbını yakala
+  const match = text.match(
+    /^([\d.,]+)\s*km\s+([A-Z]{1,3})\s+of\s+([^,]+)(?:,\s*(.+))?$/i
+  );
+  if (!match) return text; // Eşleşmezse orijinal metni döndür (güvenli düşüş)
+
+  const [, distRaw, compassRaw, placeRaw, regionRaw] = match;
+  const distance = Number(distRaw.replace(",", "."));
+  const compass = compassRaw.toUpperCase();
+  const place = placeRaw.trim();
+  const region = regionRaw ? regionRaw.trim() : "";
+
+  const compassTr = USGS_COMPASS_TO_TR[compass] || compass;
+  // Türkçe kompas kısaltması (DGD, KD, GB, KB vb.)
+  const compassAbbr = USGS_COMPASS_ABBR_TR[compass] || "";
+
+  const regionTr = region ? USGS_REGION_TO_TR[region] || region : "";
+
+  let result = "";
+  if (place) result += place;
+  if (regionTr) result += ` (${regionTr})`;
+  if (Number.isFinite(distance)) result += ` ${distance} km`;
+  if (compassTr) result += ` ${compassTr}`;
+  if (compassAbbr && compassTr !== compassAbbr) result += ` (${compassAbbr})`;
+
+  // Derinlik bilgisi varsa ekle (1 ondalık basamak)
+  if (depthKm !== null && depthKm !== undefined) {
+    const depth = Number(depthKm);
+    if (Number.isFinite(depth)) {
+      result += `, ${depth.toFixed(1)} km derinlikte`;
+    }
+  }
+
+  return result.trim();
+}
+
+/**
+ * Deprem uyarısı başlığından ham USGS konum metnini ayıklar ve yerelleştirir.
+ * Başlıkta "X km DIR of Place, Country" veya "M X - Place, Country" kalıpları aranır.
+ */
+export function localizeEarthquakeTitle(rawTitle, alert) {
+  if (!rawTitle || typeof rawTitle !== "string") return rawTitle;
+  let title = rawTitle.trim();
+
+  // 1) "35 km ESE of Archángelos, Greece" kalıbı
+  // "Country" kısmında tire veya ek metin olabilir (örn. "Greece - AFAD"), sadece ilk virgül öncesini al
+  const usgsMatch = title.match(
+    /([\d.,]+)\s*km\s+([A-Z]{1,3})\s+of\s+([^,]+)(?:,\s*([^,\-]+))?/i
+  );
+  if (usgsMatch) {
+    const [fullMatch, distRaw, compassRaw, placeRaw, regionRaw] = usgsMatch;
+    const depthKm =
+      alert?.metadata?.depth_km ?? alert?.depthKm ?? alert?.depth ?? null;
+    const localized = localizeUsgsLocation(fullMatch, depthKm);
+    if (localized && localized !== fullMatch) {
+      title = title.replace(fullMatch, localized);
+    }
+  }
+
+  // 2) "M 4.2 - 10 km NE of Datça, Turkey" kalıbı (büyüklük + konum)
+  const magLocMatch = title.match(
+    /\b[Mm]\s*[\d.]+\s*[-–]\s*([\d.,]+\s*km\s+[A-Z]{1,3}\s+of\s+[^,]+(?:,\s*[^,]+)?)/i
+  );
+  if (magLocMatch) {
+    const [, locPart] = magLocMatch;
+    const depthKm =
+      alert?.metadata?.depth_km ?? alert?.depthKm ?? alert?.depth ?? null;
+    const localized = localizeUsgsLocation(locPart, depthKm);
+    if (localized && localized !== locPart) {
+      title = title.replace(locPart, localized);
+    }
+  }
+
+  return title;
+}
+
+/**
+ * Uyarı başlığından ve gövdesinden ham domain uzantılarını (örn. "Aksiyon.com.TR")
+ * temizler ki Telegram/E-posta istemcileri ortadaki noktayı URL olarak auto-link yapmasın.
+ */
+export function stripDomainExtensionsFromTitle(rawTitle) {
+  if (!rawTitle || typeof rawTitle !== "string") return rawTitle;
+  // Yaygın TLD'ler ve alt domain kalıpları: "site.com.tr", "site.org", "site.com" vb.
+  // Kelime içindeki noktaları (örn. "örnek.site.com") yakalar, cümle sonu noktalarını korur.
+  // .co.uk, .gov.tr, .edu.tr gibi iki parçalı TLD'ler de dahil
+  // ÖNEMLİ: Uzun TLD'ler (co.uk, com.tr, net.tr, org.tr, gov.tr, edu.tr) KISA TLD'lerden (com, net, org, co, io, tv, me, vb.) ÖNCE yazılmalı
+  const longTlds = "co\\.uk|com\\.tr|net\\.tr|org\\.tr|gov\\.tr|edu\\.tr";
+  const shortTlds = "com|net|org|tr|gov|edu|io|co|tv|me|info|biz|app|dev|ai";
+  const allTlds = `${longTlds}|${shortTlds}`;
+
+  return rawTitle
+    .replace(
+      new RegExp(`\\b([a-z0-9-]+(?:\\.[a-z0-9-]+){1,4}\\.(?:${allTlds})(?:\\.tr)?)`, "gi"),
+      (match) => {
+        // Domain uzantısını kaldır, sadece site adını bırak
+        return match
+          .replace(new RegExp(`\\.(?:${allTlds})(\\.tr)?$`, "i"), "")
+          .replace(/\.tr$/i, "");
+      }
+    )
+    // "Aksiyon.com.TR" -> "Aksiyon" (büyük/küçük harf duyarsız)
+    .replace(
+      new RegExp(`\\b([A-Za-zÇĞİÖŞÜçğıöşü0-9-]{3,})\\.(?:${shortTlds})\\.tr\\b`, "gi"),
+      "$1"
+    )
+    // "site.com" -> "site" (sadece bilinen TLD'ler için)
+    .replace(
+      new RegExp(`\\b([A-Za-zÇĞİÖŞÜçğıöşü0-9-]{3,})\\.(?:${allTlds})\\b`, "gi"),
+      "$1"
+    );
+}
+
 // Dahili telemetri / kod etiketlerini vatandaş dostu Türkçeye çeviren kural listesi.
 // (Örn. `fire_disaster`, `tourism`, `Spike Scanner`, `baseline ~0.3/sa`, `0 kayıt işlendi`)
 const TELEMETRY_LABEL_RULES = [
@@ -1182,7 +1357,13 @@ export function extractStructuredAlerts(alerts, maxAlerts = 4) {
       typeof alert?.title === "string" ? stripLeadingAlertEmoji(alert.title.trim()) : "";
     const rawBodyCandidate = alert?.description || alert?.summary || alert?.body || alert?.message || "";
     const rawBody = typeof rawBodyCandidate === "string" ? rawBodyCandidate.trim() : "";
-    return { rawTitle, rawBody };
+    // Deprem uyarıları için USGS konum yerelleştirmesi ve domain uzantısı temizliği
+    let cleanTitle = rawTitle;
+    if (isEarthquakeAlert(alert)) {
+      cleanTitle = localizeEarthquakeTitle(rawTitle, alert);
+    }
+    cleanTitle = stripDomainExtensionsFromTitle(cleanTitle);
+    return { rawTitle: cleanTitle, rawBody };
   };
 
   // 1. Geçiş: her ilçe için en güçlü trafik kaydını (en yüksek şiddet, sonra en yüksek
@@ -1406,7 +1587,21 @@ function buildCitizenMetricSummary(catKey, metrics) {
       typeof metrics.provider === "string" && metrics.provider.trim()
         ? metrics.provider.trim()
         : "ADM Elektrik";
-    return `${provider}: ${outages} aktif kesinti`;
+    // Yalnızca etkilenen ilçe/saat bilgisi VERİLEN kesintileri göster.
+    // Ham sayım (örn. "ADM Elektrik: 5 aktif kesinti") bültene eklenmez.
+    const affectedDistricts =
+      Array.isArray(metrics.affectedDistricts) && metrics.affectedDistricts.length > 0
+        ? metrics.affectedDistricts.filter(Boolean).join(", ")
+        : null;
+    const affectedHours =
+      typeof metrics.affectedHours === "string" && metrics.affectedHours.trim()
+        ? metrics.affectedHours.trim()
+        : null;
+    if (!affectedDistricts && !affectedHours) return "";
+    const details = [];
+    if (affectedDistricts) details.push(`ilçeler: ${affectedDistricts}`);
+    if (affectedHours) details.push(`saatler: ${affectedHours}`);
+    return `${provider} — ${details.join("; ")}`;
   }
 
   // `sosyal`, `guvenlik`, `genel` gibi sekmeler yalnızca analitik sayım/duygu ortalaması
@@ -1562,6 +1757,163 @@ function isExactMuglaMayorTitle(rawTitle) {
     return false;
   }
   return norm.includes("buyuksehir belediye baskani");
+}
+
+/**
+ * Vatandaş bülteninde gösterilecek üst düzey kamu görevlisi unvanlarını tanır.
+ * Bu liste, resmi protokol sırasına göre senior rolleri kapsar.
+ * Orta yönetim / şube müdürlüğü / vekil müdür (Müdür V.) gibi içsel atamalar hariç tutulur.
+ * Not: normalizeTurkishForMatch ile eşleştirileceği için hem 'ı' hem 'i' varyantları eklendi.
+ */
+export const SENIOR_PROTOCOL_TITLES = [
+  // Vali ve doğrudan yardımcıları (Vali Yardımcısı hariç - zaten filtrelenir)
+  "vali",
+  "mugla valisi",
+  // Büyükşehir / İlçe Belediye Başkanları
+  "buyuksehir belediye baskani",
+  "belediye baskani",
+  // Kaymakamlar
+  "kaymakam",
+  "kaymakami", // normalize edilmiş form
+  // Yargı ve Güvenlik başrolleri
+  "il emniyet muduru",
+  "il emniyet müdürü",
+  "cumhuriyet bassavcisi",
+  "cumhuriyet başsavcısı",
+  "il jandarma komutani",
+  "il jandarma komutanı",
+  // Akademik başroller
+  "rektor",
+  "universite rektoru",
+  "üniversite rektörü",
+  // Sağlık ve Eğitim il müdürleri
+  "il saglik muduru",
+  "il sağlık müdürü",
+  "il milli egitim muduru",
+  "il milli eğitim müdürü",
+  "il millî eğitim müdürü",
+];
+
+/**
+ * Verilen unvanın vatandaş bültenine uygun bir senior protokol rolü olup olmadığını kontrol eder.
+ * "Müdür V.", "Müdür Vekili", "Müdür Yardımcısı", "Danışman", "Sekreter" vb. orta yönetim
+ * rollerini ve vekil/faile unvanlarını elemek için tasarlanmıştır.
+ * Not: "Şube Müdürü" asıl müdür rolüdür, vekil değildir; filtrelenmez.
+ */
+export function isSeniorProtocolTitle(rawTitle) {
+  if (!rawTitle || typeof rawTitle !== "string") return false;
+  const norm = normalizeTurkishForMatch(rawTitle);
+  if (!norm) return false;
+
+  // Önce eksiksenlik kontrolü: vekil/faile/yardımcı unvanları
+  // "Şube Müdürü" asıl müdürdür, sadece "Şube Müdür V." / "Şube Müdür Vekili" filtrelenir
+  const hasNonSeniorSuffix =
+    /\byardimcisi\b/.test(norm) ||
+    /\bvekili\b/.test(norm) ||
+    /\bdanisman\b/.test(norm) ||
+    /\bsekreter\b/.test(norm) ||
+    /\bmudur\s+v\b/.test(norm) ||
+    /\bmudur\s+v\./.test(norm) ||
+    /\bkaymakam\s+v\b/.test(norm) ||
+    /\bkaymakam\s+v\./.test(norm);
+
+  if (hasNonSeniorSuffix) return false;
+
+  // Senior rollerin tam/prefix eşleşmesi
+  for (const senior of SENIOR_PROTOCOL_TITLES) {
+    if (norm === senior || norm.startsWith(senior + " ") || norm.endsWith(" " + senior) || norm.includes(" " + senior + " ")) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
+/**
+ * Aynı ofis (unvan) için "Müdür"/"Müdür V." ve "Kaymakam"/"Kaymakam V." çiftlerini tekilleştirir.
+ * Eğer aynı ofis için hem asıl hem vekil kayıtı varsa, sadece asıl kaydını tutar.
+ * Bu, vekil/faile gürültüsünün bültende çoğalmaması için tasarlanmıştır.
+ */
+export function deduplicateActingRoles(members) {
+  if (!Array.isArray(members)) return members;
+  const byOffice = new Map();
+
+  for (const member of members) {
+    const rawTitle = String(member?.unvan || member?.title || "").trim();
+    const norm = normalizeTurkishForMatch(rawTitle);
+
+    // Ofis anahtarı: "mudur" veya "kaymakam" içeren unvanlar için temel ofise indir
+    let officeKey = norm;
+    if (norm.includes("mudur")) {
+      // "Bilgi Islem Sube Mudur V." -> "bilgi islem sube mudur"
+      // "Mudur V." -> "mudur"
+      officeKey = norm
+        .replace(/\bmudur\s+v\b/, "mudur")
+        .replace(/\bmudur\s+v\./, "mudur")
+        .replace(/\bmudur\s+vekili/, "mudur")
+        .replace(/\bsube\s+mudur\w*/, "sube mudur")
+        .trim();
+    } else if (norm.includes("kaymakam")) {
+      // "Kaymakam V." -> "kaymakam"
+      // "Kaymakam Vekili" -> "kaymakam"
+      officeKey = norm
+        .replace(/\bkaymakam\s+v\b/, "kaymakam")
+        .replace(/\bkaymakam\s+v\./, "kaymakam")
+        .replace(/\bkaymakam\s+vekili/, "kaymakam")
+        .trim();
+    }
+
+    if (!byOffice.has(officeKey)) {
+      byOffice.set(officeKey, member);
+    } else {
+      // Zaten bu ofis için bir kayıt var; asıl kaydını koru (vekil değil)
+      const existing = byOffice.get(officeKey);
+      const existingNorm = normalizeTurkishForMatch(
+        String(existing?.unvan || existing?.title || "")
+      );
+      const currentIsActing =
+        /mudur\s+v\b/.test(norm) ||
+        /mudur\s+v\./.test(norm) ||
+        /kaymakam\s+v\b/.test(norm) ||
+        /kaymakam\s+v\./.test(norm);
+      const existingIsActing =
+        /mudur\s+v\b/.test(existingNorm) ||
+        /mudur\s+v\./.test(existingNorm) ||
+        /kaymakam\s+v\b/.test(existingNorm) ||
+        /kaymakam\s+v\./.test(existingNorm);
+
+      if (existingIsActing && !currentIsActing) {
+        // Mevcut vekil asıl ile değiştirilir
+        byOffice.set(officeKey, member);
+      }
+      // Aksi halde mevcut kaydı koru
+    }
+  }
+
+  return Array.from(byOffice.values());
+}
+
+/**
+ * Protokol üyelerini vatandaş bültenine uygun senior rollere filtreler ve
+ * vekil/faile (Müdür V.) gürültüsünü temizler.
+ */
+export function filterCitizenProtocolMembers(protocolMembers) {
+  const rawList = Array.isArray(protocolMembers) ? protocolMembers : [];
+  if (rawList.length === 0) return [];
+
+  // 1. Aktif ve geçerli Muğla kayıtlarını al
+  const active = rawList.filter(isProtocolRowActive);
+
+  // 2. Senior rolleri (Vali, Kaymakam, Belediye Başkanı, Emniyet, Başsavcı, Rektör, İl Sağlık/MEB Müdürü)
+  const senior = active.filter((m) =>
+    isSeniorProtocolTitle(m?.unvan || m?.title || "")
+  );
+
+  // 3. Aynı ofis için Müdür / Müdür V. çiftlerini tekilleştir
+  const deduplicated = deduplicateActingRoles(senior);
+
+  // 4. En güncel kayıtları öne al (updated_at / scraped_at / created_at)
+  return deduplicated.sort((a, b) => getRowTimestampMs(b) - getRowTimestampMs(a));
 }
 
 /**
@@ -1806,19 +2158,30 @@ export function buildDailyDigestHtml({
     lines.push("");
   }
 
-  // 4. Muğla Protokol İzleme (aktif Muğla protokol doğrulama koruması)
-  const { activeMembers, governor, mayor } = resolveActiveMuglaProtocol(protocolMembers);
-  if (activeMembers.length > 0 || governor || mayor) {
+  // 4. Muğla Protokol İzleme — sadece vatandaş bültenine uygun senior roller
+  // (Vali, Kaymakam, Belediye Başkanı, Emniyet/Başsavcı, Rektör, İl Sağlık/MEB Müdürü).
+  // Orta yönetim / vekil müdür (Müdür V.) gürültüsü filtrelenir ve Müdür/Müdür V. çiftleri tekilleştirilir.
+  // Fallback: eğer senior rollerden Vali/Büyükşehir Belediye Başkanı yoksa, resolveActiveMuglaProtocol'tan ekle
+  const { governor, mayor } = resolveActiveMuglaProtocol(protocolMembers);
+  const citizenProtocolMembers = filterCitizenProtocolMembers(protocolMembers);
+  const protocolMembersForDisplay = [...citizenProtocolMembers];
+  if (governor && !protocolMembersForDisplay.some(m => (m.unvan || m.title || "").includes("Vali"))) {
+    protocolMembersForDisplay.unshift({ unvan: governor.unvan, isim: governor.isim });
+  }
+  if (mayor && !protocolMembersForDisplay.some(m => (m.unvan || m.title || "").includes("Büyükşehir Belediye Başkanı"))) {
+    protocolMembersForDisplay.push({ unvan: mayor.unvan, isim: mayor.isim });
+  }
+
+  if (protocolMembersForDisplay.length > 0) {
     lines.push(`<b>🏛️ Muğla Protokol İzleme</b>`);
-    if (governor) {
-      lines.push(
-        `• ${escapeTelegramHtml(governor.unvan)}: <b>${escapeTelegramHtml(governor.isim)}</b>`
-      );
-    }
-    if (mayor) {
-      lines.push(
-        `• ${escapeTelegramHtml(mayor.unvan)}: <b>${escapeTelegramHtml(mayor.isim)}</b>`
-      );
+    for (const member of protocolMembersForDisplay) {
+      const unvan = String(member.unvan || member.title || "").trim();
+      const isim = String(member.isim || member.name || "").trim();
+      if (unvan && isim) {
+        lines.push(
+          `• ${escapeTelegramHtml(unvan)}: <b>${escapeTelegramHtml(isim)}</b>`
+        );
+      }
     }
     lines.push("");
   }

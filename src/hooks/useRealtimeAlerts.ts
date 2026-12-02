@@ -25,6 +25,8 @@ import {
   sanitizeTrafficAlertBody,
   type TrafficCorroborationCandidate,
 } from "@/utils/trafficVerification";
+import { localizeUsgsLocation, localizeEarthquakeTitle } from "@/utils/usgsLocalization";
+import { useMonitorStore, selectCitizenAlerts } from "@/store/useMonitorStore";
 
 export type AlertSeverity = "critical" | "high" | "medium" | "info";
 
@@ -54,6 +56,7 @@ export interface RealtimeAlert {
   lat?: number;
   lon?: number;
   dismissed?: boolean;
+  metadata?: Record<string, unknown>;
 }
 
 interface UseRealtimeAlertsOptions {
@@ -151,6 +154,71 @@ function getAlertDedupeKey(alert: Pick<RealtimeAlert, "district" | "title" | "so
   });
 }
 
+/**
+ * Detects spike scanner telemetry jargon that should never surface to citizens.
+ * Matches: "Ani yoğunluk sıçraması", "Şehir Nabzı", "baseline ~X/sa", "×X artış", "Spike Scanner"
+ */
+export function isSpikeScannerTelemetry(title: string, body: string, source: string): boolean {
+  const haystack = `${title} ${body} ${source}`.toLocaleLowerCase("tr-TR");
+  const patterns = [
+    /ani\s+yo[gğ]unluk\s+s[iı][cç]ramas[iı]/,
+    /[şs]ehir\s+nabz[iı]/,
+    /son\s+\d+\s+saatte\s+\d+\s+g[öo]nderi/,
+    /baseline\s*~?\s*[\d.,]+\s*\/?\s*(?:sa|saat)/,
+    /[×x]\s*[\d.,]+\s*art[iı][şs]/,
+    /spike\s*[_-]?\s*scan(?:ner)?/,
+  ];
+  return patterns.some((re) => re.test(haystack));
+}
+
+/**
+ * Determines if an alert has genuine corroboration (verified news/traffic sources).
+ * Low-volume uncorroborated social spikes (4-8 posts) should be suppressed.
+ */
+export function hasGenuineCorroboration(alert: Partial<RealtimeAlert>): boolean {
+  // Traffic alerts with verified sources (hasCorroboration flag from traffic-teyit)
+  if (alert.hasCorroboration === true) return true;
+  
+  // Earthquake/fire/flood from official sources - always genuine
+  const officialSources = ["afad", "usgs", "kandilli", "ogm", "orman", "adm", "canli trafik"];
+  const source = String(alert?.source ?? "").toLocaleLowerCase("tr-TR");
+  if (officialSources.some((s) => source.includes(s))) return true;
+  
+  // TomTom / TomTom Canlı Akış: only genuine if it has incident keywords (not just density)
+  if (source.includes("tomtom")) {
+    const body = String(alert?.body ?? "").toLocaleLowerCase("tr-TR");
+    const title = String(alert?.title ?? "").toLocaleLowerCase("tr-TR");
+    const combined = `${title} ${body}`;
+    const incidentKeywords = /kaza|çarpış|zincirleme|can kaybı|yaralı|devril|takla|kapan|kapalı|heyelan|göçük|çökme|su baskını|patlama|yangın|barikat|yol kapal|sel/i;
+    return incidentKeywords.test(combined);
+  }
+  
+  // Crisis/environment from verified sources
+  if (alert.type === "crisis" || alert.type === "environment") {
+    return officialSources.some((s) => source.includes(s));
+  }
+  
+  return false;
+}
+
+export function humanizeEarthquakeAlert(title: string, body: string, metadata?: Record<string, unknown>): string {
+  // Extract magnitude and location from title/body
+  const depthKm = metadata?.depth_km ?? metadata?.depthKm ?? metadata?.depth;
+  const localized = localizeEarthquakeTitle(title, { metadata: { depth_km: depthKm } as any });
+  
+  // If localization worked, use it; otherwise clean up the title
+  if (localized && localized !== title) {
+    return localized;
+  }
+  
+  // Fallback: clean up raw USGS text
+  return title
+    .replace(/(\d+(?:[.,]\d+)?)\s*km\s+([A-Z]{1,3})\s+of\s+([^,]+),\s*([^,]+)/gi, (_, dist, compass, place, region) => {
+      const depth = depthKm ? `, ${Number(depthKm).toFixed(1)} km derinlikte` : "";
+      return `${place.trim()} (${region.trim()}) ${dist} km ${compass}${depth}`;
+    });
+}
+
 export function toSafeRealtimeAlert(row: Record<string, unknown>, fallbackId: string): RealtimeAlert {
   const rawLat = row.lat != null ? Number(row.lat) : undefined;
   const rawLon = row.lon != null ? Number(row.lon) : undefined;
@@ -209,6 +277,32 @@ export function useRealtimeAlerts(options: UseRealtimeAlertsOptions = {}) {
   const [alerts, setAlerts] = useState<RealtimeAlert[]>([]);
   const [isConnected, setIsConnected] = useState(false);
   const notifiedKeysRef = useRef<Set<string>>(new Set());
+  const { addCitizenAlert } = useMonitorStore(selectCitizenAlerts);
+
+  const shouldSuppressAlert = useCallback((alert: RealtimeAlert): boolean => {
+    // Suppress spike scanner telemetry jargon
+    if (isSpikeScannerTelemetry(alert.title, alert.body, alert.source)) {
+      return true;
+    }
+    
+    // Suppress low-volume uncorroborated social spikes
+    if (alert.type === "social" && !hasGenuineCorroboration(alert)) {
+      // Check if it's a low-volume spike (we can't know exact volume here, but we can check for corroboration)
+      // Only allow if it has genuine corroboration or is from official source
+      return true;
+    }
+    
+    // Suppress traffic alerts without corroboration that are just density noise
+    if (alert.type === "transport" && !hasGenuineCorroboration(alert)) {
+      // Allow if it's a verified incident (accident, road closure) - checked via body text
+      const incidentKeywords = /kaza|çarpış|zincirleme|can kaybı|yaralı|devril|takla|kapan|kapalı|heyelan|göçük|çökme|su baskını|patlama|yangın|barikat|yol kapal|sel/i;
+      if (!incidentKeywords.test(`${alert.title} ${alert.body}`)) {
+        return true; // Suppress unverified density noise
+      }
+    }
+    
+    return false;
+  }, []);
 
   // Deduplicated React Query v5 read for recent alert_events
   const { data: historyRows } = useAlertEventsQuery({ limit: 20 });
@@ -231,12 +325,18 @@ export function useRealtimeAlerts(options: UseRealtimeAlertsOptions = {}) {
         ? sanitizeTrafficAlertBody(alert?.body ?? "", Boolean(alert?.hasCorroboration), "tr")
         : String(alert?.body ?? "");
 
+      // Humanize earthquake alerts
+      let humanizedTitle = String(alert?.title ?? "Uyarı");
+      if (safeType === "earthquake") {
+        humanizedTitle = humanizeEarthquakeAlert(alert.title, alert.body, alert.metadata as Record<string, unknown>);
+      }
+
       const safeAlert: RealtimeAlert = {
         ...alert,
         id: String(alert?.id || `alert_${Date.now()}`),
         type: safeType,
         severity: safeSeverity,
-        title: String(alert?.title ?? "Uyarı"),
+        title: humanizedTitle,
         body: safeBody,
         source: cleanSource,
         timestamp: String(alert?.timestamp ?? new Date().toISOString()),
@@ -247,6 +347,11 @@ export function useRealtimeAlerts(options: UseRealtimeAlertsOptions = {}) {
         sourceUrl: normalizeAlertSourceUrl(alert?.sourceUrl) || undefined,
       };
 
+      // Suppress jargon and unverified noise
+      if (shouldSuppressAlert(safeAlert)) {
+        return;
+      }
+
       const incomingKey = getAlertDedupeKey(safeAlert);
 
       setAlerts((prev) => {
@@ -255,12 +360,24 @@ export function useRealtimeAlerts(options: UseRealtimeAlertsOptions = {}) {
         );
         return [safeAlert, ...deduped].slice(0, maxAlerts);
       });
+
+      // Push to Notification Center for citizen-facing alerts
+      if (alertRank >= SEVERITY_ORDER.medium) {
+        addCitizenAlert({
+          message: safeAlert.title,
+          severity: safeSeverity === "critical" ? "critical" : safeSeverity === "high" ? "warning" : "info",
+          timestamp: Date.parse(safeAlert.timestamp) || Date.now(),
+          sourceLabel: safeAlert.source,
+          sourceUrl: safeAlert.sourceUrl,
+        });
+      }
+
       if (safeSeverity === "critical" && !notifiedKeysRef.current.has(incomingKey)) {
         notifiedKeysRef.current.add(incomingKey);
         onCritical?.(safeAlert);
       }
     },
-    [minSeverity, maxAlerts, onCritical]
+    [minSeverity, maxAlerts, onCritical, shouldSuppressAlert, addCitizenAlert]
   );
 
   const addAlertRef = useRef(addAlert);
@@ -331,14 +448,18 @@ export function useRealtimeAlerts(options: UseRealtimeAlertsOptions = {}) {
         const row = (payload?.new ?? {}) as Record<string, unknown>;
         if (!row || typeof row !== "object") return;
         if (normalizeKey(row.sentiment) !== "negative") return;
+        
+        // Only push negative social posts if they have corroboration or are significant
+        const content = String(row.content ?? "");
+        const hasKeywords = /deprem|yangın|sel|kaza|açil|kriz|tehlike|risk|uyarı/i.test(content);
+        if (!hasKeywords) return; // Suppress generic negative sentiment without crisis keywords
+        
         addAlertRef.current({
           id: `social_${row.id ?? Date.now()}`,
           type: "social",
           severity: "high",
-          title: String(
-            row.author ? `${row.author} — Sosyal Medya Bildirimi` : "Kritik Sosyal Medya Uyarısı"
-          ),
-          body: String(row.content ?? ""),
+          title: String(row.author ? `${row.author} — Sosyal Medya Bildirimi` : "Sosyal Medya Uyarısı"),
+          body: content,
           source: String(row.platform ? `Sosyal (${row.platform})` : "Sosyal Medya"),
           timestamp: String(row.published_at ?? row.created_at ?? new Date().toISOString()),
         });

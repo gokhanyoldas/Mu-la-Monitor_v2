@@ -128,7 +128,7 @@ describe("Runtime icon & Supabase schema resilience", () => {
     expect(unknownCfg.icon).toBeDefined();
   });
 
-  it("renders RealtimeAlertBanner safely with live Supabase alert_events rows having unknown/Turkish/uppercase types and corrupt localStorage", async () => {
+  it("renders AlertCard safely with live Supabase alert_events rows having unknown/Turkish/uppercase types and corrupt localStorage", async () => {
     // Bozuk localStorage kaydı uygulamanın açılışını bozmamalı
     localStorage.setItem("rta_dismissed", "{corrupt-json");
 
@@ -172,7 +172,17 @@ describe("Runtime icon & Supabase schema resilience", () => {
       },
     ];
 
-    renderWithProviders(<RealtimeAlertBanner />);
+    // Convert mock rows to RealtimeAlert and render AlertCard for each
+    const { toSafeRealtimeAlert } = await import("@/hooks/useRealtimeAlerts");
+    const alerts = mockSupabaseState.alertRows.map((row, idx) => toSafeRealtimeAlert(row, String(idx)));
+    
+    renderWithProviders(
+      <div>
+        {alerts.map((alert, i) => (
+          <AlertCard key={i} alert={alert} onDismiss={vi.fn()} />
+        ))}
+      </div>
+    );
 
     await waitFor(() => {
       expect(screen.getByText("ADM Elektrik Planlı Kesinti — Menteşe")).toBeInTheDocument();
