@@ -9,7 +9,7 @@ import { test, expect } from '@playwright/test';
 
 const BASE_URL = process.env.PLAYWRIGHT_BASE_URL || 'https://muglamonitor.vercel.app';
 
-/** All 11 main navigation tabs (TR labels) */
+/** All 11 main navigation tabs (TR labels with exact Turkish characters) */
 const MAIN_TABS = [
   'Genel Bakış',
   'Diyagram',
@@ -22,10 +22,10 @@ const MAIN_TABS = [
   'Enerji',
   'Muğla Protokol',
   'İlçeler',
-];
+] as const;
 
 /** Static endpoints that must return 200 */
-const STATIC_ENDPOINTS = ['/llms.txt', '/robots.txt', '/sitemap.xml'];
+const STATIC_ENDPOINTS = ['/llms.txt', '/robots.txt', '/sitemap.xml'] as const;
 
 test.describe.configure({ retries: 2 });
 
@@ -59,9 +59,10 @@ test.describe('Live Smoke Tests', () => {
     expect(errors, `Unexpected page errors: ${errors.join('; ')}`).toHaveLength(0);
     expect(failed, `Unexpected 5xx responses: ${failed.map((f) => `${f.url} ${f.status}`).join('; ')}`).toHaveLength(0);
 
-    // Verify core UI is present
+    // Verify core UI is present - use exact header landmark and title text
     await expect(page.locator('header')).toBeVisible();
-    await expect(page.locator('text=MUĞLA')).toBeVisible();
+    await expect(page.getByText('MUĞLA')).toBeVisible();
+    await expect(page.getByText('MONİTÖR')).toBeVisible();
   });
 
   test('All 11 main tabs render real content without crashing', async ({ page }) => {
@@ -69,8 +70,8 @@ test.describe('Live Smoke Tests', () => {
 
     for (const tabLabel of MAIN_TABS) {
       await test.step(`Tab: ${tabLabel}`, async () => {
-        // Click tab via navigation bar
-        const tabButton = page.locator(`nav button:has-text("${tabLabel}"), nav a:has-text("${tabLabel}")`).first();
+        // Click tab via navigation bar - exact Turkish text with Turkish chars
+        const tabButton = page.locator(`nav[aria-label="Panel sekmeleri"] button:has-text("${tabLabel}"), nav[aria-label="Dashboard sections"] button:has-text("${tabLabel}")`).first();
         await expect(tabButton).toBeVisible({ timeout: 10_000 });
         await tabButton.click();
 
@@ -99,13 +100,13 @@ test.describe('Live Smoke Tests', () => {
   test('Ulaşım route planner renders and can run a basic route check', async ({ page }) => {
     await page.goto('/', { waitUntil: 'networkidle' });
 
-    // Click Ulaşım tab
-    const ulasimTab = page.locator('nav button:has-text("Ulaşım"), nav a:has-text("Ulaşım")').first();
+    // Click Ulaşım tab using exact Turkish text
+    const ulasimTab = page.locator(`nav[aria-label="Panel sekmeleri"] button:has-text("Ulaşım"), nav[aria-label="Dashboard sections"] button:has-text("Ulaşım")`).first();
     await expect(ulasimTab).toBeVisible();
     await ulasimTab.click();
     await page.waitForLoadState('networkidle');
 
-    // Verify route planner UI elements
+    // Verify route planner UI elements - look for actual route planner components
     const fromInput = page
       .locator('input[placeholder*="Nereden" i], input[aria-label*="Nereden" i], select[name*="from" i]')
       .first();
@@ -164,18 +165,20 @@ test.describe('Live Smoke Tests', () => {
   test('Notification Center (Bildirim Merkezi) bell is accessible and opens', async ({ page }) => {
     await page.goto('/', { waitUntil: 'networkidle' });
 
-    // Find the bell button in header
-    const bellButton = page.locator('header button[aria-label*="Bildirim"], header button[aria-label*="Alert"], header button[aria-label*="Notification"]').first();
+    // Find the bell button in header - AlertPanel renders a button with aria-label containing "Bildirim merkezi" or "Alert center"
+    // The button has classes: relative p-1.5 rounded-md border transition-all
+    // Uses BellRing when has alerts, Bell when no alerts
+    const bellButton = page.locator('header button[aria-label*="Bildirim merkezi"], header button[aria-label*="Alert center"], header button[aria-label*="Bildirim merkez"]').first();
     await expect(bellButton).toBeVisible({ timeout: 10_000 });
 
     // Click to open
     await bellButton.click();
 
-    // Panel should appear
+    // Panel should appear - role="dialog" with "BİLDİRİM MERKEZİ" or "ALERT CENTER" text
     const panel = page.locator('[role="dialog"]:has-text("BİLDİRİM MERKEZİ"), [role="dialog"]:has-text("ALERT CENTER")').first();
     await expect(panel).toBeVisible({ timeout: 5_000 });
 
-    // Close it
+    // Close it - close button has aria-label "Bildirim merkezini kapat" or "Close alert center"
     const closeBtn = panel.locator('button[aria-label*="kapat"], button[aria-label*="close"]').first();
     if (await closeBtn.isVisible()) {
       await closeBtn.click();
@@ -186,13 +189,13 @@ test.describe('Live Smoke Tests', () => {
     // This runs in the mobile-chrome project (Pixel 5 viewport)
     await page.goto('/', { waitUntil: 'networkidle' });
 
-    // Mobile nav may use a hamburger or horizontal scroll
-    const nav = page.locator('nav[aria-label*="Panel"], nav[aria-label*="Dashboard"], nav').first();
+    // Mobile nav - the nav has aria-label="Panel sekmeleri" (TR) or "Dashboard sections" (EN)
+    const nav = page.locator('nav[aria-label="Panel sekmeleri"], nav[aria-label="Dashboard sections"]').first();
     await expect(nav).toBeVisible();
 
     // At least first few tabs should be reachable
     for (const tabLabel of MAIN_TABS.slice(0, 3)) {
-      const tabButton = page.locator(`nav button:has-text("${tabLabel}"), nav a:has-text("${tabLabel}")`).first();
+      const tabButton = page.locator(`nav[aria-label="Panel sekmeleri"] button:has-text("${tabLabel}"), nav[aria-label="Dashboard sections"] button:has-text("${tabLabel}")`).first();
       await expect(tabButton).toBeVisible({ timeout: 5_000 });
       await tabButton.click();
       await page.waitForLoadState('networkidle');
@@ -202,5 +205,34 @@ test.describe('Live Smoke Tests', () => {
 
       await page.goto('/', { waitUntil: 'networkidle' });
     }
+  });
+
+  test('İlçeler dropdown: district navigation works', async ({ page }) => {
+    await page.goto('/', { waitUntil: 'networkidle' });
+
+    // Click the district selector trigger button
+    const districtTrigger = page.locator('[data-testid="district-selector-trigger"]').first();
+    await expect(districtTrigger).toBeVisible({ timeout: 10_000 });
+    await districtTrigger.click();
+
+    // Wait for dropdown to appear
+    const dropdown = page.locator('[role="menu"][aria-label="Muğla ilçeleri"], [role="menu"][aria-label="Muğla districts"]').first();
+    await expect(dropdown).toBeVisible({ timeout: 5_000 });
+
+    // Click Bodrum district option (first district in DISTRICTS array)
+    const bodrumOption = page.locator('[data-testid="district-option-bodrum"]').first();
+    await expect(bodrumOption).toBeVisible({ timeout: 5_000 });
+    await bodrumOption.click();
+
+    // Should navigate to /ilce/bodrum
+    await page.waitForURL('**/ilce/bodrum', { timeout: 10_000 });
+    await expect(page).toHaveURL(/.*\/ilce\/bodrum/);
+
+    // Verify district page loads without JS errors
+    const errors = (page as any).__smokeErrors ?? [];
+    expect(errors, `JS errors on district page: ${errors.join('; ')}`).toHaveLength(0);
+
+    // Verify district page has content
+    await expect(page.locator('header')).toBeVisible();
   });
 });
