@@ -40,8 +40,9 @@ async function handleAuthGate(page: import('@playwright/test').Page) {
     await guestButton.click();
     // Wait for dashboard to render: header with MUĞLA MONİTÖR and tabs nav
     await expect(page.locator('header')).toBeVisible({ timeout: 10_000 });
-    await expect(page.getByText('MUĞLA')).toBeVisible();
-    await expect(page.getByText('MONİTÖR')).toBeVisible();
+    // Scope text checks to header to avoid strict-mode violations (multiple MUĞLA/MONİTÖR on page)
+    await expect(page.locator('header').getByText('MUĞLA', { exact: true })).toBeVisible();
+    await expect(page.locator('header').getByText('MONİTÖR', { exact: true })).toBeVisible();
     await expect(page.locator('nav[aria-label="Panel sekmeleri"], nav[aria-label="Dashboard sections"]')).toBeVisible();
     // Allow any post-auth navigation to settle
     await page.waitForLoadState('networkidle');
@@ -81,8 +82,9 @@ test.describe('Live Smoke Tests', () => {
 
     // Verify core UI is present - use exact header landmark and title text
     await expect(page.locator('header')).toBeVisible();
-    await expect(page.getByText('MUĞLA')).toBeVisible();
-    await expect(page.getByText('MONİTÖR')).toBeVisible();
+    // Scope to header to avoid strict-mode violations
+    await expect(page.locator('header').getByText('MUĞLA', { exact: true })).toBeVisible();
+    await expect(page.locator('header').getByText('MONİTÖR', { exact: true })).toBeVisible();
   });
 
   test('All 11 main tabs render real content without crashing', async ({ page }) => {
