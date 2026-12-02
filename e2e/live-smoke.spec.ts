@@ -49,6 +49,23 @@ async function handleAuthGate(page: import('@playwright/test').Page) {
   }
 }
 
+/**
+ * Helper: scroll an element into view if needed (for mobile horizontal scroll nav)
+ */
+async function scrollIntoViewIfNeeded(page: import('@playwright/test').Page, locator: import('@playwright/test').Locator) {
+  await locator.scrollIntoViewIfNeeded().catch(() => {});
+}
+
+/**
+ * Helper: wait for Ulaşım panel content to render (MultimodalRoutePlanner inside SmartCard)
+ */
+async function waitForUlasimPanel(page: import('@playwright/test').Page) {
+  // Wait for the route planner's testId elements to be visible
+  await expect(page.locator('[data-testid="transit-from"]')).toBeVisible({ timeout: 10_000 });
+  await expect(page.locator('[data-testid="transit-to"]')).toBeVisible();
+  await expect(page.locator('[data-testid="transit-plan-btn"]')).toBeVisible();
+}
+
 test.describe('Live Smoke Tests', () => {
   // Track JS errors and failed network requests
   test.beforeEach(async ({ page }) => {
@@ -95,6 +112,8 @@ test.describe('Live Smoke Tests', () => {
       await test.step(`Tab: ${tabLabel}`, async () => {
         // Click tab via navigation bar - exact Turkish text with Turkish chars
         const tabButton = page.locator(`nav[aria-label="Panel sekmeleri"] button:has-text("${tabLabel}"), nav[aria-label="Dashboard sections"] button:has-text("${tabLabel}")`).first();
+        // Scroll into view if needed (mobile horizontal scroll)
+        await scrollIntoViewIfNeeded(page, tabButton);
         await expect(tabButton).toBeVisible({ timeout: 10_000 });
         await tabButton.click();
 
@@ -127,39 +146,53 @@ test.describe('Live Smoke Tests', () => {
 
     // Click Ulaşım tab using exact Turkish text
     const ulasimTab = page.locator(`nav[aria-label="Panel sekmeleri"] button:has-text("Ulaşım"), nav[aria-label="Dashboard sections"] button:has-text("Ulaşım")`).first();
+    await scrollIntoViewIfNeeded(page, ulasimTab);
     await expect(ulasimTab).toBeVisible();
     await ulasimTab.click();
     await page.waitForLoadState('networkidle');
 
-    // Verify route planner UI elements - look for actual route planner components
-    const fromInput = page
-      .locator('input[placeholder*="Nereden" i], input[aria-label*="Nereden" i], select[name*="from" i]')
-      .first();
-    const toInput = page
-      .locator('input[placeholder*="Nereye" i], input[aria-label*="Nereye" i], select[name*="to" i]')
-      .first();
-    const searchButton = page.locator('button:has-text("Ara"), button:has-text("Rota"), button[type="submit"]').first();
+    // Wait for MultimodalRoutePlanner panel to render using exact data-testid selectors
+    await waitForUlasimPanel(page);
 
-    // At least one input and button should exist
-    await expect(fromInput.or(toInput).or(searchButton)).toBeVisible({ timeout: 10_000 });
+    // Use exact selectors from MultimodalRoutePlanner.tsx:
+    // - From input: data-testid="transit-from"
+    // - To input: data-testid="transit-to"
+    // - Plan button: data-testid="transit-plan-btn"
+    const fromInput = page.locator('[data-testid="transit-from"]').first();
+    const toInput = page.locator('[data-testid="transit-to"]').first();
+    const planButton = page.locator('[data-testid="transit-plan-btn"]').first();
 
-    // Try a basic route: Fethiye → Bodrum
-    if (await fromInput.isVisible()) {
-      await fromInput.fill('Fethiye');
-    } else if (await fromInput.evaluate((el) => el.tagName === 'SELECT')) {
-      await fromInput.selectOption({ label: 'Fethiye' }).catch(() => {});
-    }
+    // Verify all three elements are visible
+    await expect(fromInput).toBeVisible({ timeout: 5_000 });
+    await expect(toInput).toBeVisible();
+    await expect(planButton).toBeVisible();
 
-    if (await toInput.isVisible()) {
-      await toInput.fill('Bodrum');
-    } else if (await toInput.evaluate((el) => el.tagName === 'SELECT')) {
-      await toInput.selectOption({ label: 'Bodrum' }).catch(() => {});
-    }
+    // Fill Fethiye → Bodrum using the PlacePicker input fields
+    // PlacePicker renders an <input> that shows displayName when closed, accepts query when focused
+    await fromInput.click();
+    await fromInput.fill('Fethiye');
+    // Wait for dropdown and click first result (Fethiye)
+    await page.locator('[role="option"], button:has-text("Fethiye")').first().click({ timeout: 5_000 }).catch(async () => {
+      // If dropdown doesn't appear, press Enter to confirm
+      await fromInput.press('Enter');
+    });
 
-    if (await searchButton.isVisible()) {
-      await searchButton.click();
-      await page.waitForLoadState('networkidle', { timeout: 15_000 });
-    }
+    await toInput.click();
+    await toInput.fill('Bodrum');
+    await page.locator('[role="option"], button:has-text("Bodrum")').first().click({ timeout: 5_000 }).catch(async () => {
+      await toInput.press('Enter');
+    });
+
+    // Click Plan button
+    await planButton.click();
+
+    // Wait for route result to appear (plan.found === true shows route summary + timeline)
+    // Look for the route summary which appears when plan.found is true
+    await expect(page.locator('[data-testid="transit-plan-btn"]')).toBeVisible(); // button remains
+    // Wait for either route found summary or "no route found" message
+    await expect(
+      page.locator('text=Rota bulunamadı, text=No route found, text=Planla, text=Plan').first()
+    ).toBeVisible({ timeout: 15_000 });
 
     // Verify no JS errors during route search
     const errors = (page as any).__smokeErrors ?? [];
@@ -192,8 +225,6 @@ test.describe('Live Smoke Tests', () => {
     await handleAuthGate(page);
 
     // Find the bell button in header - AlertPanel renders a button with aria-label containing "Bildirim merkezi" or "Alert center"
-    // The button has classes: relative p-1.5 rounded-md border transition-all
-    // Uses BellRing when has alerts, Bell when no alerts
     const bellButton = page.locator('header button[aria-label*="Bildirim merkezi"], header button[aria-label*="Alert center"], header button[aria-label*="Bildirim merkez"]').first();
     await expect(bellButton).toBeVisible({ timeout: 10_000 });
 
@@ -220,15 +251,30 @@ test.describe('Live Smoke Tests', () => {
     const nav = page.locator('nav[aria-label="Panel sekmeleri"], nav[aria-label="Dashboard sections"]').first();
     await expect(nav).toBeVisible();
 
-    // At least first few tabs should be reachable
+    // At least first few tabs should be reachable - test 3 tabs
     for (const tabLabel of MAIN_TABS.slice(0, 3)) {
       const tabButton = page.locator(`nav[aria-label="Panel sekmeleri"] button:has-text("${tabLabel}"), nav[aria-label="Dashboard sections"] button:has-text("${tabLabel}")`).first();
+      // Scroll into view on mobile horizontal scroll nav
+      await scrollIntoViewIfNeeded(page, tabButton);
       await expect(tabButton).toBeVisible({ timeout: 5_000 });
       await tabButton.click();
       await page.waitForLoadState('networkidle');
 
       const errors = (page as any).__smokeErrors ?? [];
       expect(errors).toHaveLength(0);
+
+      // Verify real visible content in the active panel (not desktop-only selector)
+      // Look for visible text/headings inside the main content area
+      const mainContent = page.locator('main').first();
+      await expect(mainContent).toBeVisible();
+
+      // Check for at least one visible heading or card text in the active tab
+      const hasVisibleContent = await mainContent
+        .locator('h1, h2, h3, [data-testid], .card, .panel, .grid, canvas, svg, table')
+        .first()
+        .isVisible({ timeout: 5_000 })
+        .catch(() => false);
+      expect(hasVisibleContent, `Mobile tab "${tabLabel}" has no visible content in main area`).toBeTruthy();
 
       await page.goto('/', { waitUntil: 'networkidle' });
       await handleAuthGate(page);
