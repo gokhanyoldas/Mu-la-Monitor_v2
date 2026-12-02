@@ -25,6 +25,7 @@ import {
   filterRowsByFreshness,
   getFreshnessCutoffIso,
   getIstanbulDateKey,
+  sanitizePublicSiteUrl,
   sortRowsByRecency,
   truncateAtBoundary,
 } from "../api/_lib/telegramDigestFormatter.mjs";
@@ -2558,6 +2559,107 @@ export async function fetchMuttasTransitOverrides(fetchImpl = globalThis.fetch, 
 }
 
 /**
+ * Günün Özeti'ni (gazeteci üslubu, senkronize) bağımsız olarak üretir.
+ *
+ * `buildBridgeTablePayloads` içindeki günlük özet mantığının aynısını, tek bir düz
+ * nesne girdiyle ({ dateOnly, activeAlerts, findings, avgDamOccupancy, group })
+ * çalışacak şekilde dışa açar. Böylece ajan özeti ile teslim özeti asla çelişmez:
+ * - Aktif uyarı varsa "acil uyarı bulunmuyor" JENERİK kalıbı YAZILMAZ.
+ * - Ham sensör/jargon ("Grup A", "senkronize edildi", "spike") sızmaz.
+ * - Gerçek fırtına/trafik/ADM kesintisi başlıkları gazeteci cümlesiyle özetlenir.
+ */
+export function buildJournalisticDailySummary({
+  dateOnly,
+  activeAlerts = [],
+  findings = {},
+  avgDamOccupancy = null,
+  group = null,
+  now = new Date(),
+} = {}) {
+  const districtLabel =
+    group && Array.isArray(group.districts) && group.districts.length > 0
+      ? ` (${group.districts.join(", ")} bölgesi)`
+      : "";
+
+  const sentenceCase = (value) => {
+    const text = String(value ?? "").trim();
+    if (!text) return "";
+    return text.charAt(0).toLocaleUpperCase("tr-TR") + text.slice(1);
+  };
+  const clampSummarySentence = (value, max = 130) =>
+    truncateAtBoundary(String(value ?? ""), max, { preferSentence: false });
+
+  const visibleAlertItems = extractStructuredAlerts(
+    sortRowsByRecency(
+      filterRowsByFreshness(Array.isArray(activeAlerts) ? activeAlerts : [], ALERT_RECENCY_FIELDS, now),
+      ALERT_RECENCY_FIELDS
+    ),
+    SUMMARY_VISIBLE_ALERT_LIMIT
+  );
+  const visibleAlertTotal = visibleAlertItems.length;
+
+  const alertClauses = visibleAlertItems
+    .slice(0, 3)
+    .map((item) => item.headline)
+    .filter(Boolean)
+    .map((headline) => sentenceCase(clampSummarySentence(headline, 120)));
+
+  const activeIncidentTotal = findings?.transportIncidents?.length ?? 0;
+  const activeOutageTotal =
+    findings?.energyOutages?.length || findings?.energyHighlights?.length || 0;
+  const transportHeadline =
+    (findings?.transportIncidents ?? []).find((r) => r?.title)?.title || "";
+  const energyHeadline =
+    (findings?.energyOutages ?? []).find((r) => r?.summary)?.summary || "";
+  const freshEconomyItem = (findings?.economyUpdates?.items ?? []).find(
+    (item) => item && typeof item.title === "string" && item.title.trim()
+  );
+
+  const alertSummaryLine =
+    visibleAlertTotal > 0
+      ? `Güncel Uyarılar: ${visibleAlertTotal} aktif uyarı — ${alertClauses.join("; ")}.`
+      : `Güncel Uyarılar: Bugün için acil uyarı bulunmuyor.`;
+
+  const sections = [
+    `Muğla Monitör ${dateOnly} Günlük Şehir Özeti${districtLabel}:`,
+    alertSummaryLine,
+    activeIncidentTotal > 0
+      ? `Ulaşım & Altyapı: ${
+          transportHeadline
+            ? clampSummarySentence(transportHeadline, 130)
+            : `${activeIncidentTotal} aktif yol/altyapı bildirimi`
+        }.`
+      : "",
+    activeOutageTotal > 0
+      ? `Enerji & Kesintiler: ${
+          energyHeadline
+            ? clampSummarySentence(energyHeadline, 130)
+            : `ADM Elektrik bölgesinde ${activeOutageTotal} aktif kesinti bildirimi`
+        }.`
+      : "",
+    freshEconomyItem
+      ? `Kent & Ekonomi: ${clampSummarySentence(freshEconomyItem.title, 120)}${
+          freshEconomyItem.amountLabel ? ` — ${freshEconomyItem.amountLabel}` : ""
+        }.`
+      : "",
+    avgDamOccupancy !== null
+      ? `Hava & Deniz: Muğla barajlarında ortalama doluluk %${avgDamOccupancy}.`
+      : "",
+  ].filter((line) => line && line.trim());
+
+  const DAILY_SUMMARY_BUDGET = 640;
+  const kept = [];
+  let used = 0;
+  for (const section of sections) {
+    const projected = (kept.length > 0 ? 1 : 0) + section.length;
+    if (kept.length >= 2 && used + projected > DAILY_SUMMARY_BUDGET) continue;
+    kept.push(section);
+    used += projected;
+  }
+  return kept.join(" ");
+}
+
+/**
  * 7 çekirdek Supabase tablosunun (`monitor_data`, `districts`, `protocol_members`,
  * `protocol_changes`, `alert_events`, `ai_summaries`, `live_data_cache`) tamamı için
  * canlı şemayla birebir uyumlu upsert/insert payload'larını üretir.
@@ -2958,6 +3060,8 @@ export function buildBridgeTablePayloads({
         budgetYoyChangePct: findings?.economyUpdates?.budgetYoyChangePct ?? 30.35,
         municipalBudgetsCount: findings?.economyUpdates?.municipalBudgets?.length || 3,
         socialMentions: signals.categoryCounts.ekonomi,
+        // Statik bütçe satırı yerine yalnızca bu turda doğrulanan yeni gelişmelerin gösterilmesi için:
+        economyUpdates: findings?.economyUpdates ?? null,
       },
       summary: `Yerel yönetim bütçesi ${ecoBudgetTotal} Milyar ₺ (${ecoBudgetYear}).`,
     }),
@@ -3125,6 +3229,12 @@ export function buildBridgeTablePayloads({
   const energyHeadline =
     (findings?.energyOutages ?? []).find((r) => r?.summary)?.summary || "";
 
+  // Statik "Yerel yönetim bütçesi 44.8 Milyar ₺ (2026)" satırı her gün tekrarlandığı için YASAK.
+  // Yalnızca bu turda doğrulanan gerçekten yeni bir ekonomi gelişmesi (bütçe/ihale/yatırım) varsa onu yaz.
+  const freshEconomyItem = (findings?.economyUpdates?.items ?? []).find(
+    (item) => item && typeof item.title === "string" && item.title.trim()
+  );
+
   const alertSummaryLine =
     visibleAlertTotal > 0
       ? `Güncel Uyarılar: ${visibleAlertTotal} aktif uyarı — ${alertClauses.join("; ")}.`
@@ -3149,7 +3259,11 @@ export function buildBridgeTablePayloads({
             : `ADM Elektrik bölgesinde ${activeOutageTotal} aktif kesinti bildirimi`
         }.`
       : "",
-    `Kent & Ekonomi: Yerel yönetim bütçesi ${ecoBudgetTotal} Milyar ₺ (${ecoBudgetYear}).`,
+    freshEconomyItem
+      ? `Kent & Ekonomi: ${clampSummarySentence(freshEconomyItem.title, 120)}${
+          freshEconomyItem.amountLabel ? ` — ${freshEconomyItem.amountLabel}` : ""
+        }.`
+      : "",
     avgDamOccupancy !== null
       ? `Hava & Deniz: Muğla barajlarında ortalama doluluk %${avgDamOccupancy}.`
       : "",
@@ -3206,6 +3320,7 @@ export function buildBridgeTablePayloads({
     derivedAlertRows,
     baselineCacheRows,
     signals,
+    dailySummaryText,
   };
 }
 
@@ -3227,6 +3342,59 @@ export function buildAgentTelegramDigestHtml({
     aiSummaries,
     siteUrl,
   });
+}
+
+/**
+ * Aynı doğrulanmış günlük brifingletiden türetilen, paylaşmaya hazır sosyal medya
+ * paketi üretir:
+ * - `xPost`: X (Twitter) için <= 280 karakter, sıcak Türkçe özet + hashtag + panel linki.
+ * - `instagramCaption`: Instagram/Facebook için daha uzun, etkileşim odaklı açıklama.
+ * Kaynak: yalnızca `dailySummaryText` (doğrulanmış günlük şehir özeti).
+ */
+export function buildSocialSharePack({ dailyBrief, dateKey, siteUrl, now = new Date() } = {}) {
+  const brief = String(dailyBrief ?? "").replace(/\s+/g, " ").trim();
+  const safeSite = sanitizePublicSiteUrl(siteUrl);
+  const resolvedDateKey = dateKey || getIstanbulDateKey(now);
+  const generatedAt = (now instanceof Date ? now : new Date()).toISOString();
+
+  const hashtags = "#Muğla #MuğlaMonitor";
+  const suffix = ` ${hashtags} ${safeSite}`;
+  const base = brief
+    ? `Muğla ${resolvedDateKey} günlük şehir özeti: ${brief}`
+    : `Muğla ${resolvedDateKey} günlük şehir özeti yayında.`;
+
+  // X'te 280 karakteri aşma; kelime sınırında kısaltıp panel linkini koru.
+  let xPost = `${base}${suffix}`;
+  if (xPost.length > 280) {
+    const linkBudget = suffix.length + 1;
+    const trimmedBase = truncateAtBoundary(base, Math.max(40, 280 - linkBudget), {
+      preferSentence: false,
+    });
+    xPost = `${trimmedBase}${suffix}`;
+  }
+  if (xPost.length > 280) {
+    xPost = `${xPost.slice(0, 279).trimEnd()}…`;
+  }
+
+  const instagramCaption = [
+    `📍 Muğla ${resolvedDateKey} — Günlük Şehir Bülteni`,
+    brief || "Muğla'nın 13 ilçesinden doğrulanmış günlük gelişmeler.",
+    "",
+    "💬 Siz de katkı sunun: Yol, kesinti ya da yoğunluk bildiriminizi iletin; bu bülteni komşularınızla paylaşın.",
+    "",
+    `🔗 Canlı panel: ${safeSite}`,
+    "#Muğla #MuğlaMonitor #Şehirİstihbaratı #MuğlaHaber #YaşayanŞehir",
+  ]
+    .filter((line) => line !== undefined)
+    .join("\n");
+
+  return {
+    xPost,
+    instagramCaption,
+    dateKey: resolvedDateKey,
+    siteUrl: safeSite,
+    generated_at: generatedAt,
+  };
 }
 
 export async function sendDailyTelegramDigestFromAgent({
@@ -4091,6 +4259,34 @@ export async function runAutonomousAgent(options = {}) {
     recordWarning,
   });
 
+  // 14. Paylaşmaya hazır sosyal medya paketi (X <=280 + Instagram/Facebook) — aynı doğrulanmış brifingletiden
+  const socialSharePack = buildSocialSharePack({
+    dailyBrief: bridgePayloads.dailySummaryText,
+    dateKey: getIstanbulDateKey(now),
+    siteUrl: rawEnv?.PUBLIC_APP_URL,
+    now,
+  });
+  try {
+    await supabase.upsert(
+      "live_data_cache",
+      [
+        {
+          data_type: `social_share_pack:${socialSharePack.dateKey}`,
+          data: socialSharePack,
+          source: AGENT_SOURCE,
+          updated_at: now.toISOString(),
+        },
+      ],
+      { onConflict: "data_type" }
+    );
+    console.log(
+      `[1. Ajan] Sosyal paylaşım paketi hazır ve kaydedildi (X: ${socialSharePack.xPost.length} karakter, Instagram/Facebook açıklaması dahil).`
+    );
+    console.log(`[1. Ajan] X paylaşım metni: ${socialSharePack.xPost}`);
+  } catch (err) {
+    recordWarning("Sosyal paylaşım paketi", err);
+  }
+
   const finalStatus = errors.length > 0 ? "partial_ok" : "ok";
   console.log(
     `[1. Ajan] Tablo yazım özeti (${finalStatus}) | Grup ${group.id} | ` +
@@ -4120,6 +4316,7 @@ export async function runAutonomousAgent(options = {}) {
     errors,
     telegramDigest,
     newsletterDigest,
+    socialSharePack,
   };
 }
 

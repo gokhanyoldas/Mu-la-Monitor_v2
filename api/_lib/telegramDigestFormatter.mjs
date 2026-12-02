@@ -18,10 +18,11 @@ const MONITOR_SNIPPET_MAX_LENGTH = 135;
 const ALERT_CARD_TITLE_MAX_LENGTH = 120;
 const ALERT_CARD_DESCRIPTION_MAX_LENGTH = 260;
 
-// Vatandaş katılımını ve organik paylaşımı teşvik eden sıcak topluluk alt satırı
-// (hem Telegram hem E-posta bülteninde kullanılır).
+// Vatandaşları organik paylaşım ve yanıt vermeye teşvik eden sıcak topluluk satırı.
+// TEK KAYNAK (düz metin): hem Telegram hem e-posta bülteninin altında ortak kullanılır;
+// HTML tarafı bu metni kaçışlayarak (escape) render eder, böylece metin asla dağılmaz.
 export const DIGEST_COMMUNITY_FOOTER =
-  "📣 Muğla'da yeni bir yol, kesinti veya deniz durumu gelişmesi mi var? Bu bülteni komşularınızla paylaşın; sizden gelen ihbarlarla şehri birlikte izliyoruz.";
+  "💬 Siz de katkı sunun: Yol, kesinti ya da yoğunluk bildiriminizi iletin; bu bülteni komşularınızla paylaşın.";
 
 // 25 Kasım 2026 tarihli 2026/398 sayılı Cumhurbaşkanlığı Atama Kararnamesi ile
 // Muğla Valiliği'ne atanan GÜNCEL vali. Eski kayıt (Dr. İdris Akbıyık) stale'dir.
@@ -95,9 +96,22 @@ const ROBOTIC_SYNC_LINE_RE =
 const ZERO_SIGNAL_LINE_RE =
   /(?:^|[\s(;,.])0\s+(?:güncel|yeni|aktif|barajda|kayıt|sinyal|bildirim|gelişme|sosyal|turizm|güvenlik|acil|ekonomi|enerji|yol)|son\s+0\s+sosyal|\(0\s+kayıt\)/i;
 
-// Stale / görevden alınmış eski Muğla Valisi kayıt koruması (25.11.2026 kararnamesiyle
-// görev değişimi). Bu isim bültende güncel vali adına dönüştürülür/elenir.
-const STALE_GOVERNOR_NAME_RE = /\b(?:dr\.?\s+)?idris\s+akbiyik\b/i;
+// Stale / Muğla dışı yanlış vali kaydı koruması.
+// Güncel aktif Muğla Valisi Seddar Yavuz'dur (25 Kasım 2026, 2026/398 sayılı Kararname);
+// eski/yanlış "Dr. İdris Akbıyık" kayıtları vatandaş bültenine asla girmemelidir.
+// Türkçe-bilinçli eşleştirme: hem noktalı (İ/i) hem noktasız (ı) varyasyonları ve
+// "Dr." öneki birlikte tanınır; tam ad "Seddar Yavuz" ile değiştirilir (parçalı kalmaz).
+const STALE_GOVERNOR_FULL_NAME_RE =
+  /(?<![\p{L}])(?:dr\.?\s*)?[iİı]dr[iİı]s\s+akb[iİı]y[iİı]k(?![\p{L}])/giu;
+const STALE_GOVERNOR_SURNAME_RE = /\bakb[iİı]y[iİı]k\b/gi;
+
+// Türkçe-bilinçli normalizasyon (normalizeTurkishForMatch) ile yaşlı vali adı tespiti.
+// "Dr. İdris Akbıyık", "idrıs akbıyık", "AKBİYIK" vb. tüm varyasyonları yakalar.
+function isStaleMuglaGovernorName(name) {
+  const norm = normalizeTurkishForMatch(name);
+  if (!norm) return false;
+  return /(?:^|\s)akbiyik(?:\s|$)/.test(norm);
+}
 
 const INACTIVE_STATUS_RE = /^(?:inactive|passive|pasif|eski|archived|arsiv|removed|deleted|false|0)$/i;
 
@@ -307,19 +321,58 @@ export function decodeHtmlEntities(input) {
  * Dahili telemetri/kod etiketlerini (`fire_disaster`, `tourism`, `Spike Scanner`,
  * `baseline ~0.3/sa`, `N kayıt işlendi`) vatandaş dostu Türkçeye çevirir veya kaldırır.
  */
+/**
+ * Kuru bürokratik "-mıştır / -miştir / -mektedir" kalıplarını sıcak, aktif ve
+ * doğrudan gazeteci Türkçesine çevirir (ör. "kapatılmıştır" -> "kapatıldı").
+ * Yalnızca bilinen, güvenli fiil çekimlerini dönüştürür; uydurma metin üretmez.
+ */
+const BUREAUCRATIC_TONE_RULES = [
+  [/\btespit\s+edilmiştir\b/gi, "tespit edildi"],
+  [/\btespit\s+edilmektedir\b/gi, "tespit ediliyor"],
+  [/\bedilmiştir\b/gi, "edildi"],
+  [/\bedilmektedir\b/gi, "ediliyor"],
+  [/\bbildirilmiştir\b/gi, "bildirildi"],
+  [/\bbildirilmektedir\b/gi, "bildiriliyor"],
+  [/\bkaydedilmiştir\b/gi, "kaydedildi"],
+  [/\bkaydedilmektedir\b/gi, "kaydediliyor"],
+  [/\bbaşlatılmıştır\b/gi, "başlatıldı"],
+  [/\btamamlanmıştır\b/gi, "tamamlandı"],
+  [/\bkapatılmıştır\b/gi, "kapatıldı"],
+  [/\baçılmıştır\b/gi, "açıldı"],
+  [/\byapılmıştır\b/gi, "yapıldı"],
+  [/\bverilmiştir\b/gi, "verildi"],
+  [/\bolunmuştur\b/gi, "olundu"],
+  [/\bolunmaktadır\b/gi, "olunuyor"],
+  [/\bugulanmıştır\b/gi, "uygulandı"],
+  [/uygulanmaktad[iı]r\b/gi, "uygulanıyor"],
+  [/\bgerekmektedir\b/gi, "gerekiyor"],
+  [/\bulunmaktadır\b/gi, "bulunuyor"],
+];
+
+export function softenBureaucraticTone(input) {
+  let text = String(input ?? "");
+  if (!text) return "";
+  for (const [pattern, replacement] of BUREAUCRATIC_TONE_RULES) {
+    text = text.replace(pattern, replacement);
+  }
+  return text;
+}
+
 export function sanitizeTelemetryText(input) {
   let text = decodeHtmlEntities(input);
   if (!text) return "";
   for (const [pattern, replacement] of TELEMETRY_LABEL_RULES) {
     text = text.replace(pattern, replacement);
   }
-  return text
-    // Sayım dökümü silindikten sonra artakalan boş etiketleri ("Çevre:", "Ulaşım:") temizle
-    .replace(/\b(?:ekonomi|çevre|turizm|ulaşım|sosyal|güvenlik|protokol|genel)\s*:\s*(?=[.,;!?]|$)/gi, "")
-    .replace(/\s{2,}/g, " ")
-    .replace(/\s+([.,;:!?])/g, "$1")
-    .replace(/\(\s*[,;]?\s*\)/g, "")
-    .trim();
+  return softenBureaucraticTone(
+    text
+      // Sayım dökümü silindikten sonra artakalan boş etiketleri ("Çevre:", "Ulaşım:") temizle
+      .replace(/\b(?:ekonomi|çevre|turizm|ulaşım|sosyal|güvenlik|protokol|genel)\s*:\s*(?=[.,;!?]|$)/gi, "")
+      .replace(/\s{2,}/g, " ")
+      .replace(/\s+([.,;:!?])/g, "$1")
+      .replace(/\(\s*[,;]?\s*\)/g, "")
+      .trim()
+  );
 }
 
 export function escapeTelegramHtml(input) {
@@ -684,7 +737,8 @@ export function formatMarkdownToTelegramHtml(rawMarkdown, maxVisibleChars = SUMM
     const sanitizedLine = sanitizeTelemetryText(trimmed)
       .replace(/\s*\(Grup\s+[A-D]\s*[—–-]\s*[^)]+\)/gi, "")
       .replace(/\bGrup\s+[A-D]\s+canlı\s+senkronizasyon\b[^.!?]*/gi, "")
-      .replace(STALE_GOVERNOR_NAME_RE, VERIFIED_ACTIVE_MUGLA_GOVERNOR.isim)
+      .replace(STALE_GOVERNOR_FULL_NAME_RE, VERIFIED_ACTIVE_MUGLA_GOVERNOR.isim)
+      .replace(STALE_GOVERNOR_SURNAME_RE, VERIFIED_ACTIVE_MUGLA_GOVERNOR.isim)
       .replace(/\bsenkronize\s+edildi\b/gi, "güncellendi")
       .trim();
 
@@ -841,6 +895,27 @@ function stripRedundantPrefixesFromTitle(rawTitle, district, sourceLabel) {
   return title;
 }
 
+/**
+ * Başlık, gövdenin kelime ortasında kesilmiş bir ön eki mi? (örn. başlık
+ * "...itibariyle Bod", gövde "...itibariyle Bodrum yarımadasında ...").
+ * Böylece yarım kelime bültene sızmaz; başlık gövdenin tam cümlesiyle iyileştirilir.
+ */
+function isMidWordTruncation(cleanTitle, cleanBody) {
+  if (!cleanTitle || !cleanBody) return false;
+  const title = cleanTitle.trim();
+  const body = cleanBody.trim();
+  if (title.length < 12 || body.length <= title.length) return false;
+  // Gövde, başlıkla (büyük/küçük harf duyarsız) başlıyor mu?
+  if (body.slice(0, title.length).toLocaleLowerCase("tr-TR") !== title.toLocaleLowerCase("tr-TR")) {
+    return false;
+  }
+  // Başlık cümle sonu işaretiyle bitmiyorsa ve gövde hemen bir harfle devam ediyorsa
+  // bu bir kelime-ortası kesintisidir (normal ayrı başlık/gövde boşlukla ayrılır).
+  if (/[.!?…:;]$/.test(title)) return false;
+  const nextChar = body.charAt(title.length);
+  return /[\p{L}]/u.test(nextChar);
+}
+
 function isBodyDuplicateOfTitle(cleanTitle, cleanBody) {
   if (!cleanBody) return true;
   const normTitle = normalizeTurkishForMatch(cleanTitle);
@@ -950,6 +1025,9 @@ export const UNREALISTIC_TRAFFIC_DENSITY_THRESHOLD = 100;
  */
 export function isUnrealisticTrafficAlert(alert) {
   if (!alert || typeof alert !== "object") return false;
+  // Teyitli (corroborated) trafik uyarıları gerçek dışı %100 bile olsa KORUNUR;
+  // yalnızca teyitsiz probe okumaları bastırılır.
+  if (hasTrafficVerification(alert)) return false;
   const rawTitle = typeof alert.title === "string" ? alert.title.trim() : "";
   const rawBodyCandidate = alert.description || alert.summary || alert.body || alert.message || "";
   const rawBody = typeof rawBodyCandidate === "string" ? rawBodyCandidate.trim() : "";
@@ -983,6 +1061,97 @@ export function extractAlertDistrict(alert) {
     alert?.description || alert?.summary || alert?.body || alert?.message || "";
   const rawBody = typeof rawBodyCandidate === "string" ? rawBodyCandidate.trim() : "";
   return extractDistrictForAlert(alert, rawTitle, rawBody);
+}
+
+/**
+ * Vatandaşa gösterilmeye değer, doğrulanmış trafik/altyapı olayı mı?
+ * - Gerçek kaza, kapanma, ağır hasar veya doğal afet (heyelan/sel) sinyali varsa: göster.
+ * - Aksi halde %100 (ve üzeri) yoğunluk, TomTom'un kırsal ilçelerdeki gerçek dışı
+ *   kış "yüzde yüz tıkanıklık" yanılgısıdır → bastırılır.
+ * - Teyitli olay yoksa ve yoğunluk <%85 ise düşük/orta gürültü sayılır → bastırılır.
+ */
+const VERIFIED_TRAFFIC_INCIDENT_RE =
+  /(?:kaza|çarpış|zincirleme|can kaybı|yaral|facia|devril|takla|kapan|kapalı|heyelan|göçük|çökme|su baskını|patlama|yangın|barikat|yol kapal|\bsel\b|sel bas|taşkın)/i;
+const SEVERE_CONGESTION_PCT = 85;
+
+function isVerifiedTrafficIncidentText(text) {
+  return VERIFIED_TRAFFIC_INCIDENT_RE.test(String(text ?? ""));
+}
+
+/**
+ * Metinde açık bir trafik/yoğunluk sinyali var mı?
+ * Yalnızca "yoğunluk(ları)" / "trafik yoğunluğu" / "tıkanıklık" gibi trafik-density
+ * ifadeleri yeterlidir. Ekonomi/enerji "%100 değişiklik" gibi trafik-olmayan
+ * yüzdelik anomaliler trafik sayılmaz ve ASLA bastırılmaz.
+ */
+function hasTrafficDensitySignal(rawTitle, rawBody) {
+  const norm = normalizeTurkishForMatch(`${rawTitle} ${rawBody}`);
+  if (!norm) return false;
+  return /yogunlug|trafik yogunlugu|tikanik|trafik sikismasi/.test(norm);
+}
+
+/**
+ * Teyitli (corroborated) trafik uyarısı mı?
+ * `traffic-teyit` edge function'ı doğrulandığında `metadata.verified=true` ve
+ * `metadata.verified_sources=[...]` yazar. Bu tür kayıtlar %100 bile olsa bastırılmaz.
+ */
+function hasTrafficVerification(alert) {
+  if (!alert || typeof alert !== "object") return false;
+  const meta = alert.metadata && typeof alert.metadata === "object" ? alert.metadata : {};
+  if (alert.verified === true || meta.verified === true || meta.corroborated === true) {
+    return true;
+  }
+  const sources = meta.verified_sources ?? meta.verifiedSources ?? alert.verified_sources;
+  return Array.isArray(sources) && sources.length > 0;
+}
+
+export function isUnverifiedTrafficNoise(rawTitle, rawBody) {
+  // Trafik-density sinyali yoksa (%100 ekonomi/enerji anomalisi dahil) bastırma UYGULANMAZ.
+  if (!hasTrafficDensitySignal(rawTitle, rawBody)) return false;
+  if (isVerifiedTrafficIncidentText(`${rawTitle} ${rawBody}`)) return false;
+  const density = extractTrafficDensityPct(rawBody) ?? extractTrafficDensityPct(rawTitle);
+  if (density === null) return false; // Yoğunluk bilgisi yoksa standart eleme geçerli
+  if (density >= 100) return true; // %100 kış/probe yanılgısı (teyitsiz)
+  if (density < SEVERE_CONGESTION_PCT) return true; // Teyitli ağır tıkanıklık değil
+  return false; // %85+ ağır tıkanıklık (teyitli sayılır)
+}
+
+const EARTHQUAKE_RE = /(?:\bdeprem\b|\bearthquake\b|\bsars(?:ıntı|inti)\b)/i;
+
+/** Metindeki deprem büyüklüğünü (M, Mw, "2.4 büyüklüğünde" ...) sayı olarak çıkarır. */
+export function extractMagnitude(rawText) {
+  const text = String(rawText ?? "");
+  const patterns = [
+    /\b(?:m|mw|ml|mb|magnitude|büyüklük|büyüklüğünde|şiddetinde)\s*[:=]?\s*(\d(?:[.,]\d+)?)/i,
+    /(\d(?:[.,]\d+)?)\s*(?:büyüklük|büyüklüğünde|şiddetinde|magnitude|\bmw\b|\bml\b|\bm\b)/i,
+  ];
+  for (const re of patterns) {
+    const match = text.match(re);
+    if (match) {
+      const value = Number(match[1].replace(",", "."));
+      if (Number.isFinite(value)) return value;
+    }
+  }
+  return null;
+}
+
+/**
+ * Mikro-deprem (M < 3.0) kayıtlarını tespit eder. Bunlar vatandaş bülteninde
+ * gürültü yaratır; yalnızca hissedilen/anlamlı depremler gösterilmelidir.
+ * Büyüklük bilgisi yoksa bastırılmaz (doğrulanamayan veri korunur).
+ */
+export function isMicroEarthquake(alert) {
+  if (!alert || typeof alert !== "object") return false;
+  const haystack = [alert.title, alert.description, alert.summary, alert.body, alert.message]
+    .filter((value) => typeof value === "string" && value.trim())
+    .join(" ");
+  const type = String(alert.type || alert.category || "").toLowerCase();
+  const isQuake = EARTHQUAKE_RE.test(haystack) || type === "deprem";
+  if (!isQuake) return false;
+  const rawMag = alert.magnitude ?? alert.mag ?? extractMagnitude(haystack);
+  const mag = rawMag === null || rawMag === undefined || rawMag === "" ? null : Number(rawMag);
+  if (mag === null || !Number.isFinite(mag)) return false;
+  return mag < 3.0;
 }
 
 /**
@@ -1088,16 +1257,19 @@ export function extractStructuredAlerts(alerts, maxAlerts = 4) {
       seenKeys.add(dedupeKey);
       titlePart = buildTrafficHeadline(district, rawTitle, rawBody);
     } else {
-      const cleanTitle = stripRedundantPrefixesFromTitle(rawTitle, district, sourceLabel);
-      if (!cleanTitle) continue;
+      let cleanTitle = stripRedundantPrefixesFromTitle(rawTitle, district, sourceLabel);
       const cleanBody = stripRedundantPrefixesFromTitle(rawBody, district, sourceLabel);
-      const duplicateBody = isBodyDuplicateOfTitle(cleanTitle, cleanBody);
+      // İyileştirme: başlık gövdenin kelime-ortasında kesilmiş ön eki ise başlığı
+      // gövdenin tam cümlesine çevir; "itibariyle Bod" gibi yarım kelime bültene girmez.
+      const healedTitle =
+        cleanBody && isMidWordTruncation(cleanTitle, cleanBody) ? cleanBody : cleanTitle;
+      const duplicateBody = isBodyDuplicateOfTitle(healedTitle, cleanBody);
 
-      const dedupeKey = `${normalizeTurkishForMatch(district)}|${normalizeTurkishForMatch(cleanTitle).slice(0, 80)}`;
+      const dedupeKey = `${normalizeTurkishForMatch(district)}|${normalizeTurkishForMatch(healedTitle).slice(0, 80)}`;
       if (seenKeys.has(dedupeKey)) continue;
       seenKeys.add(dedupeKey);
 
-      titlePart = cleanTitle;
+      titlePart = healedTitle;
       descriptionPart = duplicateBody ? "" : cleanBody;
     }
 
@@ -1146,11 +1318,13 @@ export function extractStructuredAlerts(alerts, maxAlerts = 4) {
  * temiz Telegram HTML satırlarına dönüştürür:
  * `🟠 <b>[İlçe]</b> Temiz kısa başlık — <i>Kaynak</i>`
  */
+function renderAlertItemForTelegram(item) {
+  const sourceHtml = item.sourceLabel ? ` — <i>${escapeTelegramHtml(item.sourceLabel)}</i>` : "";
+  return `${item.icon} <b>[${escapeTelegramHtml(item.district)}]</b> ${escapeTelegramHtml(item.headline)}${sourceHtml}`;
+}
+
 export function formatAlertsForTelegram(alerts, maxAlerts = 4) {
-  return extractStructuredAlerts(alerts, maxAlerts).map((item) => {
-    const sourceHtml = item.sourceLabel ? ` — <i>${escapeTelegramHtml(item.sourceLabel)}</i>` : "";
-    return `${item.icon} <b>[${escapeTelegramHtml(item.district)}]</b> ${escapeTelegramHtml(item.headline)}${sourceHtml}`;
-  });
+  return extractStructuredAlerts(alerts, maxAlerts).map((item) => renderAlertItemForTelegram(item));
 }
 
 /**
@@ -1169,9 +1343,23 @@ function buildCitizenMetricSummary(catKey, metrics) {
   };
 
   if (catKey === "ekonomi") {
-    // Statik, her gün aynı yinelenen yerel yönetim bütçesi satırı
-    // ("Yerel yönetim bütçesi 44.8 Milyar ₺ (2026)") günlük bültenden KALDIRILDI;
-    // yalnızca gerçek 24-48 saatlik yeni ekonomik gelişmeler yüzeye çıkar.
+    // Statik, her gün tekrarlayan "Yerel yönetim bütçesi X Milyar ₺ (Y)" satırı YASAK.
+    // Yalnızca bu turda doğrulanan, gerçekten yeni bir bütçe/ihale/yatırım gelişmesi varsa onu göster.
+    const updates =
+      metrics.economyUpdates && typeof metrics.economyUpdates === "object"
+        ? metrics.economyUpdates
+        : null;
+    const items = Array.isArray(updates?.items) ? updates.items : [];
+    const freshItem = items.find(
+      (item) => item && typeof item.title === "string" && item.title.trim()
+    );
+    if (freshItem) {
+      const amount =
+        typeof freshItem.amountLabel === "string" && freshItem.amountLabel.trim()
+          ? ` — ${freshItem.amountLabel.trim()}`
+          : "";
+      return `${freshItem.title.trim()}${amount}`;
+    }
     return "";
   }
 
@@ -1331,8 +1519,8 @@ function isProtocolRowActive(member) {
   const name = String(member.isim || member.name || "").trim();
   if (!name) return false;
 
-  // Stale / görevden alınmış eski Muğla Valisi kaydını kesinlikle ele
-  if (STALE_GOVERNOR_NAME_RE.test(name)) return false;
+  // Stale / yanlış Muğla Valisi kaydını (Dr. İdris Akbıyık) Türkçe-bilinçli eşleştirmeyle kesinlikle ele
+  if (isStaleMuglaGovernorName(name)) return false;
 
   return true;
 }
@@ -1479,6 +1667,37 @@ export function selectPrimaryAiSummary(aiSummaries) {
   return String(chosen.summary || chosen.content || "").trim();
 }
 
+// Günün Özeti'nde aktif uyarılar varken çıkan çelişkili / jenerik "acil uyarı
+// bulunmuyor" kalıp satırları. Gerçek uyarı varsa bu satırlar bültene sızmamalı.
+const CONTRADICTORY_SUMMARY_LINE_RE =
+  /(?:acil\s+uyar[ıi]\s+bulunmuyor|baraj\s+ve\s+deniz\s+durumu\s+izleniyor|yol\s+ve\s+altyap[ıi]\s+ak[ıi][şs][ıi]nda\s+g[üu]ncel\s+bir\s+aksama\s+bildirilmedi)/i;
+
+/**
+ * Günün Özeti'ni (ham AI özeti) aktif uyarılarla senkronize eder:
+ * - Listede bastırılmamış gerçek bir uyarı varsa, özetteki çelişkili "acil uyarı
+ *   bulunmuyor / izleniyor / aksam a bildirilmedi" satırlarını ayıklar.
+ * - Aktif uyarı yoksa özeti olduğu gibi döner (bilgi kaybı olmaz).
+ * Hem e-posta hem Telegram bülteni aynı fonksiyonu kullanır; böylece iki kanalda
+ * asla çelişkili metin üretmez.
+ */
+export function sanitizeDailySummaryAgainstAlerts(rawSummary, alerts) {
+  const text = String(rawSummary ?? "").trim();
+  if (!text) return "";
+  const list = Array.isArray(alerts) ? alerts : [];
+  const hasActiveAlert = list.some(
+    (alert) => alert && typeof alert === "object" && !isSuppressedDigestAlert(alert)
+  );
+  if (!hasActiveAlert) return text;
+  // Aktif uyarı varken çelişkili satırları ayıkla; özette başka gerçek satır yoksa
+  // boş metin döner (bülten "acil uyarı bulunmuyor" çelişkisine asla düşmez).
+  return text
+    .split("\n")
+    .map((line) => line.trim())
+    .filter((line) => line && !CONTRADICTORY_SUMMARY_LINE_RE.test(line))
+    .join("\n")
+    .trim();
+}
+
 /**
  * Satır bazlı güvenli mesaj uzunluğu sınırı:
  * HTML etiketlerini veya kelimeleri asla ortadan kesmez; üst başlık ile alt panel bağlantısını korur.
@@ -1548,7 +1767,11 @@ export function buildDailyDigestHtml({
   ];
 
   // 1. Günün Özeti (ai_summaries — temiz Telegram HTML, ham Markdown ve yarım kelime yok)
-  const rawSummary = selectPrimaryAiSummary(freshAiSummaries);
+  // Aktif uyarılar varken çelişkili "acil uyarı bulunmuyor" satırları ayıklanır.
+  const rawSummary = sanitizeDailySummaryAgainstAlerts(
+    selectPrimaryAiSummary(freshAiSummaries),
+    freshAlerts
+  );
   const formattedSummary = formatMarkdownToTelegramHtml(rawSummary, SUMMARY_MAX_VISIBLE_LENGTH);
   if (formattedSummary) {
     lines.push(`<b>🧭 Günün Özeti</b>`);
@@ -1557,7 +1780,10 @@ export function buildDailyDigestHtml({
   }
 
   // 2. Güncel Uyarılar (alert_events — tekilleştirilmiş, kaynak öneki temizlenmiş, ≤140 karakter)
-  const alertLines = formatAlertsForTelegram(freshAlerts, 4);
+  // TEK KAYNAK: hem uyarı listesi hem de varsa özet sayacı aynı `alertItems` dizisinden türer;
+  // böylece "Günün Özeti %50" derken "Güncel Uyarılar %44" gibi çelişkiler asla oluşmaz.
+  const alertItems = extractStructuredAlerts(freshAlerts, 4);
+  const alertLines = alertItems.map((item) => renderAlertItemForTelegram(item));
   lines.push(`<b>🚨 Güncel Uyarılar (${alertLines.length})</b>`);
   if (alertLines.length > 0) {
     lines.push(...alertLines);
@@ -1597,10 +1823,6 @@ export function buildDailyDigestHtml({
     lines.push("");
   }
 
-  // Vatandaş topluluk/katılım alt satırı: organik paylaşımı ve geri bildirimi teşvik eder.
-  lines.push(`<i>${escapeTelegramHtml(DIGEST_COMMUNITY_FOOTER)}</i>`);
-  lines.push("");
-
-  const footerLine = `🔗 <a href="${escapeTelegramHtml(safeSiteUrl)}">Muğla Monitör Canlı Panel</a>`;
+  const footerLine = `<b>${escapeTelegramHtml(DIGEST_COMMUNITY_FOOTER)}</b>\n🔗 <a href="${escapeTelegramHtml(safeSiteUrl)}">Muğla Monitör Canlı Panel</a>`;
   return clampTelegramHtmlSafely(lines, footerLine, TELEGRAM_MAX_MESSAGE_LENGTH);
 }

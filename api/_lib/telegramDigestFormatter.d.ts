@@ -90,6 +90,28 @@ export declare function isSuppressedInternalAlert(
   alert: AlertEventRow | Record<string, unknown> | null | undefined
 ): boolean;
 export declare function sanitizePublicSiteUrl(raw?: string): string;
+export declare function sanitizeDailySummaryAgainstAlerts(
+  rawSummary: string,
+  alerts: Array<AlertEventRow | Record<string, unknown>>
+): string;
+export declare const DIGEST_COMMUNITY_FOOTER: string;
+export declare const DIGEST_FRESHNESS_HOURS: number;
+export declare function softenBureaucraticTone(input: unknown): string;
+export declare function extractMagnitude(rawText: unknown): number | null;
+export declare function isMicroEarthquake(
+  alert: AlertEventRow | Record<string, unknown> | null | undefined
+): boolean;
+export declare function isMicroEarthquakeAlert(
+  alert: AlertEventRow | Record<string, unknown> | null | undefined
+): boolean;
+export declare function isUnverifiedTrafficNoise(rawTitle: string, rawBody?: string): boolean;
+export declare const UNREALISTIC_TRAFFIC_DENSITY_THRESHOLD: number;
+export declare function isUnrealisticTrafficAlert(
+  alert: AlertEventRow | Record<string, unknown> | null | undefined
+): boolean;
+export declare function isSuppressedDigestAlert(
+  alert: AlertEventRow | Record<string, unknown> | null | undefined
+): boolean;
 export declare function truncateAtBoundary(
   rawText: string,
   maxLength: number,

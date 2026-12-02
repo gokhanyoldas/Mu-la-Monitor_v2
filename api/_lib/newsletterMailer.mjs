@@ -16,6 +16,7 @@
 
 import {
   ALERT_RECENCY_FIELDS,
+  DIGEST_COMMUNITY_FOOTER,
   escapeTelegramHtml,
   extractCitizenMonitorItems,
   extractStructuredAlerts,
@@ -25,6 +26,7 @@ import {
   getFreshnessCutoffIso,
   getIstanbulDateKey,
   resolveActiveMuglaProtocol,
+  sanitizeDailySummaryAgainstAlerts,
   sanitizePublicSiteUrl,
   selectPrimaryAiSummary,
   sortRowsByRecency,
@@ -244,7 +246,10 @@ export function buildNewsletterEmailContent({
   const selectedDistrictSet = new Set(selectedDistricts.map(normalizeDistrictKey));
   const hasSelectedDistricts = selectedDistrictSet.size > 0;
 
-  const rawSummary = selectPrimaryAiSummary(freshAiSummaries);
+  const rawSummary = sanitizeDailySummaryAgainstAlerts(
+    selectPrimaryAiSummary(freshAiSummaries),
+    freshAlerts
+  );
   const summaryRendered = renderSummaryBlocksForEmail(rawSummary);
 
   const allAlerts = extractStructuredAlerts(freshAlerts, 6);
@@ -354,8 +359,8 @@ export function buildNewsletterEmailContent({
               <tr>
                 <td style="padding:10px 12px;background:${isFocus ? "#0b221c" : "#111b29"};border:1px solid ${isFocus ? "#10b981" : "#1e293b"};border-radius:8px;">
                   <div style="font-size:13px;line-height:1.55;color:#f1f5f9;">
-                    <span style="display:inline-block;padding:1px 7px;border-radius:4px;background:${colors.bg};border:1px solid ${colors.border};color:${colors.text};font-size:11px;font-weight:700;margin-right:6px;">${item.icon} ${escapeTelegramHtml(item.district)}</span>${focusBadge}
-                    <span style="display:inline-block;margin-top:4px;">${cardTitle}${sourcePart}</span>
+                    <span style="display:inline-block;padding:1px 7px;border-radius:4px;background:${colors.bg};border:1px solid ${colors.border};color:${colors.text};font-size:11px;font-weight:700;margin-right:6px;">${item.icon} ${escapeTelegramHtml(item.district)}</span>${focusBadge}${sourcePart}
+                    <div style="display:block;margin-top:4px;">${cardTitle}</div>
                   </div>
                   ${cardDescription ? `<div style="font-size:12px;line-height:1.5;color:#cbd5e1;margin-top:4px;">${cardDescription}</div>` : ""}
                 </td>
@@ -479,6 +484,19 @@ export function buildNewsletterEmailContent({
             ${monitorSection}
             ${protocolSection}
 
+            <!-- Topluluk & Organik Paylaşım Daveti (ortak DIGEST_COMMUNITY_FOOTER, kaçışlanmış) -->
+            <tr>
+              <td style="padding:16px 24px 0;">
+                <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background:#08241d;border:1px solid #10b981;border-radius:10px;">
+                  <tr>
+                    <td style="padding:12px 16px;font-size:13px;line-height:1.6;color:#d1fae5;">
+                      ${escapeTelegramHtml(DIGEST_COMMUNITY_FOOTER)}
+                    </td>
+                  </tr>
+                </table>
+              </td>
+            </tr>
+
             <!-- Canlı Panel CTA -->
             <tr>
               <td align="center" style="padding:22px 24px 24px;">
@@ -557,6 +575,10 @@ export function buildNewsletterEmailContent({
   textParts.push(
     `Canlı Panel: ${safeSiteUrl}`,
     `Tek tıkla abonelikten çık (KVKK/İYS): ${unsubscribeUrl}`
+  );
+  textParts.push(
+    "",
+    DIGEST_COMMUNITY_FOOTER.replace(/<[^>]+>/g, "")
   );
 
   return {

@@ -130,13 +130,13 @@ describe("Newsletter daily delivery — dark/emerald HTML rendering hygiene & pe
         {
           isim: "Seddar YAVUZ",
           unvan: "Muğla Valisi",
-          status: "archived",
+          status: "active",
           updated_at: "2026-11-30T00:00:00Z",
         },
         {
           isim: "Dr. İdris Akbıyık",
           unvan: "Muğla Valisi",
-          status: "active",
+          status: "archived",
           updated_at: "2026-11-29T10:00:00Z",
         },
         {
@@ -181,9 +181,9 @@ describe("Newsletter daily delivery — dark/emerald HTML rendering hygiene & pe
     expect(result.html).toContain("Fethiye");
     expect(result.html).toContain("Marmaris");
 
-    // Active governor verified, stale Seddar YAVUZ excluded
-    expect(result.html).toContain("Dr. İdris Akbıyık");
-    expect(result.html).not.toContain("Seddar YAVUZ");
+    // Active governor verified (Seddar Yavuz), stale İdris Akbıyık excluded
+    expect(result.html).toContain("Seddar YAVUZ");
+    expect(result.html).not.toContain("İdris Akbıyık");
 
     // No mid-word truncation before ellipsis (if truncated, ends cleanly on a full word/sentence)
     expect(result.html).not.toMatch(/[a-zçğıöşü]{1,2}…/i);
@@ -584,7 +584,9 @@ describe("Digest quality regression fixes (email, Telegram & autonomous agent)",
     expect(agentSummary).toContain("Marmaris'te trafik yoğunluğu %74");
     expect(agentSummary).toContain("ADM Elektrik Fethiye Merkez");
 
-    // Also verify buildBridgeTablePayloads writes the synced summary into ai_summaries
+    // Also verify buildBridgeTablePayloads writes the synced summary into ai_summaries.
+    // NOT: ham `findings.alerts` özete sızmaz (Qodo 1); doğrulanmış uyarılar
+    // `validatedAlertRows` kanalından beslenir — test bu kanalı kullanır.
     const bridge = buildBridgeTablePayloads({
       findings: {
         posts: [],
@@ -592,6 +594,7 @@ describe("Digest quality regression fixes (email, Telegram & autonomous agent)",
         damUpdates: [],
         protocolActivities: [],
       },
+      validatedAlertRows: activeAlerts,
       group: { id: "A", districts: ["Bodrum", "Milas"] },
       recentSocialPosts: [
         {
@@ -712,7 +715,11 @@ describe("Digest quality regression fixes (email, Telegram & autonomous agent)",
     });
 
     for (const rendered of [email.html, email.text, telegram]) {
-      expect(rendered).toContain("Dr. İdris Akbıyık");
+      // PR #47 Qodo fix: stale "Dr. İdris Akbıyık" kaydı yerine doğrulanmış güncel vali
+      // "Seddar Yavuz" gösterilir; eski vali adı vatandaş bültenine asla sızmaz.
+      expect(rendered).toContain("Seddar Yavuz");
+      expect(rendered).not.toContain("İdris Akbıyık");
+      expect(rendered).not.toContain("Akbıyık");
       expect(rendered).toContain("Ahmet Aras");
       expect(rendered).not.toContain("İzlenen aktif protokol kaydı");
       expect(rendered).not.toContain("440");

@@ -218,7 +218,16 @@ describe("Gazeteci düzeyi günlük bülten — ham metrik ve sayım dökümü y
           content: JSON.stringify({
             tabKey: "ekonomi",
             summary: "Toplam yerel yönetim bütçesi 44.8 Milyar ₺ (2026); 0 güncel ekonomi sinyali işlendi.",
-            metrics: { combinedTotalBillionTry: 44.8, budgetYear: 2026, socialMentions: 0 },
+            metrics: {
+              combinedTotalBillionTry: 44.8,
+              budgetYear: 2026,
+              socialMentions: 0,
+              economyUpdates: {
+                items: [
+                  { title: "Muğla Büyükşehir yeni toplu taşıma ihalesi sonuçlandı", amountLabel: "1.8 Milyar ₺" },
+                ],
+              },
+            },
           }),
         },
         {
@@ -236,7 +245,10 @@ describe("Gazeteci düzeyi günlük bülten — ham metrik ve sayım dökümü y
     });
 
     expect(html).toContain("🏙️ Öne Çıkan Şehir Gelişmeleri");
-    expect(html).toContain("Yerel yönetim bütçesi 44.8 Milyar ₺ (2026)");
+    // Statik, her gün tekrarlayan bütçe satırı artık bültene girmez (yalnızca yeni gelişmeler)
+    expect(html).not.toContain("Yerel yönetim bütçesi 44.8 Milyar ₺ (2026)");
+    // Bu turda doğrulanan somut gelişme gösterilir
+    expect(html).toContain("Muğla Büyükşehir yeni toplu taşıma ihalesi sonuçlandı");
     // Gerçek doğrulanmış bilgi yoksa kategori tamamen çıkarılır (boş sayım satırı yok)
     expect(html).not.toMatch(/turizm sinyali/i);
     expect(html).not.toMatch(/0 güncel/i);

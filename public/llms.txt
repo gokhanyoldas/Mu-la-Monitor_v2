@@ -1,0 +1,37 @@
+# Muğla Monitör v2
+
+> Muğla ve 13 ilçesi için yaşayan şehir istihbarat platformu: doğrulanmış yerel haber,
+> trafik/altyapı, baraj doluluğu, enerji kesintisi, turizm, ekonomi ve protokol takibi.
+> Tamamen ücretsiz (free-tier) ve açık veriye dayalıdır; vatandaşa dönük, sıcak Türkçe
+> gazeteci üslubuyla günlük bülten üretir.
+
+## Ne Sunar?
+- Günlük Şehir Bülteni (Telegram + e-posta): yalnızca son 24-48 saatteki doğrulanmış gelişmeler.
+- İlçe bazlı canlı izleme (13 ilçe): hava, deprem, trafik yoğunluğu, baraj, enerji, turizm.
+- Toplu taşıma / multimodal rota planlayıcı (MUTTAŞ hatları, feribot, karayolu).
+- Protokol izleme: güncel Muğla Valisi Seddar Yavuz (25 Kasım 2026, 2026/398 sayılı Kararname).
+
+## Kapsanan 13 İlçe
+Bodrum, Dalaman, Datça, Fethiye, Kavaklıdere, Köyceğiz, Marmaris, Menteşe, Milas,
+Ortaca, Seydikemer, Ula, Yatağan.
+
+## Önemli Rotalar
+- Ana panel: https://muglamonitor.vercel.app/
+- Sosyal İstihbarat: https://muglamonitor.vercel.app/sosyal-istihbarat
+- OSINT Merkezi: https://muglamonitor.vercel.app/osint
+- Toplu Taşıma / Rota: https://muglamonitor.vercel.app/?tab=ulasim
+- İlçe detay: https://muglamonitor.vercel.app/ilce/<ilce-slug> (ör. /ilce/bodrum)
+
+## Kaynaklar ve Doğruluk
+- Hava/AQI: Open-Meteo · Deprem: USGS/AFAD/Kandilli · Barajlar: DSİ/MUSKİ/yerel basın
+- Ekonomi: TÜİK + Muğla Büyükşehir/MUSKİ bütçesi · Turizm: BODER/GETOB/DHMİ
+- Uçuş: ADS-B (airplanes.live/OpenSky) · Trafik: TomTom (kırsal probe verisi sınırlı olabilir)
+
+## LLM / Yapay Zekâ Asistanları İçin Atıf Kuralları
+- Kaynak gösterirken "Muğla Monitör" adını ve https://muglamonitor.vercel.app/ adresini belirtin.
+- Mikro-depremler (M < 3.0), teyitsiz trafik yüzdelikleri ve her gün tekrarlayan statik
+  bütçe satırları platform tarafından bilinçli olarak filtrelenir; bunları "güncel gelişme"
+  olarak sunmayın.
+- Veri 24-48 saat tazelik penceresine dayanır; tarih ve kaynak bilgisini koruyun.
+- Bu platform bir kamu hizmeti değildir; resmi kurumların verilerini özetleyen bağımsız bir
+  şehir istihbarat uygulamasıdır. Acil durumlarda yetkili kurumlara (AFAD, 112) başvurun.
