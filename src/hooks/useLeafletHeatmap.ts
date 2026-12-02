@@ -1,9 +1,11 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import type L from "leaflet";
-import { supabase, isSupabaseClientConfigured } from "@/integrations/supabase/client";
-import { subscribeToRealtimeTable } from "@/lib/supabase-realtime-singleton";
 import { useMonitorStore } from "@/store/useMonitorStore";
 import { useRealtimeAlerts } from "@/hooks/useRealtimeAlerts";
+import {
+  useMonitorDataQuery,
+  useTomtomTrafficQuery,
+} from "@/queries/dashboardQueries";
 import {
   createLeafletHeatLayer,
   type LeafletHeatLayer,
@@ -12,9 +14,7 @@ import {
 import {
   buildNormalizedHeatmapPoints,
   type HeatmapPoint,
-  type RawMonitorDataRow,
 } from "@/lib/heatmapUtils";
-import type { TrafficHotspotEntry } from "@/data/officialReferenceData";
 
 export const DEFAULT_HEATMAP_OPTIONS: HeatLayerOptions = {
   radius: 28,
@@ -112,12 +112,6 @@ export function useLeafletHeatmap(
   }, [map, enabled, points, mergedOptions]);
 }
 
-interface TrafficLivePayload {
-  hotspots?: TrafficHotspotEntry[];
-  zones?: Array<TrafficHotspotEntry & { lng?: number }>;
-  isReference?: boolean;
-}
-
 export interface UseMuglaHeatmapPointsOptions {
   districtFilter?: string | null;
   extraPoints?: HeatmapPoint[];
@@ -127,7 +121,7 @@ export interface UseMuglaHeatmapPointsOptions {
 /**
  * Feeds normalized `[lat, lng, intensity]` points from active verified district
  * traffic (`monitor_data` + live traffic cache) and OSINT alert coordinates
- * (`alert_events`) for Leaflet heatmaps without requiring a QueryClientProvider.
+ * (`alert_events`) via deduplicated React Query v5 hooks.
  */
 export function useMuglaHeatmapPoints(
   options: UseMuglaHeatmapPointsOptions = {}
@@ -137,79 +131,8 @@ export function useMuglaHeatmapPoints(
   const districtsRegistry = useMonitorStore((s) => s.districtsRegistry);
   const { alerts } = useRealtimeAlerts({ minSeverity: "medium", maxAlerts: 50 });
 
-  const [monitorRows, setMonitorRows] = useState<RawMonitorDataRow[]>([]);
-  const [trafficPayload, setTrafficPayload] = useState<TrafficLivePayload | null>(null);
-
-  useEffect(() => {
-    if (!enabled || !isSupabaseClientConfigured || typeof supabase?.from !== "function") {
-      return;
-    }
-
-    let cancelled = false;
-
-    const loadSnapshot = async () => {
-      try {
-        const [monitorRes, trafficRes] = await Promise.allSettled([
-          Promise.resolve(
-            supabase
-              .from("monitor_data")
-              .select("source, district_name, content, sentiment, category, created_at")
-              .order("created_at", { ascending: false })
-              .limit(50)
-          ),
-          Promise.resolve(
-            supabase
-              .from("live_data_cache")
-              .select("data")
-              .eq("data_type", "traffic_density")
-              .limit(1)
-          ),
-        ]);
-
-        if (cancelled) return;
-
-        if (
-          monitorRes.status === "fulfilled" &&
-          !monitorRes.value?.error &&
-          Array.isArray(monitorRes.value?.data)
-        ) {
-          setMonitorRows(monitorRes.value.data as RawMonitorDataRow[]);
-        }
-
-        if (
-          trafficRes.status === "fulfilled" &&
-          !trafficRes.value?.error &&
-          Array.isArray(trafficRes.value?.data) &&
-          trafficRes.value.data.length > 0
-        ) {
-          const row = trafficRes.value.data[0] as { data?: TrafficLivePayload };
-          if (row?.data && typeof row.data === "object") {
-            setTrafficPayload(row.data);
-          }
-        }
-      } catch {
-        // Non-fatal: keep existing reactive store + alert points
-      }
-    };
-
-    void loadSnapshot();
-
-    const unsubMonitor = subscribeToRealtimeTable("monitor_data", () => {
-      if (!cancelled) void loadSnapshot();
-    });
-    const unsubCache = subscribeToRealtimeTable("live_data_cache", (payload) => {
-      const row = payload?.new as { data_type?: string; data?: TrafficLivePayload } | undefined;
-      if (!cancelled && row?.data_type === "traffic_density" && row.data) {
-        setTrafficPayload(row.data);
-      }
-    });
-
-    return () => {
-      cancelled = true;
-      unsubMonitor();
-      unsubCache();
-    };
-  }, [enabled]);
+  const { data: monitorRows = [] } = useMonitorDataQuery({ limit: 50, enabled });
+  const { data: trafficPayload } = useTomtomTrafficQuery({ enabled });
 
   return useMemo(() => {
     const rawHotspots = trafficPayload?.hotspots ?? trafficPayload?.zones ?? [];

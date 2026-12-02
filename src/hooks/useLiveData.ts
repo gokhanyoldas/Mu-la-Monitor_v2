@@ -1,5 +1,5 @@
 import { useEffect, useRef } from "react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { queryOptions, useQuery, useQueryClient } from "@tanstack/react-query";
 import { supabase, isSupabaseClientConfigured } from "@/integrations/supabase/client";
 import {
   isSupabaseRuntimeAvailable,
@@ -12,6 +12,7 @@ import {
   DEFAULT_WEATHER_SNAPSHOT,
   eaqiToTurkishLabel,
   weatherCodeToTurkish,
+  type TrafficHotspotEntry,
 } from "@/data/officialReferenceData";
 
 export type DataType =
@@ -21,16 +22,66 @@ export type DataType =
   | "gastronomy" | "budget" | "culture" | "life_quality"
   | "earthquakes" | "all";
 
+export interface OpenMeteoWeatherSnapshot {
+  temperature: number;
+  humidity: number;
+  windspeed: number;
+  wind_speed: number;
+  uv_index: number;
+  sea_temp: number;
+  condition: string;
+  source: string;
+  fetched_at: string;
+  isReference: boolean;
+}
+
+export interface OpenMeteoAirQualitySnapshot {
+  aqi: number;
+  pm25: number;
+  pm10: number;
+  aqi_label: string;
+  quality_label: string;
+  source: string;
+  fetched_at: string;
+  isReference: boolean;
+}
+
+export interface TrafficDensitySnapshot {
+  hotspots?: TrafficHotspotEntry[];
+  zones?: Array<TrafficHotspotEntry & { lng?: number }>;
+  source?: string;
+  status?: string;
+  partial?: boolean;
+  stale?: boolean;
+  cache_hit?: boolean;
+  isCached?: boolean;
+  isReference?: boolean;
+  fetched_at?: string;
+  updated_at?: string;
+}
+
 // Map reference data types to their edge function
-const REFERENCE_TYPES = new Set([
+const REFERENCE_TYPES = new Set<DataType>([
   "demographics", "education", "health", "agriculture",
   "traffic_density", "gastronomy", "budget", "culture", "life_quality",
 ]);
 
-async function fetchWithTimeout(url: string, timeoutMs = 5500): Promise<Response | null> {
+async function fetchWithTimeout(
+  url: string,
+  timeoutMs = 5500,
+  externalSignal?: AbortSignal
+): Promise<Response | null> {
   if (typeof fetch !== "function") return null;
   const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
   const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
+  const onExternalAbort = () => controller?.abort();
+  if (externalSignal && controller) {
+    if (externalSignal.aborted) {
+      if (timer) clearTimeout(timer);
+      return null;
+    }
+    externalSignal.addEventListener("abort", onExternalAbort, { once: true });
+  }
   try {
     const resp = await fetch(url, controller ? { signal: controller.signal } : undefined);
     if (!resp || !resp.ok) return null;
@@ -39,79 +90,103 @@ async function fetchWithTimeout(url: string, timeoutMs = 5500): Promise<Response
     return null;
   } finally {
     if (timer) clearTimeout(timer);
+    if (externalSignal) {
+      externalSignal.removeEventListener("abort", onExternalAbort);
+    }
   }
 }
 
-async function fetchDirectPublicFallback<T>(type: DataType): Promise<T | null> {
-  if (type === "weather") {
-    const resp = await fetchWithTimeout(
-      "https://api.open-meteo.com/v1/forecast?latitude=37.2153&longitude=28.3636&current=temperature_2m,relative_humidity_2m,wind_speed_10m,weather_code&daily=uv_index_max&timezone=Europe%2FIstanbul&forecast_days=1"
-    );
-    if (resp) {
-      try {
-        const json = await resp.json();
-        const cur = json?.current;
-        if (cur && typeof cur.temperature_2m === "number") {
-          const temp = Math.round(cur.temperature_2m);
-          const wind = typeof cur.wind_speed_10m === "number" ? Math.round(cur.wind_speed_10m) : 12;
-          const humidity =
-            typeof cur.relative_humidity_2m === "number" ? Math.round(cur.relative_humidity_2m) : 60;
-          const uvMax = Array.isArray(json?.daily?.uv_index_max)
-            ? Math.round(Number(json.daily.uv_index_max[0] ?? 4))
-            : 4;
-          const code = typeof cur.weather_code === "number" ? cur.weather_code : 3;
-          return {
-            temperature: temp,
-            humidity,
-            windspeed: wind,
-            wind_speed: wind,
-            uv_index: Number.isFinite(uvMax) ? uvMax : 4,
-            sea_temp: Math.max(15, Math.min(27, temp + 3)),
-            condition: weatherCodeToTurkish(code),
-            source: "Open-Meteo Canlı",
-            fetched_at: new Date().toISOString(),
-            isReference: false,
-          } as T;
-        }
-      } catch {
-        // fallback below
+export async function fetchOpenMeteoWeatherSnapshot(
+  signal?: AbortSignal
+): Promise<OpenMeteoWeatherSnapshot> {
+  const resp = await fetchWithTimeout(
+    "https://api.open-meteo.com/v1/forecast?latitude=37.2153&longitude=28.3636&current=temperature_2m,relative_humidity_2m,wind_speed_10m,weather_code&daily=uv_index_max&timezone=Europe%2FIstanbul&forecast_days=1",
+    5500,
+    signal
+  );
+  if (resp) {
+    try {
+      const json = await resp.json();
+      const cur = json?.current;
+      if (cur && typeof cur.temperature_2m === "number") {
+        const temp = Math.round(cur.temperature_2m);
+        const wind = typeof cur.wind_speed_10m === "number" ? Math.round(cur.wind_speed_10m) : 12;
+        const humidity =
+          typeof cur.relative_humidity_2m === "number" ? Math.round(cur.relative_humidity_2m) : 60;
+        const uvMax = Array.isArray(json?.daily?.uv_index_max)
+          ? Math.round(Number(json.daily.uv_index_max[0] ?? 4))
+          : 4;
+        const code = typeof cur.weather_code === "number" ? cur.weather_code : 3;
+        return {
+          temperature: temp,
+          humidity,
+          windspeed: wind,
+          wind_speed: wind,
+          uv_index: Number.isFinite(uvMax) ? uvMax : 4,
+          sea_temp: Math.max(15, Math.min(27, temp + 3)),
+          condition: weatherCodeToTurkish(code),
+          source: "Open-Meteo Canlı",
+          fetched_at: new Date().toISOString(),
+          isReference: false,
+        };
       }
+    } catch {
+      // fallback below
     }
-    return DEFAULT_WEATHER_SNAPSHOT as T;
+  }
+  return DEFAULT_WEATHER_SNAPSHOT as OpenMeteoWeatherSnapshot;
+}
+
+export async function fetchOpenMeteoAirQualitySnapshot(
+  signal?: AbortSignal
+): Promise<OpenMeteoAirQualitySnapshot> {
+  const resp = await fetchWithTimeout(
+    "https://air-quality-api.open-meteo.com/v1/air-quality?latitude=37.2153&longitude=28.3636&current=european_aqi,pm2_5,pm10&timezone=Europe%2FIstanbul",
+    5500,
+    signal
+  );
+  if (resp) {
+    try {
+      const json = await resp.json();
+      const cur = json?.current;
+      if (cur && typeof cur.european_aqi === "number") {
+        const aqi = Math.round(cur.european_aqi);
+        const label = eaqiToTurkishLabel(aqi);
+        return {
+          aqi,
+          pm25: typeof cur.pm2_5 === "number" ? Math.round(cur.pm2_5 * 10) / 10 : 10,
+          pm10: typeof cur.pm10 === "number" ? Math.round(cur.pm10 * 10) / 10 : 18,
+          aqi_label: label,
+          quality_label: label,
+          source: "Open-Meteo EAQI Canlı",
+          fetched_at: new Date().toISOString(),
+          isReference: false,
+        };
+      }
+    } catch {
+      // fallback below
+    }
+  }
+  return DEFAULT_AQI_SNAPSHOT as OpenMeteoAirQualitySnapshot;
+}
+
+async function fetchDirectPublicFallback<T>(
+  type: DataType,
+  signal?: AbortSignal
+): Promise<T | null> {
+  if (type === "weather") {
+    return (await fetchOpenMeteoWeatherSnapshot(signal)) as T;
   }
 
   if (type === "air_quality") {
-    const resp = await fetchWithTimeout(
-      "https://air-quality-api.open-meteo.com/v1/air-quality?latitude=37.2153&longitude=28.3636&current=european_aqi,pm2_5,pm10&timezone=Europe%2FIstanbul"
-    );
-    if (resp) {
-      try {
-        const json = await resp.json();
-        const cur = json?.current;
-        if (cur && typeof cur.european_aqi === "number") {
-          const aqi = Math.round(cur.european_aqi);
-          const label = eaqiToTurkishLabel(aqi);
-          return {
-            aqi,
-            pm25: typeof cur.pm2_5 === "number" ? Math.round(cur.pm2_5 * 10) / 10 : 10,
-            pm10: typeof cur.pm10 === "number" ? Math.round(cur.pm10 * 10) / 10 : 18,
-            aqi_label: label,
-            quality_label: label,
-            source: "Open-Meteo EAQI Canlı",
-            fetched_at: new Date().toISOString(),
-            isReference: false,
-          } as T;
-        }
-      } catch {
-        // fallback below
-      }
-    }
-    return DEFAULT_AQI_SNAPSHOT as T;
+    return (await fetchOpenMeteoAirQualitySnapshot(signal)) as T;
   }
 
   if (type === "earthquakes") {
     const resp = await fetchWithTimeout(
-      "https://earthquake.usgs.gov/fdsnws/event/1/query?format=geojson&latitude=37.1&longitude=28.4&maxradiuskm=180&minmagnitude=1.5&limit=10"
+      "https://earthquake.usgs.gov/fdsnws/event/1/query?format=geojson&latitude=37.1&longitude=28.4&maxradiuskm=180&minmagnitude=1.5&limit=10",
+      5500,
+      signal
     );
     if (resp) {
       try {
@@ -176,37 +251,30 @@ async function readPersistentCache<T>(type: DataType): Promise<T | null> {
   return { ...(data.data as object), stale: true, fetched_at: data.fetched_at } as T;
 }
 
-export function useLiveData<T = any>(type: DataType, options?: {
-  refetchInterval?: number;
-  enabled?: boolean;
-  extraBody?: Record<string, any>;
-}) {
-  const queryClient = useQueryClient();
+export function liveDataQueryKey(type: DataType, extraBody?: Record<string, unknown>) {
+  return ["live-data", type, extraBody] as const;
+}
+
+export function liveDataQueryOptions<T = any>(
+  type: DataType,
+  options?: {
+    refetchInterval?: number;
+    enabled?: boolean;
+    extraBody?: Record<string, any>;
+    staleTime?: number;
+  }
+) {
   const functionName = REFERENCE_TYPES.has(type) ? "reference-data" : "data-scrape";
-  const isEnabled = options?.enabled !== false;
-  const extraBodyRef = useRef(options?.extraBody);
-  extraBodyRef.current = options?.extraBody;
-  const queryClientRef = useRef(queryClient);
-  queryClientRef.current = queryClient;
+  const defaultStaleTime =
+    type === "traffic_density"
+      ? 60_000
+      : REFERENCE_TYPES.has(type)
+        ? 30 * 60 * 1000
+        : 5 * 60 * 1000;
 
-  // Tekil singleton Realtime kanalı üzerinden `live_data_cache` değişikliklerini dinle;
-  // her kart için ayrı WebSocket kanalı açılmaz ve state değişiminde kanal yeniden kurulmaz.
-  useEffect(() => {
-    if (!isEnabled || !isSupabaseClientConfigured) return;
-
-    return subscribeToRealtimeTable("live_data_cache", (payload) => {
-      const row = payload.new as { data_type?: string; data?: T } | undefined;
-      if (!row || row.data_type !== type || row.data == null) return;
-      queryClientRef.current.setQueryData(
-        ["live-data", type, extraBodyRef.current],
-        row.data
-      );
-    });
-  }, [type, isEnabled]);
-
-  return useQuery<T | null>({
-    queryKey: ["live-data", type, options?.extraBody],
-    queryFn: async () => {
+  return queryOptions<T | null>({
+    queryKey: liveDataQueryKey(type, options?.extraBody),
+    queryFn: async ({ signal }) => {
       let resolved: T | null = null;
 
       if (isSupabaseRuntimeAvailable(isSupabaseClientConfigured)) {
@@ -234,11 +302,51 @@ export function useLiveData<T = any>(type: DataType, options?: {
 
       // Open-Meteo (weather/air_quality), USGS (earthquakes) ve 13 ilçe trafik profili
       // doğrudan senkron kaynaklardan beslenir; böylece Genel Bakış ile sekmeler asla ayrışmaz.
-      return fetchDirectPublicFallback<T>(type);
+      return fetchDirectPublicFallback<T>(type, signal);
     },
-    refetchInterval: options?.refetchInterval ?? (REFERENCE_TYPES.has(type) ? 60 * 60 * 1000 : 10 * 60 * 1000),
+    refetchInterval:
+      options?.refetchInterval ??
+      (type === "traffic_density"
+        ? 5 * 60 * 1000
+        : REFERENCE_TYPES.has(type)
+          ? 60 * 60 * 1000
+          : 10 * 60 * 1000),
     enabled: options?.enabled ?? true,
     retry: 1,
-    staleTime: REFERENCE_TYPES.has(type) ? 30 * 60 * 1000 : 5 * 60 * 1000,
+    staleTime: options?.staleTime ?? defaultStaleTime,
   });
+}
+
+export function useLiveData<T = any>(
+  type: DataType,
+  options?: {
+    refetchInterval?: number;
+    enabled?: boolean;
+    extraBody?: Record<string, any>;
+    staleTime?: number;
+  }
+) {
+  const queryClient = useQueryClient();
+  const isEnabled = options?.enabled !== false;
+  const extraBodyRef = useRef(options?.extraBody);
+  extraBodyRef.current = options?.extraBody;
+  const queryClientRef = useRef(queryClient);
+  queryClientRef.current = queryClient;
+
+  // Tekil singleton Realtime kanalı üzerinden `live_data_cache` değişikliklerini dinle;
+  // her kart için ayrı WebSocket kanalı açılmaz ve state değişiminde kanal yeniden kurulmaz.
+  useEffect(() => {
+    if (!isEnabled || !isSupabaseClientConfigured) return;
+
+    return subscribeToRealtimeTable("live_data_cache", (payload) => {
+      const row = payload.new as { data_type?: string; data?: T } | undefined;
+      if (!row || row.data_type !== type || row.data == null) return;
+      queryClientRef.current.setQueryData(
+        liveDataQueryKey(type, extraBodyRef.current),
+        row.data
+      );
+    });
+  }, [type, isEnabled]);
+
+  return useQuery(liveDataQueryOptions<T>(type, options));
 }

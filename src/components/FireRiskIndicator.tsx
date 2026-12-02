@@ -1,51 +1,15 @@
 // M11: EFFIS Yangın Riski Göstergesi
-// Kaynak: Open-Meteo AQI API (ücretsiz) + Hesaplanan FWI (Fire Weather Index)
-// EFFIS/Copernicus verisi doğrudan JSON endpoint olarak erişilebilir değil (WMS only)
-// Bu yüzden Türkiye orman yangın riski = Open-Meteo hava verisi ile hesaplanan FWI kullanıyoruz
-// FWI bileşenleri: FFMC, DMC, DC, ISI, BUI → ağırlıklı skor
+// Kaynak: Open-Meteo API (ücretsiz) + Hesaplanan FWI (Fire Weather Index)
+// React Query v5 (`openMeteoFireRiskQueryOptions`) ile tekilleştirilmiş ve önbellekli okuma.
 
-import { useEffect, useState } from "react";
 import { Flame, Wind, Droplets, Thermometer, Info } from "lucide-react";
 import { DashboardPanel } from "@/components/dashboard/DashboardPanel";
 import { DataSourceBadge } from "@/components/DataSourceBadge";
 import { useTranslation } from "@/hooks/useTranslation";
-
-interface FireRiskData {
-  fwi_score: number;     // 0-100 hesaplanan skor
-  danger_level: "çok düşük" | "düşük" | "orta" | "yüksek" | "çok yüksek" | "aşırı";
-  temperature: number;
-  relative_humidity: number;
-  wind_speed: number;
-  precipitation: number; // last 24h mm
-  lastUpdated: string;
-  source: string;
-}
-
-// Simplified Fire Weather Index calculation
-// Based on Canadian FWI system components adapted for Aegean Turkey
-function calculateFWI(temp: number, rh: number, wind: number, precip: number): number {
-  const ffmc = Math.max(0, Math.min(100,
-    (temp * 0.65) + ((100 - rh) * 0.35) - precip * 8
-  ));
-
-  const isi = wind * 0.4 + Math.max(0, ffmc - 50) * 0.2;
-
-  const month = new Date().getMonth(); // 0=Jan
-  const seasonFactor = [0.3, 0.3, 0.4, 0.5, 0.7, 0.85, 1.0, 1.0, 0.9, 0.6, 0.4, 0.3][month];
-  const bui = seasonFactor * 100 * Math.max(0, 1 - rh / 100);
-
-  const fwi = (isi * 0.4 + bui * 0.6) * seasonFactor;
-  return Math.round(Math.min(fwi, 100));
-}
-
-function fwiToLevel(score: number): FireRiskData["danger_level"] {
-  if (score >= 80) return "aşırı";
-  if (score >= 65) return "çok yüksek";
-  if (score >= 45) return "yüksek";
-  if (score >= 25) return "orta";
-  if (score >= 10) return "düşük";
-  return "çok düşük";
-}
+import {
+  useOpenMeteoFireRiskQuery,
+  type FireRiskData,
+} from "@/queries/dashboardQueries";
 
 const LEVEL_CONFIG = {
   "çok düşük": { color: "text-blue-400", bg: "bg-blue-500/20", bar: "bg-blue-400", emoji: "🟦" },
@@ -58,43 +22,7 @@ const LEVEL_CONFIG = {
 
 export const FireRiskIndicator = () => {
   const { t, translate } = useTranslation();
-  const [data, setData] = useState<FireRiskData | null>(null);
-  const [isLoading, setIsLoading] = useState(true);
-
-  useEffect(() => {
-    const fetch = async () => {
-      try {
-        const res = await window.fetch(
-          "https://api.open-meteo.com/v1/forecast?latitude=37.2153&longitude=28.3636" +
-          "&current=temperature_2m,relative_humidity_2m,wind_speed_10m,precipitation" +
-          "&daily=precipitation_sum&timezone=Europe%2FIstanbul&forecast_days=1",
-          { signal: AbortSignal.timeout(8000) }
-        );
-        if (!res.ok) return;
-        const d = await res.json();
-        const cur = d.current ?? {};
-        const temp   = cur.temperature_2m ?? 25;
-        const rh     = cur.relative_humidity_2m ?? 40;
-        const wind   = cur.wind_speed_10m ?? 10;
-        const precip = cur.precipitation ?? 0;
-        const score  = calculateFWI(temp, rh, wind, precip);
-        setData({
-          fwi_score: score,
-          danger_level: fwiToLevel(score),
-          temperature: temp,
-          relative_humidity: rh,
-          wind_speed: wind,
-          precipitation: precip,
-          lastUpdated: new Date().toISOString(),
-          source: "Open-Meteo + FWI Modeli",
-        });
-      } catch { /* silent */ }
-      finally { setIsLoading(false); }
-    };
-    fetch();
-    const iv = setInterval(fetch, 30 * 60 * 1000); // 30 min
-    return () => clearInterval(iv);
-  }, []);
+  const { data = null, isLoading } = useOpenMeteoFireRiskQuery();
 
   const normalizedDangerLevel = String(data?.danger_level ?? "")
     .trim()

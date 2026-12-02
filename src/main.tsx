@@ -1,9 +1,11 @@
 import { createRoot } from "react-dom/client";
+import { QueryClientProvider } from "@tanstack/react-query";
 import { inject } from "@vercel/analytics";
 import App from "./App.tsx";
 import "./index.css";
 import { RootErrorBoundary } from "./components/RootErrorBoundary";
 import { initSentry } from "./lib/sentry";
+import { appQueryClient } from "./lib/query-client";
 
 // ── Sentry APM (Madde 12) ────────────────────────────────────────────────
 initSentry();
@@ -27,6 +29,8 @@ if ("serviceWorker" in navigator && import.meta.env.PROD) {
 
 createRoot(document.getElementById("root")!).render(
   <RootErrorBoundary>
-    <App />
+    <QueryClientProvider client={appQueryClient}>
+      <App />
+    </QueryClientProvider>
   </RootErrorBoundary>
 );

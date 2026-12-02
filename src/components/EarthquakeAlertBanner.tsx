@@ -1,21 +1,11 @@
-import { useCallback, useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { AlertTriangle, X, ChevronDown, ChevronUp } from "lucide-react";
 import { useTranslation } from "@/hooks/useTranslation";
 import { formatQuakeLocation } from "@/hooks/useAISummary";
 import { formatRelativeTime } from "@/lib/time-utils";
 import { useMonitorStore } from "@/store/useMonitorStore";
 import { calculateDistanceKm } from "@/lib/geoUtils";
-
-interface QuakeEvent {
-  id: string;
-  mag: number;
-  place: string;
-  time: number;
-  depth_km: number;
-  lat: number;
-  lng: number;
-  url: string;
-}
+import { useUsgsEarthquakesQuery } from "@/queries/dashboardQueries";
 
 // Muğla merkez koordinatları
 const MUGLA_LAT = 37.2153;
@@ -43,61 +33,40 @@ function magnitudeEmoji(mag: number): string {
 export const EarthquakeAlertBanner = () => {
   const { lang, t } = useTranslation();
   const isEn = lang === "en";
-  const [quakes, setQuakes] = useState<QuakeEvent[]>([]);
   const [dismissed, setDismissed] = useState<Set<string>>(new Set());
   const [expanded, setExpanded] = useState(false);
-  const [lastFetch, setLastFetch] = useState<Date | null>(null);
 
-  const fetchQuakes = useCallback(async () => {
-    try {
-      const endTime = new Date().toISOString();
-      const startTime = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
-      // USGS GeoJSON feed — free, no API key
-      const res = await fetch(
-        `https://earthquake.usgs.gov/fdsnws/event/1/query?format=geojson&starttime=${startTime}&endtime=${endTime}&minmagnitude=2.5&maxradiuskm=${RADIUS_KM}&latitude=${MUGLA_LAT}&longitude=${MUGLA_LNG}&orderby=time`,
-        { signal: AbortSignal.timeout(10000) }
-      );
-      if (!res.ok) return;
-      const data = await res.json();
-      const features: QuakeEvent[] = (data.features ?? [])
-        .map((f: any) => ({
-          id: f.id,
-          mag: f.properties?.mag ?? 0,
-          place: f.properties?.place ?? (isEn ? "Unknown" : "Bilinmiyor"),
-          time: f.properties?.time ?? 0,
-          depth_km: (f.geometry?.coordinates?.[2] ?? 0) as number,
-          lat: f.geometry?.coordinates?.[1] ?? 0,
-          lng: f.geometry?.coordinates?.[0] ?? 0,
-          url: f.properties?.url ?? "#",
-        }))
-        .filter((q: QuakeEvent) => q.mag >= 2.5);
-      setQuakes(features);
-      const nowDate = new Date();
-      setLastFetch(nowDate);
-      useMonitorStore.getState().setEarthquakes(
-        features.map((f) => ({
-          id: f.id,
-          magnitude: f.mag,
-          location: f.place,
-          depthKm: f.depth_km,
-          occurredAt: new Date(f.time).toISOString(),
-          lat: f.lat,
-          lng: f.lng,
-          url: f.url,
-          sourceName: "USGS",
-        })),
-        nowDate.toISOString()
-      );
-    } catch {
-      /* silent */
-    }
-  }, [isEn]);
+  const { data } = useUsgsEarthquakesQuery({ radiusKm: RADIUS_KM, minMagnitude: 2.5 });
+  const quakes = useMemo(
+    () =>
+      (data?.quakes ?? []).map((q) => ({
+        ...q,
+        place: q.place || (isEn ? "Unknown" : "Bilinmiyor"),
+      })),
+    [data?.quakes, isEn]
+  );
+  const lastFetch = useMemo(
+    () => (data?.fetchedAt ? new Date(data.fetchedAt) : null),
+    [data?.fetchedAt]
+  );
 
   useEffect(() => {
-    fetchQuakes();
-    const interval = setInterval(fetchQuakes, 5 * 60 * 1000); // refresh every 5min
-    return () => clearInterval(interval);
-  }, [fetchQuakes]);
+    if (!data?.quakes?.length) return;
+    useMonitorStore.getState().setEarthquakes(
+      data.quakes.map((f) => ({
+        id: f.id,
+        magnitude: f.mag,
+        location: f.place || (isEn ? "Unknown" : "Bilinmiyor"),
+        depthKm: f.depth_km,
+        occurredAt: new Date(f.time).toISOString(),
+        lat: f.lat,
+        lng: f.lng,
+        url: f.url,
+        sourceName: "USGS",
+      })),
+      data.fetchedAt
+    );
+  }, [data, isEn]);
 
   const visible = quakes.filter((q) => !dismissed.has(q.id));
   if (visible.length === 0) return null;

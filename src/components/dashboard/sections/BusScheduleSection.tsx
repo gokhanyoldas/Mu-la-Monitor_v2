@@ -1,44 +1,12 @@
-import { useState, useEffect, useCallback } from "react";
+import { useState } from "react";
 import { DashboardPanel } from "../DashboardPanel";
 import { Bus, RefreshCw, Loader2, Clock } from "lucide-react";
-import { DataOriginBadge, type DataOrigin } from "../DataOriginBadge";
-import { supabase } from "@/integrations/supabase/client";
+import { DataOriginBadge } from "../DataOriginBadge";
 import { useTranslation } from "@/hooks/useTranslation";
-
-type BusRoute = {
-  carrier: string;
-  from: string;
-  to: string;
-  departures: string[];
-  duration: string;
-  price: string;
-  type: "şehirlerarası" | "ilçe";
-  // MUTTAŞ resmi hat verisi (varsa)
-  line?: string;
-  weekday?: string[];
-  saturday?: string[];
-  sunday?: string[];
-  // Gidiş (from kalkış) ve Dönüş (to kalkış) ayrı listeler
-  outbound_weekday?: string[]; outbound_saturday?: string[]; outbound_sunday?: string[];
-  return_weekday?: string[]; return_saturday?: string[]; return_sunday?: string[];
-  return_price?: string;
-  source?: string;
-  dataMode?: DataOrigin | "partial";
-};
-
-const mockRoutes: BusRoute[] = [
-  { carrier: "Muğla Koop.", from: "Muğla", to: "Bodrum", departures: ["06:00","07:30","09:00","10:30","12:00","13:30","15:00","16:30","18:00","19:30"], duration: "2s 45dk", price: "₺180", type: "ilçe", source: "Referans sefer planı", dataMode: "reference" },
-  { carrier: "Muğla Koop.", from: "Muğla", to: "Fethiye", departures: ["06:30","08:00","09:30","11:00","13:00","15:00","17:00","19:00"], duration: "2s 15dk", price: "₺150", type: "ilçe", source: "Referans sefer planı", dataMode: "reference" },
-  { carrier: "Muğla Koop.", from: "Muğla", to: "Marmaris", departures: ["07:00","08:30","10:00","12:00","14:00","16:00","18:00","20:00"], duration: "1s 30dk", price: "₺120", type: "ilçe", source: "Referans sefer planı", dataMode: "reference" },
-  { carrier: "Muğla Koop.", from: "Muğla", to: "Dalaman", departures: ["07:00","09:00","11:00","14:00","16:30","19:00"], duration: "1s 45dk", price: "₺130", type: "ilçe", source: "Referans sefer planı", dataMode: "reference" },
-  { carrier: "Muğla Koop.", from: "Muğla", to: "Milas", departures: ["06:30","07:30","08:30","09:30","10:30","11:30","13:00","14:30","16:00","17:30","19:00"], duration: "45dk", price: "₺70", type: "ilçe", source: "Referans sefer planı", dataMode: "reference" },
-  { carrier: "Pamukkale, Kamil Koç, Metro", from: "Muğla", to: "İstanbul", departures: ["09:30","10:45","12:29","16:30","18:45","21:29","22:45"], duration: "11s", price: "₺1599", type: "şehirlerarası", source: "Referans sefer planı", dataMode: "reference" },
-  { carrier: "Kamil Koç, Pamukkale, Metro", from: "Muğla", to: "Ankara", departures: ["05:00","07:20","09:00","12:15","17:00","21:00"], duration: "9s 30dk", price: "₺1050", type: "şehirlerarası", source: "Referans sefer planı", dataMode: "reference" },
-  { carrier: "Metro, Kamil Koç, Pamukkale", from: "Muğla", to: "İzmir", departures: ["06:00","08:00","10:00","12:00","14:00","16:00","18:00","20:00"], duration: "3s 30dk", price: "₺420", type: "şehirlerarası", source: "Referans sefer planı", dataMode: "reference" },
-  { carrier: "Pamukkale, Kamil Koç, Metro", from: "Muğla", to: "Antalya", departures: ["05:30","07:30","10:00","13:00","16:00","19:00"], duration: "5s", price: "₺850", type: "şehirlerarası", source: "Referans sefer planı", dataMode: "reference" },
-  { carrier: "Kamil Koç, Pamukkale, Metro", from: "Muğla", to: "Denizli", departures: ["07:00","09:00","10:00","12:00","15:00","18:00"], duration: "3s", price: "₺420", type: "şehirlerarası", source: "Referans sefer planı", dataMode: "reference" },
-  { carrier: "Balıkesir Uludağ, Kamil Koç, Metro", from: "Muğla", to: "Bursa", departures: ["05:00","07:30","10:00","13:00","16:00","19:00"], duration: "7s", price: "₺1120", type: "şehirlerarası", source: "Referans sefer planı", dataMode: "reference" },
-];
+import {
+  REFERENCE_BUS_ROUTES,
+  useBusScheduleQuery,
+} from "@/queries/dashboardQueries";
 
 const getNextDeparture = (departures: string[]) => {
   const now = new Date();
@@ -53,109 +21,21 @@ const getNextDeparture = (departures: string[]) => {
 export const BusScheduleSection = () => {
   const { lang } = useTranslation();
   const isEn = lang === "en";
-  const [routes, setRoutes] = useState<BusRoute[]>(mockRoutes);
   const [filter, setFilter] = useState<"all" | "ilçe" | "şehirlerarası">("all");
   const [direction, setDirection] = useState<"gidiş" | "dönüş">("gidiş");
-  const [loading, setLoading] = useState(false);
-  const [lastFetchedAt, setLastFetchedAt] = useState<string | null>(null);
-  const [dataMode, setDataMode] = useState<DataOrigin | "partial">("reference");
 
-  const fetchLiveData = useCallback(async () => {
-    setLoading(true);
-    try {
-      const { data: { session } } = await supabase.auth.getSession();
-      const { data, error } = session?.access_token
-        ? await supabase.functions.invoke("transport-scrape", {
-            body: { type: "bus" },
-          })
-        : { data: null, error: null };
-      if (!error && data?.routes?.length) {
-        // MUTTAŞ hat verisini UI formatına normalize et
-        const normalized = data.routes.map((r: Record<string, unknown>) => {
-          const weekday = (r.weekday as string[]) ?? (r.departures as string[]) ?? [];
-          return {
-            carrier: String(r.carrier ?? "MUTTAŞ"),
-            from: String(r.from ?? "Muğla"),
-            to: String(r.to ?? ""),
-            // Şehirlerarası rotalarda backend tüm günler için aynı kalkış/varış listesini kullanır
-            departures: weekday.length > 0 ? weekday : ["—"],
-            duration: String(r.duration ?? "—"),
-            price: String(r.price ?? "—"),
-            type: (String(r.type ?? "ilçe") === "şehirlerarası" ? "şehirlerarası" : "ilçe") as BusRoute["type"],
-            line: r.line ? String(r.line) : undefined,
-            weekday, saturday: (r.saturday as string[]) ?? [], sunday: (r.sunday as string[]) ?? [],
-            outbound_weekday: (r.outbound_weekday as string[]) ?? weekday,
-            outbound_saturday: (r.outbound_saturday as string[]) ?? weekday,
-            outbound_sunday: (r.outbound_sunday as string[]) ?? weekday,
-            return_weekday: (r.return_weekday as string[]) ?? [],
-            return_saturday: (r.return_saturday as string[]) ?? [],
-            return_sunday: (r.return_sunday as string[]) ?? [],
-            return_price: r.return_price ? String(r.return_price) : undefined,
-            source: r.source ? String(r.source) : "MUTTAŞ canlı veri",
-            dataMode: data.partial || data.stale || data.status === "partial" ? "partial" : "live",
-          };
-        });
-        // Backend şehirlerarası döndürmediyse (henüz deploy edilmemiş olabilir),
-        // mockRoutes'taki şehirlerarası rotaları koru — panel boş görünmesin.
-        const hasIntercity = normalized.some((r) => r.type === "şehirlerarası");
-        const merged = hasIntercity
-          ? normalized
-          : [...normalized, ...mockRoutes.filter((r) => r.type === "şehirlerarası")];
-        setRoutes(merged);
-        setDataMode(data.partial || data.stale || data.status === "partial" ? "partial" : "live");
-        setLastFetchedAt(
-          typeof data.fetched_at === "string"
-            ? data.fetched_at
-            : typeof data.updated_at === "string" ? data.updated_at : null,
-        );
-      } else {
-        // Edge çağrısı boş/başarısız — kalıcı cache'ten son-bilinen veriyi oku
-        // (mockRoutes'a düşmek yerine en son canlı snapshot gösterilir).
-        const { data: cache } = await supabase.from("live_data_cache")
-          .select("data, fetched_at").eq("data_type", "bus_schedule").maybeSingle();
-        const cached = cache?.data as { routes?: Record<string, unknown>[] } | null;
-        if (cached?.routes?.length) {
-          const normalized = cached.routes.map((r: Record<string, unknown>) => {
-            const weekday = (r.weekday as string[]) ?? (r.departures as string[]) ?? [];
-            return {
-              carrier: String(r.carrier ?? "MUTTAŞ"),
-              from: String(r.from ?? "Muğla"),
-              to: String(r.to ?? ""),
-              departures: weekday.length > 0 ? weekday : ["—"],
-              duration: String(r.duration ?? "—"),
-              price: String(r.price ?? "—"),
-              type: (String(r.type ?? "ilçe") === "şehirlerarası" ? "şehirlerarası" : "ilçe") as BusRoute["type"],
-              weekday, saturday: (r.saturday as string[]) ?? [], sunday: (r.sunday as string[]) ?? [],
-              outbound_weekday: (r.outbound_weekday as string[]) ?? weekday,
-              outbound_saturday: (r.outbound_saturday as string[]) ?? weekday,
-              outbound_sunday: (r.outbound_sunday as string[]) ?? weekday,
-              return_weekday: (r.return_weekday as string[]) ?? [],
-              return_saturday: (r.return_saturday as string[]) ?? [],
-              return_sunday: (r.return_sunday as string[]) ?? [],
-              return_price: r.return_price ? String(r.return_price) : undefined,
-              source: r.source ? String(r.source) : "Önbellekteki son MUTTAŞ verisi",
-              dataMode: "cached" as const,
-            };
-          });
-          if (normalized.length) {
-            setRoutes(normalized);
-            setDataMode("cached");
-            setLastFetchedAt(cache?.fetched_at ?? null);
-          }
-        }
-      }
-    } catch {
-      // keep mock
-    } finally {
-      setLoading(false);
-    }
-  }, []);
+  const {
+    data: busData,
+    isFetching: loading,
+    refetch,
+  } = useBusScheduleQuery();
 
-  useEffect(() => {
-    fetchLiveData();
-    const interval = setInterval(fetchLiveData, 15 * 60 * 1000);
-    return () => clearInterval(interval);
-  }, [fetchLiveData]);
+  const routes = busData?.routes ?? REFERENCE_BUS_ROUTES;
+  const dataMode = busData?.dataMode ?? "reference";
+  const lastFetchedAt = busData?.lastFetchedAt ?? null;
+  const fetchLiveData = () => {
+    void refetch();
+  };
 
   const filtered = filter === "all" ? routes : routes.filter((r) => r.type === filter);
 
