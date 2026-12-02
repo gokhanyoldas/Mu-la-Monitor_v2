@@ -5,9 +5,9 @@
 // `public.live_data_cache` tablolarına yeni kayıt yazdığında açık tarayıcı
 // ekranı ek Gemini API kotası tüketmeden sessizce güncellenir.
 
-import { useEffect, useRef } from "react";
-import { useQueryClient } from "@tanstack/react-query";
-import { supabase, isSupabaseClientConfigured } from "@/integrations/supabase/client";
+import { useCallback, useEffect, useRef } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { isSupabaseClientConfigured } from "@/integrations/supabase/client";
 import { useOptionalUnifiedIntelligence } from "@/contexts/UnifiedIntelligenceContext";
 import { subscribeToRealtimeTable } from "@/lib/supabase-realtime-singleton";
 import type { LexiconLayer } from "@/services/livingLexiconService";
@@ -23,6 +23,17 @@ import {
   type TopicGroundingPayload,
 } from "@/services/topicGroundingService";
 import { useMonitorStore, parseMonitorDataRow } from "@/store/useMonitorStore";
+import {
+  aiSummariesQueryOptions,
+  dashboardQueryKeys,
+  districtsQueryOptions,
+  liveDataCacheBootstrapQueryOptions,
+  monitorDataQueryOptions,
+  protocolChangesQueryOptions,
+  protocolMembersQueryOptions,
+  socialPostsQueryOptions,
+  type LiveDataCacheRow,
+} from "@/queries/dashboardQueries";
 
 function mapCategoryToLexiconLayer(category?: string | null): LexiconLayer {
   const low = String(category || "").toLocaleLowerCase("tr-TR");
@@ -45,19 +56,54 @@ export function useSupabaseRealtimeSync(enabled = true) {
   const addLexiconTermRef = useRef(hub?.addLexiconTerm);
   addLexiconTermRef.current = hub?.addLexiconTerm;
 
-  useEffect(() => {
-    if (!enabled || !isSupabaseClientConfigured) return;
+  const shouldQuery = enabled && isSupabaseClientConfigured;
 
-    let cancelled = false;
-    const unsubscribers: Array<() => void> = [];
+  // Paylaşımlı, tekilleştirilmiş React Query v5 çekirdek tablo sorguları
+  const monitorDataQuery = useQuery({
+    ...monitorDataQueryOptions(50),
+    enabled: shouldQuery,
+  });
+  const districtsQuery = useQuery({
+    ...districtsQueryOptions(),
+    enabled: shouldQuery,
+  });
+  const protocolMembersQuery = useQuery({
+    ...protocolMembersQueryOptions(100),
+    enabled: shouldQuery,
+  });
+  const protocolChangesQuery = useQuery({
+    ...protocolChangesQueryOptions(20),
+    enabled: shouldQuery,
+  });
+  const aiSummariesQuery = useQuery({
+    ...aiSummariesQueryOptions(6),
+    enabled: shouldQuery,
+  });
+  const liveCacheQuery = useQuery({
+    ...liveDataCacheBootstrapQueryOptions(30),
+    enabled: shouldQuery,
+  });
+  const socialPostsQuery = useQuery({
+    ...socialPostsQueryOptions(120),
+    enabled: shouldQuery,
+  });
 
-    const applyLiveCacheRow = (row: { data_type?: string; data?: unknown; fetched_at?: string }) => {
-      try {
-        if (!row || typeof row !== "object" || typeof row.data_type !== "string" || !row.data_type || row.data == null) return;
-        if (row.data_type.startsWith("topic_grounding:")) {
-          const topicKey = row.data_type.slice("topic_grounding:".length);
-          if (isSectorTopicKey(topicKey) && typeof row.data === "object") {
-            const topicPayload = row.data as TopicGroundingPayload;
+  const applyLiveCacheRow = useCallback((row: LiveDataCacheRow) => {
+    try {
+      if (
+        !row ||
+        typeof row !== "object" ||
+        typeof row.data_type !== "string" ||
+        !row.data_type ||
+        row.data == null
+      ) {
+        return;
+      }
+
+      if (row.data_type.startsWith("topic_grounding:")) {
+        const topicKey = row.data_type.slice("topic_grounding:".length);
+        if (isSectorTopicKey(topicKey) && typeof row.data === "object") {
+          const topicPayload = row.data as TopicGroundingPayload;
           writeLocalTopicCache(topicKey, topicPayload);
           queryClientRef.current.setQueryData(["topic-grounding", topicKey], topicPayload);
           if (topicKey === "environment_dams" && Array.isArray(topicPayload.damUpdates)) {
@@ -81,7 +127,9 @@ export function useSupabaseRealtimeSync(enabled = true) {
               );
           }
           if (topicKey === "energy_outages" && Array.isArray(topicPayload.energyOutages)) {
-            const energy = mergeEnergyIntelligence({ groundedOutages: topicPayload.energyOutages });
+            const energy = mergeEnergyIntelligence({
+              groundedOutages: topicPayload.energyOutages,
+            });
             useMonitorStore
               .getState()
               .setEnergyOverride(
@@ -90,7 +138,9 @@ export function useSupabaseRealtimeSync(enabled = true) {
               );
           }
           if (topicKey === "security_quakes" && Array.isArray(topicPayload.securityEvents)) {
-            const sec = mergeSecurityIntelligence({ groundedEvents: topicPayload.securityEvents });
+            const sec = mergeSecurityIntelligence({
+              groundedEvents: topicPayload.securityEvents,
+            });
             if (sec.quakes.length > 0) {
               useMonitorStore.getState().setEarthquakes(
                 sec.quakes.map((q) => ({
@@ -113,7 +163,9 @@ export function useSupabaseRealtimeSync(enabled = true) {
               );
           }
           if (topicKey === "tourism_occupancy" && topicPayload.tourismMetrics) {
-            const tour = mergeTourismIntelligence({ groundedTourism: topicPayload.tourismMetrics });
+            const tour = mergeTourismIntelligence({
+              groundedTourism: topicPayload.tourismMetrics,
+            });
             useMonitorStore
               .getState()
               .setTourismOverride(
@@ -122,7 +174,9 @@ export function useSupabaseRealtimeSync(enabled = true) {
               );
           }
           if (topicKey === "economy_budget" && topicPayload.economyUpdates) {
-            const eco = mergeEconomyIntelligence({ groundedEconomy: topicPayload.economyUpdates });
+            const eco = mergeEconomyIntelligence({
+              groundedEconomy: topicPayload.economyUpdates,
+            });
             useMonitorStore
               .getState()
               .setEconomyOverride(
@@ -140,7 +194,10 @@ export function useSupabaseRealtimeSync(enabled = true) {
           }
         }
       } else {
-        queryClientRef.current.setQueriesData({ queryKey: ["live-data", row.data_type] }, row.data);
+        queryClientRef.current.setQueriesData(
+          { queryKey: ["live-data", row.data_type] },
+          row.data
+        );
         if (row.data_type === "earthquakes") {
           const sec = mergeSecurityIntelligence({ earthquakeCache: row.data });
           if (sec.quakes.length > 0) {
@@ -157,7 +214,9 @@ export function useSupabaseRealtimeSync(enabled = true) {
               row.fetched_at || new Date().toISOString()
             );
           }
-          useMonitorStore.getState().setSecurityOverride(sec, row.fetched_at || new Date().toISOString());
+          useMonitorStore
+            .getState()
+            .setSecurityOverride(sec, row.fetched_at || new Date().toISOString());
         } else if (row.data_type === "dams") {
           const merged = mergeDamIntelligence({ cacheData: row.data });
           useMonitorStore.getState().setDamsSnapshot({
@@ -171,261 +230,153 @@ export function useSupabaseRealtimeSync(enabled = true) {
           });
         } else if (row.data_type === "economy") {
           const eco = mergeEconomyIntelligence({ economyCache: row.data });
-          useMonitorStore.getState().setEconomyOverride(eco, row.fetched_at || new Date().toISOString());
+          useMonitorStore
+            .getState()
+            .setEconomyOverride(eco, row.fetched_at || new Date().toISOString());
         } else if (row.data_type === "tourism") {
           const tour = mergeTourismIntelligence({ tourismCache: row.data });
-          useMonitorStore.getState().setTourismOverride(tour, row.fetched_at || new Date().toISOString());
+          useMonitorStore
+            .getState()
+            .setTourismOverride(tour, row.fetched_at || new Date().toISOString());
         } else if (row.data_type === "energy") {
           const energy = mergeEnergyIntelligence({ energyCache: row.data });
-          useMonitorStore.getState().setEnergyOverride(energy, row.fetched_at || new Date().toISOString());
+          useMonitorStore
+            .getState()
+            .setEnergyOverride(energy, row.fetched_at || new Date().toISOString());
         }
       }
-        useMonitorStore.getState().touchLastSynced(row.fetched_at || new Date().toISOString());
-      } catch (err) {
-        console.warn("[RealtimeSync] live_data_cache satırı işlenemedi:", row?.data_type, err);
-      }
-    };
-
-    // Başlangıç senkronizasyonu: Supabase çekirdek tablolarından (monitor_data, districts,
-    // protocol_members, protocol_changes, ai_summaries, live_data_cache) store'u besle
-    if (typeof supabase?.from === "function") {
-      const safeSelect = async (
-        table:
-          | "monitor_data"
-          | "districts"
-          | "protocol_members"
-          | "protocol_changes"
-          | "ai_summaries"
-          | "live_data_cache"
-          | "social_posts",
-        columns: string,
-        orderCol: string,
-        ascending: boolean,
-        limitCount: number
-      ): Promise<{ data: unknown[] | null; error: unknown }> => {
-        try {
-          const qb = supabase.from(table) as unknown as {
-            select?: (cols: string) => {
-              order?: (
-                col: string,
-                opts: { ascending: boolean }
-              ) => { limit?: (n: number) => Promise<{ data: unknown[] | null; error: unknown }> };
-            };
-          };
-          const ordered = qb?.select?.(columns)?.order?.(orderCol, { ascending });
-          if (ordered && typeof ordered.limit === "function") {
-            return await ordered.limit(limitCount);
-          }
-          return { data: null, error: null };
-        } catch {
-          return { data: null, error: null };
-        }
-      };
-
-      void (async () => {
-        const results = await Promise.allSettled([
-          safeSelect(
-            "monitor_data",
-            "source, district_name, content, sentiment, category, created_at",
-            "created_at",
-            false,
-            40
-          ),
-          safeSelect("districts", "id, name, lat, lng", "name", true, 20),
-          safeSelect(
-            "protocol_members",
-            "id, isim, unvan, kategori, telefon, faks, district, updated_at",
-            "updated_at",
-            false,
-            100
-          ),
-          safeSelect("protocol_changes", "unvan, isim_new, scraped_at", "scraped_at", false, 20),
-          safeSelect("ai_summaries", "type, date, summary, generated_at", "generated_at", false, 6),
-          safeSelect("live_data_cache", "data_type, data, fetched_at", "fetched_at", false, 30),
-          safeSelect(
-            "social_posts",
-            "id, platform, content, sentiment, region, author, url, published_at, keywords_matched",
-            "published_at",
-            false,
-            120
-          ),
-        ]);
-
-        if (cancelled) return;
-        const store = useMonitorStore.getState();
-
-        const [monitorRes, districtsRes, membersRes, changesRes, summariesRes, cacheRes, socialRes] = results;
-
-        if (monitorRes.status === "fulfilled" && !monitorRes.value.error && Array.isArray(monitorRes.value.data)) {
-          try {
-            // En güncel kayıtlar önce geldiği için her kategori için ilk (en yeni) satırı koru
-            const seenTabKeys = new Set<string>();
-            const tabRows = [];
-            for (const raw of monitorRes.value.data) {
-              try {
-                if (!raw || typeof raw !== "object") continue;
-                const parsed = parseMonitorDataRow(raw as Record<string, unknown>);
-                if (!parsed || seenTabKeys.has(parsed.tabKey)) continue;
-                seenTabKeys.add(parsed.tabKey);
-                tabRows.push(parsed);
-              } catch {
-                // Hatalı monitor_data satırını atla
-              }
-            }
-            if (tabRows.length > 0) {
-              store.setMonitorTabs(tabRows);
-            }
-          } catch (err) {
-            console.warn("[RealtimeSync] monitor_data yüklenemedi:", err);
-          }
-        }
-
-        if (districtsRes.status === "fulfilled" && !districtsRes.value.error && Array.isArray(districtsRes.value.data)) {
-          try {
-            const districtRows = districtsRes.value.data
-              .filter((r): r is Record<string, unknown> => Boolean(r && typeof r === "object"))
-              .map((r) => {
-                const numericId = Number(r.id);
-                const lat = Number(r.lat ?? 0);
-                const lng = Number(r.lng ?? r.lon ?? 0);
-                return {
-                  id:
-                    Number.isInteger(numericId) && numericId > 0
-                      ? numericId
-                      : String(r.id ?? ""),
-                  name: String(r.name || "").trim(),
-                  lat: Number.isFinite(lat) ? lat : 0,
-                  lng: Number.isFinite(lng) ? lng : 0,
-                };
-              })
-              .filter((r) => Boolean(r.id !== "" && r.name));
-            if (districtRows.length > 0) {
-              store.setDistrictsRegistry(districtRows);
-            }
-          } catch (err) {
-            console.warn("[RealtimeSync] districts yüklenemedi:", err);
-          }
-        }
-
-        if (membersRes.status === "fulfilled" && !membersRes.value.error && Array.isArray(membersRes.value.data)) {
-          try {
-            const memberRows = membersRes.value.data
-              .filter((r): r is Record<string, unknown> => Boolean(r && typeof r === "object"))
-              .map((r) => ({
-                id: String(r.id ?? ""),
-                isim: String(r.isim ?? "").trim(),
-                unvan: String(r.unvan ?? "").trim(),
-                kategori: String(r.kategori ?? "").trim(),
-                telefon: String(r.telefon ?? ""),
-                faks: String(r.faks ?? ""),
-                district: typeof r.district === "string" ? r.district : null,
-                updatedAt: typeof r.updated_at === "string" ? r.updated_at : new Date().toISOString(),
-              }))
-              .filter((r) => Boolean(r.isim && r.unvan));
-            if (memberRows.length > 0) {
-              store.setProtocolMembers(memberRows);
-            }
-          } catch (err) {
-            console.warn("[RealtimeSync] protocol_members yüklenemedi:", err);
-          }
-        }
-
-        if (changesRes.status === "fulfilled" && !changesRes.value.error && Array.isArray(changesRes.value.data)) {
-          for (const row of changesRes.value.data) {
-            try {
-              if (!row || typeof row !== "object") continue;
-              const rec = row as Record<string, unknown>;
-              const titleMatch = String(rec.unvan || "").trim();
-              const newName = String(rec.isim_new || "").trim();
-              if (titleMatch && newName) {
-                store.upsertProtocolRoleOverride({
-                  titleMatch,
-                  newName,
-                  sourceName: "Resmî Protokol Kaydı",
-                  updatedAt: typeof rec.scraped_at === "string" ? rec.scraped_at : new Date().toISOString(),
-                });
-              }
-            } catch {
-              // Hatalı protocol_changes satırını atla
-            }
-          }
-        }
-
-        if (summariesRes.status === "fulfilled" && !summariesRes.value.error && Array.isArray(summariesRes.value.data)) {
-          for (const row of summariesRes.value.data) {
-            try {
-              if (!row || typeof row !== "object") continue;
-              const rec = row as Record<string, unknown>;
-              const type = String(rec.type || "").trim();
-              const summary = String(rec.summary || "").trim();
-              if (type && summary) {
-                store.upsertAiSummary({
-                  type,
-                  date: String(rec.date || ""),
-                  summary,
-                  generatedAt:
-                    typeof rec.generated_at === "string" ? rec.generated_at : new Date().toISOString(),
-                });
-              }
-            } catch {
-              // Hatalı ai_summaries satırını atla
-            }
-          }
-        }
-
-        if (cacheRes.status === "fulfilled" && !cacheRes.value.error && Array.isArray(cacheRes.value.data)) {
-          for (const row of cacheRes.value.data) {
-            if (!row || typeof row !== "object") continue;
-            applyLiveCacheRow(
-              row as {
-                data_type?: string;
-                data?: unknown;
-                fetched_at?: string;
-              }
-            );
-          }
-        }
-
-        if (socialRes.status === "fulfilled" && !socialRes.value.error && Array.isArray(socialRes.value.data)) {
-          try {
-            const posts = socialRes.value.data
-              .filter(
-                (r): r is Record<string, unknown> =>
-                  typeof r === "object" &&
-                  r !== null &&
-                  "content" in r &&
-                  Boolean((r as { content?: unknown }).content)
-              )
-              .map((r) => ({
-                id: String(r.id ?? `sp-${Math.random().toString(36).slice(2)}`),
-                platform: String(r.platform ?? "news"),
-                content: String(r.content ?? ""),
-                sentiment: String(r.sentiment ?? "neutral"),
-                districtName: typeof r.region === "string" ? r.region : undefined,
-                author: typeof r.author === "string" ? r.author : undefined,
-                url: typeof r.url === "string" ? r.url : undefined,
-                publishedAt:
-                  typeof r.published_at === "string" && r.published_at
-                    ? r.published_at
-                    : new Date().toISOString(),
-              }));
-            if (posts.length > 0) {
-              const posCount = posts.filter((p) => p.sentiment.toLowerCase() === "positive").length;
-              const negCount = posts.filter((p) => p.sentiment.toLowerCase() === "negative").length;
-              store.setSocialFeed({
-                items: posts,
-                totalMentions: Math.max(posts.length, store.socialFeed.totalMentions),
-                positiveRatio: Math.round((posCount / posts.length) * 100),
-                negativeRatio: Math.round((negCount / posts.length) * 100),
-                lastUpdatedAt: posts[0]?.publishedAt || new Date().toISOString(),
-              });
-            }
-          } catch (err) {
-            console.warn("[RealtimeSync] social_posts yüklenemedi:", err);
-          }
-        }
-      })();
+      useMonitorStore.getState().touchLastSynced(row.fetched_at || new Date().toISOString());
+    } catch (err) {
+      console.warn("[RealtimeSync] live_data_cache satırı işlenemedi:", row?.data_type, err);
     }
+  }, []);
+
+  // Hydrate Zustand store from deduplicated React Query caches
+  useEffect(() => {
+    const rows = monitorDataQuery.data;
+    if (!Array.isArray(rows) || rows.length === 0) return;
+    try {
+      const seenTabKeys = new Set<string>();
+      const tabRows = [];
+      for (const raw of rows) {
+        try {
+          if (!raw || typeof raw !== "object") continue;
+          const parsed = parseMonitorDataRow(raw as Record<string, unknown>);
+          if (!parsed || seenTabKeys.has(parsed.tabKey)) continue;
+          seenTabKeys.add(parsed.tabKey);
+          tabRows.push(parsed);
+        } catch {
+          // Hatalı monitor_data satırını atla
+        }
+      }
+      if (tabRows.length > 0) {
+        useMonitorStore.getState().setMonitorTabs(tabRows);
+      }
+    } catch (err) {
+      console.warn("[RealtimeSync] monitor_data yüklenemedi:", err);
+    }
+  }, [monitorDataQuery.data]);
+
+  useEffect(() => {
+    const rows = districtsQuery.data;
+    if (!Array.isArray(rows) || rows.length === 0) return;
+    useMonitorStore.getState().setDistrictsRegistry(rows);
+  }, [districtsQuery.data]);
+
+  useEffect(() => {
+    const rows = protocolMembersQuery.data;
+    if (!Array.isArray(rows) || rows.length === 0) return;
+    useMonitorStore.getState().setProtocolMembers(rows);
+  }, [protocolMembersQuery.data]);
+
+  useEffect(() => {
+    const rows = protocolChangesQuery.data;
+    if (!Array.isArray(rows) || rows.length === 0) return;
+    const store = useMonitorStore.getState();
+    for (const row of rows) {
+      try {
+        if (!row || typeof row !== "object") continue;
+        const titleMatch = String(row.unvan || "").trim();
+        const newName = String(row.isim_new || "").trim();
+        if (titleMatch && newName) {
+          store.upsertProtocolRoleOverride({
+            titleMatch,
+            newName,
+            sourceName: "Resmî Protokol Kaydı",
+            updatedAt:
+              typeof row.scraped_at === "string"
+                ? row.scraped_at
+                : new Date().toISOString(),
+          });
+        }
+      } catch {
+        // Hatalı protocol_changes satırını atla
+      }
+    }
+  }, [protocolChangesQuery.data]);
+
+  useEffect(() => {
+    const rows = aiSummariesQuery.data;
+    if (!Array.isArray(rows) || rows.length === 0) return;
+    const store = useMonitorStore.getState();
+    for (const row of rows) {
+      store.upsertAiSummary(row);
+    }
+  }, [aiSummariesQuery.data]);
+
+  useEffect(() => {
+    const rows = liveCacheQuery.data;
+    if (!Array.isArray(rows) || rows.length === 0) return;
+    for (const row of rows) {
+      if (!row || typeof row !== "object") continue;
+      applyLiveCacheRow(row);
+    }
+  }, [liveCacheQuery.data, applyLiveCacheRow]);
+
+  useEffect(() => {
+    const rows = socialPostsQuery.data;
+    if (!Array.isArray(rows) || rows.length === 0) return;
+    try {
+      const posts = rows
+        .filter(
+          (r): r is NonNullable<typeof r> & { content: string } =>
+            typeof r === "object" && r !== null && typeof r.content === "string" && Boolean(r.content)
+        )
+        .map((r) => ({
+          id: String(r.id ?? `sp-${Math.random().toString(36).slice(2)}`),
+          platform: String(r.platform ?? "news"),
+          content: String(r.content),
+          sentiment: String(r.sentiment ?? "neutral"),
+          districtName: typeof r.region === "string" ? r.region : undefined,
+          author: typeof r.author === "string" ? r.author : undefined,
+          url: typeof r.url === "string" ? r.url : undefined,
+          publishedAt:
+            typeof r.published_at === "string" && r.published_at
+              ? r.published_at
+              : new Date().toISOString(),
+        }));
+      if (posts.length > 0) {
+        const store = useMonitorStore.getState();
+        const posCount = posts.filter((p) => p.sentiment.toLowerCase() === "positive").length;
+        const negCount = posts.filter((p) => p.sentiment.toLowerCase() === "negative").length;
+        store.setSocialFeed({
+          items: posts,
+          totalMentions: Math.max(posts.length, store.socialFeed.totalMentions),
+          positiveRatio: Math.round((posCount / posts.length) * 100),
+          negativeRatio: Math.round((negCount / posts.length) * 100),
+          lastUpdatedAt: posts[0]?.publishedAt || new Date().toISOString(),
+        });
+      }
+    } catch (err) {
+      console.warn("[RealtimeSync] social_posts yüklenemedi:", err);
+    }
+  }, [socialPostsQuery.data]);
+
+  // Tekil singleton kanal üzerinden Realtime olaylarını dinle ve React Query cache'ini güncelle
+  useEffect(() => {
+    if (!enabled || !isSupabaseClientConfigured) return;
+
+    const unsubscribers: Array<() => void> = [];
 
     // 1. Yeni takip kelimeleri (public.social_keywords) -> LivingLexicon + cache anında güncellenir
     unsubscribers.push(
@@ -433,13 +384,13 @@ export function useSupabaseRealtimeSync(enabled = true) {
         const row = payload.new as
           | { keyword?: string; category?: string; region?: string; is_active?: boolean }
           | undefined;
-            if (row?.keyword && row.is_active !== false && addLexiconTermRef.current) {
-              addLexiconTermRef.current(
-                row.keyword.trim(),
-                mapCategoryToLexiconLayer(row.category),
-                row.region || undefined
-              );
-            }
+        if (row?.keyword && row.is_active !== false && addLexiconTermRef.current) {
+          addLexiconTermRef.current(
+            row.keyword.trim(),
+            mapCategoryToLexiconLayer(row.category),
+            row.region || undefined
+          );
+        }
         queryClientRef.current.invalidateQueries({ queryKey: ["social-keywords"] });
         if (typeof window !== "undefined") {
           window.dispatchEvent(
@@ -455,30 +406,30 @@ export function useSupabaseRealtimeSync(enabled = true) {
     unsubscribers.push(
       subscribeToRealtimeTable("social_posts", (payload) => {
         const row = payload.new as
-              | {
-                  id?: string;
-                  platform?: string;
-                  content?: string;
-                  sentiment?: string;
-                  region?: string;
-                  author?: string;
-                  url?: string;
-                  published_at?: string;
-                }
-              | undefined;
-            if (row?.content) {
-              useMonitorStore.getState().prependSocialPost({
-                id: String(row.id || `rt-${Date.now()}`),
-                platform: String(row.platform || "news"),
-                content: String(row.content),
-                sentiment: String(row.sentiment || "neutral"),
-                districtName: row.region || undefined,
-                author: row.author || undefined,
-                url: row.url || undefined,
-                publishedAt: row.published_at || new Date().toISOString(),
-              });
+          | {
+              id?: string;
+              platform?: string;
+              content?: string;
+              sentiment?: string;
+              region?: string;
+              author?: string;
+              url?: string;
+              published_at?: string;
             }
-        queryClientRef.current.invalidateQueries({ queryKey: ["social-posts"] });
+          | undefined;
+        if (row?.content) {
+          useMonitorStore.getState().prependSocialPost({
+            id: String(row.id || `rt-${Date.now()}`),
+            platform: String(row.platform || "news"),
+            content: String(row.content),
+            sentiment: String(row.sentiment || "neutral"),
+            districtName: row.region || undefined,
+            author: row.author || undefined,
+            url: row.url || undefined,
+            publishedAt: row.published_at || new Date().toISOString(),
+          });
+        }
+        queryClientRef.current.invalidateQueries({ queryKey: dashboardQueryKeys.socialPostsAll });
         queryClientRef.current.invalidateQueries({ queryKey: ["social-intel"] });
         queryClientRef.current.invalidateQueries({ queryKey: ["dam-press-observations"] });
         queryClientRef.current.invalidateQueries({ queryKey: ["district-pulse"] });
@@ -495,7 +446,21 @@ export function useSupabaseRealtimeSync(enabled = true) {
     // 3. Yeni kritik olay/uyarı kayıtları (public.alert_events)
     unsubscribers.push(
       subscribeToRealtimeTable("alert_events", (payload) => {
-        queryClientRef.current.invalidateQueries({ queryKey: ["alert-events"] });
+        const row = payload.new as Record<string, unknown> | undefined;
+        if (row && typeof row === "object" && row.source !== "Demo Veri") {
+          queryClientRef.current.setQueryData<Array<Record<string, unknown>>>(
+            dashboardQueryKeys.alertEvents(20),
+            (prev) => {
+              if (!Array.isArray(prev)) return [row];
+              const rowId = row.id != null ? String(row.id) : null;
+              const filtered = rowId
+                ? prev.filter((item) => String(item.id ?? "") !== rowId)
+                : prev;
+              return [row, ...filtered].slice(0, 20);
+            }
+          );
+        }
+        queryClientRef.current.invalidateQueries({ queryKey: dashboardQueryKeys.alertEventsAll });
         if (typeof window !== "undefined") {
           window.dispatchEvent(
             new CustomEvent(REALTIME_SYNC_EVENT, {
@@ -509,9 +474,7 @@ export function useSupabaseRealtimeSync(enabled = true) {
     // 4. Canlı veri & konu tarama önbelleği (public.live_data_cache) -> sıfır ek Gemini çağrısıyla UI güncellenir
     unsubscribers.push(
       subscribeToRealtimeTable("live_data_cache", (payload) => {
-        const row = payload.new as
-          | { data_type?: string; data?: unknown; fetched_at?: string }
-          | undefined;
+        const row = payload.new as LiveDataCacheRow | undefined;
         if (!row?.data_type || row.data == null) return;
         applyLiveCacheRow(row);
 
@@ -553,7 +516,7 @@ export function useSupabaseRealtimeSync(enabled = true) {
             updatedAt: row?.scraped_at || row?.created_at || new Date().toISOString(),
           });
         }
-        queryClientRef.current.invalidateQueries({ queryKey: ["protocol-members"] });
+        queryClientRef.current.invalidateQueries({ queryKey: dashboardQueryKeys.protocolMembersAll });
       })
     );
 
@@ -561,11 +524,18 @@ export function useSupabaseRealtimeSync(enabled = true) {
     unsubscribers.push(
       subscribeToRealtimeTable("monitor_data", (payload) => {
         try {
-          const parsed = parseMonitorDataRow(payload.new as Record<string, unknown> | undefined);
+          const rawRow = payload.new as Record<string, unknown> | undefined;
+          const parsed = parseMonitorDataRow(rawRow);
           if (parsed) {
             useMonitorStore.getState().upsertMonitorTab(parsed);
           }
-          queryClientRef.current.invalidateQueries({ queryKey: ["monitor-data"] });
+          if (rawRow && typeof rawRow === "object") {
+            queryClientRef.current.setQueriesData<Array<Record<string, unknown>>>(
+              { queryKey: dashboardQueryKeys.monitorDataAll },
+              (prev) => (Array.isArray(prev) ? [rawRow, ...prev].slice(0, 50) : [rawRow])
+            );
+          }
+          queryClientRef.current.invalidateQueries({ queryKey: dashboardQueryKeys.monitorDataAll });
           if (typeof window !== "undefined") {
             window.dispatchEvent(
               new CustomEvent(REALTIME_SYNC_EVENT, {
@@ -586,7 +556,7 @@ export function useSupabaseRealtimeSync(enabled = true) {
     // 7. İlçeler (public.districts) ve Protokol üyeleri (public.protocol_members)
     unsubscribers.push(
       subscribeToRealtimeTable("districts", () => {
-        queryClientRef.current.invalidateQueries({ queryKey: ["districts"] });
+        queryClientRef.current.invalidateQueries({ queryKey: dashboardQueryKeys.districts() });
       })
     );
 
@@ -603,7 +573,7 @@ export function useSupabaseRealtimeSync(enabled = true) {
             updatedAt: row.updated_at || new Date().toISOString(),
           });
         }
-        queryClientRef.current.invalidateQueries({ queryKey: ["protocol-members"] });
+        queryClientRef.current.invalidateQueries({ queryKey: dashboardQueryKeys.protocolMembersAll });
       })
     );
 
@@ -621,15 +591,14 @@ export function useSupabaseRealtimeSync(enabled = true) {
             generatedAt: row.generated_at || new Date().toISOString(),
           });
         }
-        queryClientRef.current.invalidateQueries({ queryKey: ["ai-summaries"] });
+        queryClientRef.current.invalidateQueries({ queryKey: dashboardQueryKeys.aiSummariesAll });
       })
     );
 
     return () => {
-      cancelled = true;
       for (const unsubscribe of unsubscribers) {
         unsubscribe();
       }
     };
-  }, [enabled]);
+  }, [enabled, applyLiveCacheRow]);
 }

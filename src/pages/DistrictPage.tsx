@@ -1,8 +1,8 @@
 // Madde 7: İlçe bazlı mini dashboard sayfası
 import { useParams, useNavigate } from "react-router-dom";
 import { useEffect, useState, useMemo } from "react";
-import { supabase } from "@/integrations/supabase/client";
 import { DISTRICTS, getDistrictBySlug } from "@/data/districts";
+import { useSocialPostsQuery } from "@/queries/dashboardQueries";
 import { PROTOCOL_DATA } from "@/data/protocol-data";
 import { DashboardPanel } from "@/components/dashboard/DashboardPanel";
 import { StatCard } from "@/components/dashboard/StatCard";
@@ -58,11 +58,14 @@ const DistrictPage = () => {
 
   const protocolOverride = useMonitorStore(selectProtocolOverride);
   const districtOverrides = useMonitorStore(selectDistrictOverrides);
-  const [dbPosts, setDbPosts] = useState<PostItem[]>([]);
   const [groundedPosts, setGroundedPosts] = useState<DistrictFeedItem[]>([]);
   const [groundingSources, setGroundingSources] = useState<Array<{ uri: string; title: string }>>([]);
-  const [isLoading, setIsLoading] = useState(true);
   const [isGrounding, setIsGrounding] = useState(false);
+
+  const { data: rawSocialPosts = [], isLoading } = useSocialPostsQuery({
+    limit: 300,
+    enabled: Boolean(district),
+  });
 
   const sentimentLabels: Record<string, string> = {
     positive: `✅ ${t("Pozitif", "Pozitif")}`,
@@ -73,58 +76,45 @@ const DistrictPage = () => {
   useEffect(() => {
     if (!district) return;
     useMonitorStore.getState().setActiveDistrict(district.slug);
-    let mounted = true;
-    const load = async () => {
-      setIsLoading(true);
-      setGroundedPosts([]);
-      setGroundingSources([]);
-      try {
-        const { data } = await supabase
-          .from("social_posts")
-          .select("id, content, platform, sentiment, published_at, url, author")
-          .order("published_at", { ascending: false })
-          .limit(300);
+    setGroundedPosts([]);
+    setGroundingSources([]);
+  }, [district]);
 
-        if (mounted && data) {
-          const districtLexiconTerms = lexicon
-            .filter((l) => l.district && l.district.toLocaleLowerCase("tr-TR") === district.name.toLocaleLowerCase("tr-TR"))
-            .map((l) => l.term.toLocaleLowerCase("tr-TR"));
-          const aliases = Array.from(
-            new Set([
-              ...district.aliases.map((a) => a.toLocaleLowerCase("tr-TR")),
-              district.name.toLocaleLowerCase("tr-TR"),
-              ...districtLexiconTerms,
-            ])
-          );
-          const matched = data.filter(
-            (p) =>
-              p.content &&
-              aliases.some((a) => (p.content as string).toLocaleLowerCase("tr-TR").includes(a))
-          );
-          setDbPosts(
-            matched.slice(0, 50).map((m) => ({
-              id: m.id,
-              content: m.content,
-              platform: m.platform,
-              sentiment: m.sentiment || "neutral",
-              published_at: m.published_at,
-              url: m.url || undefined,
-              author: m.author || undefined,
-              sourceKind: "db",
-            }))
-          );
-        }
-      } catch {
-        // graceful fallback to curated baseline + ingested posts
-      } finally {
-        if (mounted) setIsLoading(false);
-      }
-    };
-    load();
-    return () => {
-      mounted = false;
-    };
-  }, [district, lexicon]);
+  const dbPosts = useMemo<PostItem[]>(() => {
+    if (!district || !Array.isArray(rawSocialPosts) || rawSocialPosts.length === 0) return [];
+    const districtLexiconTerms = lexicon
+      .filter(
+        (l) =>
+          l.district &&
+          l.district.toLocaleLowerCase("tr-TR") === district.name.toLocaleLowerCase("tr-TR")
+      )
+      .map((l) => l.term.toLocaleLowerCase("tr-TR"));
+    const aliases = Array.from(
+      new Set([
+        ...district.aliases.map((a) => a.toLocaleLowerCase("tr-TR")),
+        district.name.toLocaleLowerCase("tr-TR"),
+        ...districtLexiconTerms,
+      ])
+    );
+    return rawSocialPosts
+      .filter(
+        (p) =>
+          typeof p.content === "string" &&
+          p.content.length > 0 &&
+          aliases.some((a) => p.content!.toLocaleLowerCase("tr-TR").includes(a))
+      )
+      .slice(0, 50)
+      .map((m, idx) => ({
+        id: String(m.id ?? `db-${idx}`),
+        content: String(m.content ?? ""),
+        platform: String(m.platform ?? "news"),
+        sentiment: String(m.sentiment || "neutral"),
+        published_at: String(m.published_at ?? new Date().toISOString()),
+        url: m.url || undefined,
+        author: m.author || undefined,
+        sourceKind: "db" as const,
+      }));
+  }, [district, lexicon, rawSocialPosts]);
 
   const handleRunSearchGrounding = async () => {
     if (!district || isGrounding) return;

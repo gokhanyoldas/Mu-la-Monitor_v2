@@ -2,9 +2,8 @@ import { DashboardPanel } from "../DashboardPanel";
 import { StatCard } from "../StatCard";
 import { StatusList } from "../StatusList";
 import { Car, PlaneTakeoff, Loader2, RefreshCw } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { useLiveData } from "@/hooks/useLiveData";
-import { supabase } from "@/integrations/supabase/client";
 import { useOptionalUnifiedIntelligence } from "@/contexts/UnifiedIntelligenceContext";
 import { useTranslation } from "@/hooks/useTranslation";
 import {
@@ -12,11 +11,13 @@ import {
   formatShortTurkishDate,
 } from "@/services/topicGroundingService";
 import {
-  isTrafficVerificationAlertSource,
   normalizeTurkishText,
   processTrafficVerificationAlerts,
-  type RawTrafficVerificationAlert,
 } from "@/utils/trafficVerification";
+import {
+  useFlightsQuery,
+  useTrafficAlertsQuery,
+} from "@/queries/dashboardQueries";
 
 type RoadWorksProject = {
   name: string;
@@ -50,7 +51,7 @@ export const TrafficSummaryPanel = () => {
   const { data: trafficData, isLoading: tLoading } = useLiveData<any>("traffic_density", { refetchInterval: 10 * 60 * 1000 });
   const { data: roadWorks, isLoading: rLoading } = useLiveData<any>("road_works", { refetchInterval: 15 * 60 * 1000 });
   const { incidents: topicIncidents, refresh: refreshTopicGrounding } = useTransportTopicGrounding();
-  const [rawTrafficAlerts, setRawTrafficAlerts] = useState<RawTrafficVerificationAlert[]>([]);
+  const { data: rawTrafficAlerts = [] } = useTrafficAlertsQuery({ hours: 24, limit: 30 });
   const [groundingRefreshing, setGroundingRefreshing] = useState(false);
 
   const refreshGrounding = async () => {
@@ -63,38 +64,6 @@ export const TrafficSummaryPanel = () => {
       setGroundingRefreshing(false);
     }
   };
-
-  useEffect(() => {
-    let active = true;
-    const loadTrafficAlerts = async () => {
-      try {
-        const since = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
-        const { data } = await supabase
-          .from("alert_events")
-          .select("id, title, body, severity, source, created_at, metadata")
-          .eq("type", "traffic")
-          .gte("created_at", since)
-          .order("created_at", { ascending: false })
-          .limit(30);
-        if (!active) return;
-        const rows = ((data ?? []) as unknown as RawTrafficVerificationAlert[]).filter(
-          (alert) =>
-            isTrafficVerificationAlertSource(alert.source) ||
-            alert.metadata?.verified === true ||
-            Boolean(alert.metadata?.verified_sources?.length),
-        );
-        setRawTrafficAlerts(rows);
-      } catch {
-        // Keep transport usable when alerts are unavailable or the query client is mocked.
-      }
-    };
-    void loadTrafficAlerts();
-    const interval = setInterval(loadTrafficAlerts, 5 * 60 * 1000);
-    return () => {
-      active = false;
-      clearInterval(interval);
-    };
-  }, []);
 
   const trafficAlerts = useMemo(
     () => processTrafficVerificationAlerts(rawTrafficAlerts, lang),
@@ -316,80 +285,16 @@ export const TrafficSummaryPanel = () => {
 export const AirportsSummaryPanel = () => {
   const { lang } = useTranslation();
   const isEn = lang === "en";
-  const [flightStats, setFlightStats] = useState<{
-    dlm: number;
-    bjv: number;
-    isLive: boolean;
-  }>({ dlm: 118, bjv: 104, isLive: false });
-  const [flightLoading, setFlightLoading] = useState(false);
+  const {
+    data: flightsData,
+    isFetching: flightLoading,
+    refetch: refetchFlights,
+  } = useFlightsQuery();
 
-  const fetchFlights = async () => {
-    try {
-      setFlightLoading(true);
-      if (typeof fetch === "function") {
-        try {
-          const resp = await fetch("/api/flights");
-          if (resp.ok) {
-            const json = await resp.json();
-            if (json?.airports?.DLM || json?.airports?.BJV) {
-              const isLive = json.source === "adsb";
-              setFlightStats({
-                dlm: isLive
-                  ? Number(json.airports.DLM?.active_count ?? 0)
-                  : Number(json.airports.DLM?.daily_reference_flights ?? 118),
-                bjv: isLive
-                  ? Number(json.airports.BJV?.active_count ?? 0)
-                  : Number(json.airports.BJV?.daily_reference_flights ?? 104),
-                isLive,
-              });
-              return;
-            }
-          }
-        } catch {
-          // fallback below
-        }
-      }
-
-      const {
-        data: { session },
-      } = await supabase.auth.getSession();
-      let payload: any = null;
-      if (session?.access_token) {
-        const { data, error } = await supabase.functions.invoke("transport-scrape", {
-          body: { type: "flights", source: "adsb" },
-        });
-        if (!error && data?.airports?.length) payload = data;
-      } else {
-        const { data: cache } = await supabase
-          .from("live_data_cache")
-          .select("data")
-          .eq("data_type", "flights")
-          .maybeSingle();
-        if ((cache?.data as any)?.airports?.length) payload = cache!.data;
-      }
-      if (payload?.airports?.length) {
-        const dlm = payload.airports.find((a: any) => a.code === "DLM");
-        const bjv = payload.airports.find((a: any) => a.code === "BJV");
-        setFlightStats({
-          dlm: dlm?.departures?.length ?? 0,
-          bjv: bjv?.departures?.length ?? 0,
-          isLive: true,
-        });
-        return;
-      }
-      setFlightStats({ dlm: 118, bjv: 104, isLive: false });
-    } catch {
-      setFlightStats({ dlm: 118, bjv: 104, isLive: false });
-    } finally {
-      setFlightLoading(false);
-    }
+  const flightStats = flightsData?.summary ?? { dlm: 118, bjv: 104, isLive: false };
+  const fetchFlights = () => {
+    void refetchFlights();
   };
-
-  useEffect(() => {
-    fetchFlights();
-    const interval = setInterval(fetchFlights, 5 * 60 * 1000);
-    return () => clearInterval(interval);
-  }, []);
 
   return (
     <DashboardPanel

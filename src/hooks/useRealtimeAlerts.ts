@@ -1,14 +1,20 @@
 // useRealtimeAlerts.ts
 // Supabase Realtime WebSocket subscription for critical events.
-// Replaces 5-minute polling for deprem/yangın/kriz channels with instant push.
+// Replaces 5-minute polling for deprem/yangın/kriz channels with instant push,
+// backed by a deduplicated React Query v5 `alert_events` history query.
 
 import { useEffect, useState, useCallback, useRef } from "react";
-import { supabase, isSupabaseClientConfigured } from "@/integrations/supabase/client";
+import { useQueryClient } from "@tanstack/react-query";
+import { isSupabaseClientConfigured } from "@/integrations/supabase/client";
 import {
   subscribeToRealtimeTable,
   subscribeToRealtimeBroadcast,
   subscribeToRealtimeStatus,
 } from "@/lib/supabase-realtime-singleton";
+import {
+  dashboardQueryKeys,
+  useAlertEventsQuery,
+} from "@/queries/dashboardQueries";
 import {
   buildTrafficAlertDedupeKey,
   extractAlertDistrict,
@@ -149,9 +155,10 @@ export function toSafeRealtimeAlert(row: Record<string, unknown>, fallbackId: st
   const rawLat = row.lat != null ? Number(row.lat) : undefined;
   const rawLon = row.lon != null ? Number(row.lon) : undefined;
   const type = normalizeAlertType(row.type ?? row.category);
-  const meta = (row.metadata && typeof row.metadata === "object"
-    ? (row.metadata as Record<string, unknown>)
-    : null);
+  const meta =
+    row.metadata && typeof row.metadata === "object"
+      ? (row.metadata as Record<string, unknown>)
+      : null;
   const title = String(row.title ?? "Uyarı");
   const rawBody = String(row.body ?? row.description ?? "");
   const district = extractAlertDistrict({
@@ -195,52 +202,66 @@ export function toSafeRealtimeAlert(row: Record<string, unknown>, fallbackId: st
 
 export function useRealtimeAlerts(options: UseRealtimeAlertsOptions = {}) {
   const { minSeverity = "high", maxAlerts = 50, onCritical } = options;
+  const queryClient = useQueryClient();
+  const queryClientRef = useRef(queryClient);
+  queryClientRef.current = queryClient;
+
   const [alerts, setAlerts] = useState<RealtimeAlert[]>([]);
   const [isConnected, setIsConnected] = useState(false);
   const notifiedKeysRef = useRef<Set<string>>(new Set());
 
-  const addAlert = useCallback((alert: RealtimeAlert) => {
-    const safeSeverity = normalizeAlertSeverity(alert?.severity);
-    const safeType = normalizeAlertType(alert?.type);
-    const normalizedMin = normalizeAlertSeverity(minSeverity);
-    const alertRank = SEVERITY_ORDER[safeSeverity] ?? SEVERITY_ORDER.info;
-    const minRank = SEVERITY_ORDER[normalizedMin] ?? SEVERITY_ORDER.high;
-    if (alertRank < minRank) return;
+  // Deduplicated React Query v5 read for recent alert_events
+  const { data: historyRows } = useAlertEventsQuery({ limit: 20 });
 
-    const isTrafficAlert = safeType === "transport" || isTrafficVerificationAlertSource(alert?.source);
-    const cleanSource = isTrafficVerificationAlertSource(alert?.source)
-      ? formatAlertSourceLabel(alert?.source, "tr")
-      : String(alert?.source ?? "Sistem");
-    const safeBody = isTrafficAlert
-      ? sanitizeTrafficAlertBody(alert?.body ?? "", Boolean(alert?.hasCorroboration), "tr")
-      : String(alert?.body ?? "");
+  const addAlert = useCallback(
+    (alert: RealtimeAlert) => {
+      const safeSeverity = normalizeAlertSeverity(alert?.severity);
+      const safeType = normalizeAlertType(alert?.type);
+      const normalizedMin = normalizeAlertSeverity(minSeverity);
+      const alertRank = SEVERITY_ORDER[safeSeverity] ?? SEVERITY_ORDER.info;
+      const minRank = SEVERITY_ORDER[normalizedMin] ?? SEVERITY_ORDER.high;
+      if (alertRank < minRank) return;
 
-    const safeAlert: RealtimeAlert = {
-      ...alert,
-      id: String(alert?.id || `alert_${Date.now()}`),
-      type: safeType,
-      severity: safeSeverity,
-      title: String(alert?.title ?? "Uyarı"),
-      body: safeBody,
-      source: cleanSource,
-      timestamp: String(alert?.timestamp ?? new Date().toISOString()),
-      district: alert?.district || extractAlertDistrict({ title: alert?.title, body: safeBody }) || undefined,
-      sourceUrl: normalizeAlertSourceUrl(alert?.sourceUrl) || undefined,
-    };
+      const isTrafficAlert =
+        safeType === "transport" || isTrafficVerificationAlertSource(alert?.source);
+      const cleanSource = isTrafficVerificationAlertSource(alert?.source)
+        ? formatAlertSourceLabel(alert?.source, "tr")
+        : String(alert?.source ?? "Sistem");
+      const safeBody = isTrafficAlert
+        ? sanitizeTrafficAlertBody(alert?.body ?? "", Boolean(alert?.hasCorroboration), "tr")
+        : String(alert?.body ?? "");
 
-    const incomingKey = getAlertDedupeKey(safeAlert);
+      const safeAlert: RealtimeAlert = {
+        ...alert,
+        id: String(alert?.id || `alert_${Date.now()}`),
+        type: safeType,
+        severity: safeSeverity,
+        title: String(alert?.title ?? "Uyarı"),
+        body: safeBody,
+        source: cleanSource,
+        timestamp: String(alert?.timestamp ?? new Date().toISOString()),
+        district:
+          alert?.district ||
+          extractAlertDistrict({ title: alert?.title, body: safeBody }) ||
+          undefined,
+        sourceUrl: normalizeAlertSourceUrl(alert?.sourceUrl) || undefined,
+      };
 
-    setAlerts((prev) => {
-      const deduped = prev.filter(
-        (a) => a.id !== safeAlert.id && getAlertDedupeKey(a) !== incomingKey,
-      );
-      return [safeAlert, ...deduped].slice(0, maxAlerts);
-    });
-    if (safeSeverity === "critical" && !notifiedKeysRef.current.has(incomingKey)) {
-      notifiedKeysRef.current.add(incomingKey);
-      onCritical?.(safeAlert);
-    }
-  }, [minSeverity, maxAlerts, onCritical]);
+      const incomingKey = getAlertDedupeKey(safeAlert);
+
+      setAlerts((prev) => {
+        const deduped = prev.filter(
+          (a) => a.id !== safeAlert.id && getAlertDedupeKey(a) !== incomingKey
+        );
+        return [safeAlert, ...deduped].slice(0, maxAlerts);
+      });
+      if (safeSeverity === "critical" && !notifiedKeysRef.current.has(incomingKey)) {
+        notifiedKeysRef.current.add(incomingKey);
+        onCritical?.(safeAlert);
+      }
+    },
+    [minSeverity, maxAlerts, onCritical]
+  );
 
   const addAlertRef = useRef(addAlert);
   addAlertRef.current = addAlert;
@@ -249,50 +270,38 @@ export function useRealtimeAlerts(options: UseRealtimeAlertsOptions = {}) {
     // Kapatılan uyarılar localStorage'da kalıcı — yenilemede geri gelmez
     try {
       const dismissed = readDismissedAlertIds();
-      localStorage.setItem("rta_dismissed", JSON.stringify([...new Set([...dismissed, id])].slice(-200)));
-    } catch { /* storage doluysa sessiz geç */ }
-    setAlerts((prev) => prev.map((a) => a.id === id ? { ...a, dismissed: true } : a));
+      localStorage.setItem(
+        "rta_dismissed",
+        JSON.stringify([...new Set([...dismissed, id])].slice(-200))
+      );
+    } catch {
+      /* storage doluysa sessiz geç */
+    }
+    setAlerts((prev) => prev.map((a) => (a.id === id ? { ...a, dismissed: true } : a)));
   }, []);
 
   const clearDismissed = useCallback(() => {
     setAlerts((prev) => prev.filter((a) => !a.dismissed));
   }, []);
 
+  // Hydrate alerts from shared React Query `alert_events` history
+  useEffect(() => {
+    if (!Array.isArray(historyRows) || historyRows.length === 0) return;
+    const dismissed = readDismissedAlertIds();
+    historyRows.forEach((rawRow, idx) => {
+      try {
+        if (!rawRow || typeof rawRow !== "object") return;
+        const alertId = `evt_${rawRow.id ?? idx}`;
+        if (dismissed.includes(alertId)) return;
+        addAlertRef.current(toSafeRealtimeAlert(rawRow, String(idx)));
+      } catch {
+        /* bozuk satırı sessizce atla */
+      }
+    });
+  }, [historyRows]);
+
   useEffect(() => {
     if (!isSupabaseClientConfigured) return;
-    // Recent alert history — the feed shouldn't start empty on first paint.
-    // Demo Veri kaynaklı uyarılar history'de gösterilmez (kullanıcı tercihi).
-    try {
-      const query = supabase
-        .from("alert_events")
-        .select("*")
-        .neq("source", "Demo Veri")
-        .order("created_at", { ascending: false })
-        .limit(20);
-
-      Promise.resolve(query)
-        .then((res) => {
-          const data = res?.data;
-          if (!Array.isArray(data)) return;
-          const dismissed = readDismissedAlertIds();
-          data.forEach((rawRow, idx) => {
-            try {
-              if (!rawRow || typeof rawRow !== "object") return;
-              const row = rawRow as Record<string, unknown>;
-              const alertId = `evt_${row.id ?? idx}`;
-              if (dismissed.includes(alertId)) return; // kullanıcı bunu kapatmıştı
-              addAlertRef.current(toSafeRealtimeAlert(row, String(idx)));
-            } catch {
-              /* bozuk satırı sessizce atla */
-            }
-          });
-        })
-        .catch(() => {
-          /* ağ / sorgu hatasında sessizce devam et */
-        });
-    } catch {
-      /* istemci hazır değilse sessizce devam et */
-    }
 
     // Tekil singleton kanal üzerinden dinle; state değişiminde yeni soket join yapılmaz.
     const unsubAlertEvents = subscribeToRealtimeTable("alert_events", (payload) => {
@@ -301,6 +310,17 @@ export function useRealtimeAlerts(options: UseRealtimeAlertsOptions = {}) {
         if (!row || typeof row !== "object") return;
         if (row.source === "Demo Veri") return; // demo uyarılar gerçek akışı kirletmez
         addAlertRef.current(toSafeRealtimeAlert(row, String(Date.now())));
+        queryClientRef.current.setQueryData<Array<Record<string, unknown>>>(
+          dashboardQueryKeys.alertEvents(20),
+          (prev) => {
+            if (!Array.isArray(prev)) return [row];
+            const rowId = row.id != null ? String(row.id) : null;
+            const filtered = rowId
+              ? prev.filter((item) => String(item.id ?? "") !== rowId)
+              : prev;
+            return [row, ...filtered].slice(0, 20);
+          }
+        );
       } catch {
         /* bozuk payload'ı sessizce atla */
       }
@@ -315,7 +335,9 @@ export function useRealtimeAlerts(options: UseRealtimeAlertsOptions = {}) {
           id: `social_${row.id ?? Date.now()}`,
           type: "social",
           severity: "high",
-          title: String(row.author ? `${row.author} — Sosyal Medya Bildirimi` : "Kritik Sosyal Medya Uyarısı"),
+          title: String(
+            row.author ? `${row.author} — Sosyal Medya Bildirimi` : "Kritik Sosyal Medya Uyarısı"
+          ),
           body: String(row.content ?? ""),
           source: String(row.platform ? `Sosyal (${row.platform})` : "Sosyal Medya"),
           timestamp: String(row.published_at ?? row.created_at ?? new Date().toISOString()),
@@ -375,8 +397,11 @@ export function useRealtimeAlerts(options: UseRealtimeAlertsOptions = {}) {
 
   const activeAlerts = alerts.filter((a) => !a.dismissed);
   return {
-    alerts: activeAlerts, allAlerts: alerts, isConnected,
-    dismissAlert, clearDismissed,
+    alerts: activeAlerts,
+    allAlerts: alerts,
+    isConnected,
+    dismissAlert,
+    clearDismissed,
     criticalCount: activeAlerts.filter((a) => a.severity === "critical").length,
   };
 }
