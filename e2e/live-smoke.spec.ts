@@ -6,6 +6,7 @@
  */
 
 import { test, expect } from '@playwright/test';
+import { AxeBuilder } from '@axe-core/playwright';
 
 const BASE_URL = process.env.PLAYWRIGHT_BASE_URL || 'https://muglamonitor.vercel.app';
 
@@ -101,6 +102,49 @@ async function verifyVisibleContent(page: import('@playwright/test').Page, tabLa
   // Fallback: check if body has substantial visible text (>100 chars)
   const bodyText = await page.locator('body').innerText().catch(() => '');
   return bodyText.trim().length > 100;
+}
+
+/**
+ * Helper: run axe accessibility audit on current page, excluding third-party map tiles.
+ * Logs serious/critical violations with selector details.
+ * Non-blocking: test passes even if violations found, but logs them clearly.
+ */
+async function runAxeAudit(page: import('@playwright/test').Page, label: string) {
+  const results = await new AxeBuilder({ page })
+    .withTags(['wcag2a', 'wcag2aa'])
+    // Exclude third-party Leaflet/OSM map tile internals (canvas, SVG tiles, attribution)
+    .exclude([
+      '.leaflet-container',
+      '.leaflet-tile-pane',
+      '.leaflet-overlay-pane',
+      '.leaflet-control-attribution',
+      '[class*="leaflet-"]',
+      'canvas[class*="leaflet"]',
+      '.leaflet-map-pane',
+    ])
+    .analyze();
+
+  const violations = results.violations.filter((v) => v.impact === 'serious' || v.impact === 'critical');
+
+  if (violations.length > 0) {
+    console.log(`\n🔴 [A11Y] ${label} — ${violations.length} serious/critical violation(s):`);
+    for (const v of violations) {
+      console.log(`  • ${v.id} (${v.impact}): ${v.description}`);
+      console.log(`    Help: ${v.helpUrl}`);
+      for (const node of v.nodes.slice(0, 3)) {
+        console.log(`    → Target: ${node.target.join(', ')}`);
+        console.log(`    → HTML: ${node.html?.slice(0, 200)}...`);
+      }
+      if (v.nodes.length > 3) {
+        console.log(`    ... and ${v.nodes.length - 3} more element(s)`);
+      }
+    }
+  } else {
+    console.log(`\n✅ [A11Y] ${label} — no serious/critical violations (wcag2a + wcag2aa)`);
+  }
+
+  // Return violations for potential further assertions (non-blocking by default)
+  return violations;
 }
 
 test.describe('Live Smoke Tests', () => {
@@ -327,5 +371,45 @@ test.describe('Live Smoke Tests', () => {
 
     // Verify district page has content
     await expect(page.locator('header')).toBeVisible();
+  });
+});
+
+test.describe('Accessibility Audits (non-blocking)', () => {
+  test('Genel Bakış (main dashboard) — wcag2a + wcag2aa', async ({ page }) => {
+    await page.goto('/', { waitUntil: 'networkidle' });
+    await handleAuthGate(page);
+
+    // Ensure Genel Bakış is active (it's the default)
+    await expect(page.locator('header')).toBeVisible();
+    await expect(page.locator('header').getByText('MUĞLA', { exact: true })).toBeVisible();
+
+    // Run axe audit on main dashboard
+    const violations = await runAxeAudit(page, 'Genel Bakış (Main Dashboard)');
+
+    // Non-blocking: log violations but don't fail the test
+    // If you want to enforce zero serious/critical, uncomment:
+    // expect(violations, 'Serious/critical a11y violations found on Genel Bakış').toHaveLength(0);
+  });
+
+  test('Ulaşım tab — wcag2a + wcag2aa', async ({ page }) => {
+    await page.goto('/', { waitUntil: 'networkidle' });
+    await handleAuthGate(page);
+
+    // Click Ulaşım tab
+    const ulasimTab = page.locator(`nav[aria-label="Panel sekmeleri"] button:has-text("Ulaşım"), nav[aria-label="Dashboard sections"] button:has-text("Ulaşım")`).first();
+    await scrollIntoViewIfNeeded(page, ulasimTab);
+    await expect(ulasimTab).toBeVisible();
+    await ulasimTab.click();
+    await page.waitForLoadState('networkidle');
+
+    // Wait for MultimodalRoutePlanner panel to render
+    await waitForUlasimPanel(page);
+
+    // Run axe audit on Ulaşım tab
+    const violations = await runAxeAudit(page, 'Ulaşım Tab (Route Planner)');
+
+    // Non-blocking: log violations but don't fail the test
+    // If you want to enforce zero serious/critical, uncomment:
+    // expect(violations, 'Serious/critical a11y violations found on Ulaşım tab').toHaveLength(0);
   });
 });
