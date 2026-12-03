@@ -62,7 +62,7 @@ export const DistrictDetailedAnalysisPanel: React.FC<DistrictDetailedAnalysisPan
   const [viewMode, setViewMode] = useState<"detail" | "compare">("detail");
   const { isAuthenticated } = useAuth();
   const { toast } = useToast();
-  const { lang } = useTranslation();
+  const { lang, t } = useTranslation();
 
   const [isCollecting, setIsCollecting] = useState(false);
   const [districtIntel, setDistrictIntel] = useState<IntelRecord[]>([]);
@@ -478,7 +478,12 @@ export const DistrictDetailedAnalysisPanel: React.FC<DistrictDetailedAnalysisPan
                     <span className="text-[10px] font-mono text-cyan-400 uppercase tracking-wider block">
                       {currentMetric.name} Son İstihbarat Sinyalleri ({districtIntel.length})
                     </span>
-                    <div className="space-y-1 max-h-[110px] overflow-y-auto pr-1">
+                    <div
+                      className="space-y-1 max-h-[110px] overflow-y-auto pr-1"
+                      tabIndex={0}
+                      role="region"
+                      aria-label={t("İlçe istihbarat sinyalleri listesi")}
+                    >
                       {districtIntel.slice(0, 3).map((rec) => (
                         <div
                           key={rec.id}

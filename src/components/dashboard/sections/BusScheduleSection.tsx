@@ -19,7 +19,7 @@ const getNextDeparture = (departures: string[]) => {
 };
 
 export const BusScheduleSection = () => {
-  const { lang } = useTranslation();
+  const { lang, t } = useTranslation();
   const isEn = lang === "en";
   const [filter, setFilter] = useState<"all" | "ilçe" | "şehirlerarası">("all");
   const [direction, setDirection] = useState<"gidiş" | "dönüş">("gidiş");
@@ -106,7 +106,12 @@ export const BusScheduleSection = () => {
       </div>
 
       {/* Routes */}
-      <div className="space-y-1.5 max-h-[400px] overflow-y-auto">
+      <div
+        className="space-y-1.5 max-h-[400px] overflow-y-auto"
+        tabIndex={0}
+        role="region"
+        aria-label={t("Otobüs hatları listesi")}
+      >
         {filtered.map((route, i) => {
           const isReturn = direction === "dönüş";
           const times = isReturn

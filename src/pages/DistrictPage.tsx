@@ -402,7 +402,12 @@ const DistrictPage = () => {
                 ))}
               </div>
             ) : (
-              <div className="space-y-2 max-h-[540px] overflow-y-auto scrollbar-thin">
+              <div
+                className="space-y-2 max-h-[540px] overflow-y-auto scrollbar-thin"
+                tabIndex={0}
+                role="region"
+                aria-label={t("Sosyal gönderiler listesi")}
+              >
                 {posts.map(p => (
                   <div key={p.id} className={`px-3 py-2 rounded border transition-colors ${
                     p.sourceKind === "field-ingested"

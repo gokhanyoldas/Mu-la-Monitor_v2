@@ -6,6 +6,7 @@ import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/hooks/useAuth";
+import { useTranslation } from "@/hooks/useTranslation";
 import { cn } from "@/lib/utils";
 import { BrainCircuit, CalendarDays, RefreshCw } from "lucide-react";
 
@@ -19,6 +20,7 @@ interface SummaryRow {
 
 export function ExecutiveReportPanel({ className }: { className?: string }) {
   const { canGenerateExecutiveReport } = useAuth();
+  const { t } = useTranslation();
   const [period, setPeriod] = useState<Period>("daily");
   const [generating, setGenerating] = useState(false);
   const qc = useQueryClient();
@@ -85,7 +87,12 @@ export function ExecutiveReportPanel({ className }: { className?: string }) {
         </div>
       </div>
 
-      <div className="px-4 py-3 max-h-[420px] overflow-y-auto">
+      <div
+        className="px-4 py-3 max-h-[420px] overflow-y-auto"
+        tabIndex={0}
+        role="region"
+        aria-label={t("Yönetici özeti içeriği")}
+      >
         {isLoading ? (
           <p className="text-xs text-muted-foreground font-mono animate-pulse">Rapor yükleniyor…</p>
         ) : data ? (

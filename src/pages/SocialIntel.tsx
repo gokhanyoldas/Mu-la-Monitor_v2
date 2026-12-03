@@ -158,7 +158,7 @@ const platformIcons: Record<string, React.ReactNode> = {
 };
 
 const SocialIntel = () => {
-  const { lang } = useTranslation();
+  const { lang, t } = useTranslation();
   const { isAuthenticated } = useAuth();
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
@@ -508,7 +508,12 @@ const SocialIntel = () => {
 
             {/* Feed */}
             <DashboardPanel title="📰 Canlı Feed" subtitle={`${filtered.length} sonuç`}>
-              <div className="space-y-2 max-h-[500px] overflow-y-auto">
+              <div
+                className="space-y-2 max-h-[500px] overflow-y-auto"
+                tabIndex={0}
+                role="region"
+                aria-label={t("Canlı sosyal besleme listesi")}
+              >
                 {filtered.length === 0 ? (
                   <div className="text-center py-6 text-[10px] font-mono text-muted-foreground/50">
                     {isCollecting || dataState === "loading"
