@@ -16,6 +16,7 @@
 import { fileURLToPath } from "node:url";
 import path from "node:path";
 import crypto from "node:crypto";
+import pLimit from "p-limit";
 import {
   ALERT_RECENCY_FIELDS,
   buildDailyDigestHtml,
@@ -34,6 +35,10 @@ import {
   dispatchDailyNewsletterDigest,
   resolveEmailProvider,
 } from "../api/_lib/newsletterMailer.mjs";
+
+// Bounded concurrency limiters for free-tier API protection
+export const pLimitDefault = pLimit(3); // General RSS/district/alert batch operations
+export const pLimitStrict = pLimit(2);  // Gemini/SMTP calls (stricter rate limits)
 
 export {
   buildNewsletterEmailContent,
@@ -2377,35 +2382,64 @@ export function extractSignalsFromSocialPosts(recentSocialPosts = [], now = new 
 }
 
 /**
- * Gemini 429 (RESOURCE_EXHAUSTED) durumunda ücretsiz Google News RSS akışından
+ * Gemini 429 (RESOURCE_EXHAUSTED) durumunda ücretsiz Google News RSS akışlarından
  * Muğla ve ilgili bölgesel grup haberlerini okuyan hafif açık kaynak yedeği.
+ * Çoklu RSS kaynağını bounded concurrency (pLimitDefault=3) ile paralel tarar.
  */
 export async function fetchOpenSourceRssFallback(group, fetchImpl = globalThis.fetch, now = new Date()) {
   if (typeof fetchImpl !== "function") return [];
   const districts = Array.isArray(group?.districts) ? group.districts : ["Muğla"];
-  const query = encodeURIComponent(`Muğla OR ${districts.slice(0, 3).join(" OR ")} belediye OR baraj OR elektrik OR turizm`);
-  const rssUrl = `https://news.google.com/rss/search?q=${query}&hl=tr&gl=TR&ceid=TR:tr`;
-  try {
-    const res = await fetchWithRetry(
-      fetchImpl,
-      rssUrl,
-      {
-        method: "GET",
-        headers: {
-          Accept: "application/rss+xml, application/xml, text/xml;q=0.9, */*;q=0.8",
-          "User-Agent": "MuglaMonitor-RSS/2.0",
-        },
-      },
-      { label: "Google News RSS Yedeği", maxRetries: 1, retryDelayMs: 300, timeoutMs: 8000 }
-    );
-    if (!res?.ok) return [];
-    const xml = await res.text();
-    if (!xml || typeof xml !== "string") return [];
 
-    const items = [];
+  // Multiple RSS sources for better coverage (Google News + optional local sources)
+  const rssSources = [
+    {
+      label: "Google News (Muğla Genel)",
+      url: `https://news.google.com/rss/search?q=${encodeURIComponent(`Muğla OR ${districts.slice(0, 3).join(" OR ")} belediye OR baraj OR elektrik OR turizm`)}&hl=tr&gl=TR&ceid=TR:tr`,
+    },
+    {
+      label: "Google News (İlçe Odaklı)",
+      url: `https://news.google.com/rss/search?q=${encodeURIComponent(districts.slice(0, 4).join(" OR "))}&hl=tr&gl=TR&ceid=TR:tr`,
+    },
+  ];
+
+  const limit = pLimitDefault;
+
+  const results = await Promise.all(
+    rssSources.map((source) =>
+      limit(async () => {
+        try {
+          const res = await fetchWithRetry(
+            fetchImpl,
+            source.url,
+            {
+              method: "GET",
+              headers: {
+                Accept: "application/rss+xml, application/xml, text/xml;q=0.9, */*;q=0.8",
+                "User-Agent": "MuglaMonitor-RSS/2.0",
+              },
+            },
+            { label: `RSS ${source.label}`, maxRetries: 1, retryDelayMs: 300, timeoutMs: 8000 }
+          );
+          if (!res?.ok) return { source, xml: "", error: `HTTP ${res.status}` };
+          const xml = await res.text();
+          return { source, xml, error: null };
+        } catch (err) {
+          return { source, xml: "", error: String(err) };
+        }
+      })
+    )
+  );
+
+  const allItems = [];
+  const seenTitles = new Set();
+  const rssCutoffMs = Date.parse(getFreshnessCutoffIso(now));
+
+  for (const { source, xml, error } of results) {
+    if (error || !xml || typeof xml !== "string") continue;
+
     const itemRe = /<item>([\s\S]*?)<\/item>/gi;
     let match;
-    while ((match = itemRe.exec(xml)) !== null && items.length < 15) {
+    while ((match = itemRe.exec(xml)) !== null && allItems.length < 20) {
       const block = match[1];
       const rawTitle = (block.match(/<title>(?:<!\[CDATA\[)?([\s\S]*?)(?:\]\]>)?<\/title>/i)?.[1] || "")
         .replace(/<[^>]+>/g, "")
@@ -2417,13 +2451,19 @@ export async function fetchOpenSourceRssFallback(group, fetchImpl = globalThis.f
       const rawSource = (block.match(/<source[^>]*>(?:<!\[CDATA\[)?([\s\S]*?)(?:\]\]>)?<\/source>/i)?.[1] || "Yerel Basın RSS").trim();
       const rawPubDate = (block.match(/<pubDate>([\s\S]*?)<\/pubDate>/i)?.[1] || "").trim();
       if (!rawTitle) continue;
+
+      // Deduplicate by title across sources
+      const titleKey = rawTitle.toLocaleLowerCase("tr-TR");
+      if (seenTitles.has(titleKey)) continue;
+      seenTitles.add(titleKey);
+
       const parsedDate = rawPubDate && !Number.isNaN(Date.parse(rawPubDate))
         ? new Date(rawPubDate).toISOString()
         : now.toISOString();
       // Veri tazeliği: 48 saatten eski RSS öğelerini (örn. aylar önceki yangın haberi) ele
-      const rssCutoffMs = Date.parse(getFreshnessCutoffIso(now));
       if (Number.isFinite(Date.parse(parsedDate)) && Date.parse(parsedDate) < rssCutoffMs) continue;
-      items.push({
+
+      allItems.push({
         id: `rss-${deterministicUuid("rss_item", rawTitle).slice(0, 12)}`,
         platform: "rss_fallback",
         author: rawSource,
@@ -2432,15 +2472,14 @@ export async function fetchOpenSourceRssFallback(group, fetchImpl = globalThis.f
         region: districts[0] || "Muğla",
         url: sanitizeHttpUrl(rawLink),
         keywords_matched: districts.slice(0, 2),
-        raw_metadata: { origin: "google_news_rss_fallback" },
+        raw_metadata: { origin: `google_news_rss_fallback:${source.label}` },
         published_at: parsedDate,
         collected_at: now.toISOString(),
       });
     }
-    return items;
-  } catch {
-    return [];
   }
+
+  return allItems.slice(0, 15);
 }
 
 export const MUTTAS_TRANSIT_CACHE_TYPE = "muttas_transit_overrides";
@@ -2492,27 +2531,38 @@ export async function fetchMuttasTransitOverrides(fetchImpl = globalThis.fetch, 
   const overrides = [];
   const seen = new Set();
 
-  for (const source of MUTTAS_TRANSIT_SOURCES) {
-    let text = "";
-    try {
-      const res = await fetchWithRetry(
-        fetchImpl,
-        source.url,
-        {
-          method: "GET",
-          headers: {
-            Accept: "text/html,application/xhtml+xml;q=0.9,*/*;q=0.8",
-            "User-Agent": "MuglaMonitor-Transit/2.0",
-          },
-        },
-        { label: `MUTTAŞ ${source.label}`, maxRetries: 1, retryDelayMs: 400, timeoutMs: 9000 }
-      );
-      if (!res?.ok) continue;
-      text = stripHtmlTags(await res.text());
-    } catch {
-      continue; // kaynak erişilemezse sessizce atla (uydurma üretilmez)
-    }
-    if (!text) continue;
+  // Use bounded concurrency (pLimitDefault=3) for free-tier API protection
+  const limit = pLimitDefault;
+
+  const results = await Promise.all(
+    MUTTAS_TRANSIT_SOURCES.map((source) =>
+      limit(async () => {
+        let text = "";
+        try {
+          const res = await fetchWithRetry(
+            fetchImpl,
+            source.url,
+            {
+              method: "GET",
+              headers: {
+                Accept: "text/html,application/xhtml+xml;q=0.9,*/*;q=0.8",
+                "User-Agent": "MuglaMonitor-Transit/2.0",
+              },
+            },
+            { label: `MUTTAŞ ${source.label}`, maxRetries: 1, retryDelayMs: 400, timeoutMs: 9000 }
+          );
+          if (!res?.ok) return { source, text: "", error: `HTTP ${res.status}` };
+          text = stripHtmlTags(await res.text());
+        } catch (err) {
+          return { source, text: "", error: String(err) };
+        }
+        return { source, text, error: null };
+      })
+    )
+  );
+
+  for (const { source, text, error } of results) {
+    if (error || !text) continue;
 
     const sentences = text.split(/[.!?]\s+/).filter((s) => s.length >= 20);
     for (const sentence of sentences) {
