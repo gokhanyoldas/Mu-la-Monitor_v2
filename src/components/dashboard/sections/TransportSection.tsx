@@ -461,7 +461,12 @@ export const InfrastructureProjectsPanel = () => {
         </div>
       )}
       {projects.length > 0 ? (
-        <div className="space-y-2 max-h-[380px] overflow-y-auto pr-1">
+        <div
+          className="space-y-2 max-h-[380px] overflow-y-auto pr-1"
+          tabIndex={0}
+          role="region"
+          aria-label={t("Altyapı projeleri listesi")}
+        >
           {projects.map((p, i) => {
             const newsCount = p.latest_news?.length ?? 0;
             const endRaw = p.expectedEnd ? new Date(p.expectedEnd) : null;

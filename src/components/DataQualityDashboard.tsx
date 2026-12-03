@@ -41,6 +41,7 @@ import {
 } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 import { useOptionalUnifiedIntelligence } from "@/contexts/UnifiedIntelligenceContext";
+import { useTranslation } from "@/hooks/useTranslation";
 
 interface QualityMetric {
   category: string;
@@ -60,6 +61,7 @@ interface DataQualityDashboardProps {
 }
 
 export const DataQualityDashboard = ({ embedded = false }: DataQualityDashboardProps) => {
+  const { t } = useTranslation();
   const [isOpen, setIsOpen] = useState(false);
   const [activeTab, setActiveTab] = useState<TabKey>("agent");
   const [metrics, setMetrics] = useState<QualityMetric[]>([]);
@@ -408,7 +410,12 @@ export const DataQualityDashboard = ({ embedded = false }: DataQualityDashboardP
             </button>
           </div>
 
-          <div className="space-y-2 max-h-[480px] overflow-y-auto pr-1">
+          <div
+            className="space-y-2 max-h-[480px] overflow-y-auto pr-1"
+            tabIndex={0}
+            role="region"
+            aria-label={t("Veri kalite metrikleri listesi")}
+          >
             {metrics.map((metric) => (
               <div
                 key={metric.category}
@@ -464,7 +471,12 @@ export const DataQualityDashboard = ({ embedded = false }: DataQualityDashboardP
             </span>
           </div>
 
-          <div className="space-y-2.5 max-h-[480px] overflow-y-auto pr-1">
+          <div
+            className="space-y-2.5 max-h-[480px] overflow-y-auto pr-1"
+            tabIndex={0}
+            role="region"
+            aria-label={t("AI ajan önerileri listesi")}
+          >
             {proposals.map((prop) => (
               <div
                 key={prop.id}
@@ -529,7 +541,12 @@ export const DataQualityDashboard = ({ embedded = false }: DataQualityDashboardP
             🛡️ Siz çevrimdışıyken AI Ajan'ın veri kalitesini korumak için gerçekleştirdiği otonom iyileştirmelerin denetim izi.
           </div>
 
-          <div className="space-y-2 max-h-[480px] overflow-y-auto pr-1">
+          <div
+            className="space-y-2 max-h-[480px] overflow-y-auto pr-1"
+            tabIndex={0}
+            role="region"
+            aria-label={t("Otonom iyileştirme eylemleri listesi")}
+          >
             {actions.map((act) => (
               <div
                 key={act.id}

@@ -77,12 +77,26 @@ const HeritageAccordion = () => {
           )}
         </div>
       </button>
-      {open === id && <div className="px-2 pb-2 pt-1 space-y-1 bg-background/30 max-h-[140px] overflow-y-auto">{children}</div>}
+      {open === id && (
+        <div
+          className="px-2 pb-2 pt-1 space-y-1 bg-background/30 max-h-[140px] overflow-y-auto"
+          tabIndex={0}
+          role="region"
+          aria-label={t(label)}
+        >
+          {children}
+        </div>
+      )}
     </div>
   );
 
   return (
-    <div className="space-y-1.5 max-h-[250px] overflow-y-auto pr-1">
+    <div
+      className="space-y-1.5 max-h-[250px] overflow-y-auto pr-1"
+      tabIndex={0}
+      role="region"
+      aria-label={t("Kültür ve turizm alanları listesi")}
+    >
       <Section id="unesco" label="UNESCO Alanları" count={heritageData.unesco.length}>
         {heritageData.unesco.map((item, i) => (
           <div key={i} className="flex items-start gap-1.5 py-1 px-1.5 rounded bg-background/60 border border-border/30">
@@ -205,7 +219,7 @@ export const AgriculturePanel = () => {
 };
 
 export const CultureEventsPanel = () => {
-  const { lang, translate } = useTranslation();
+  const { lang, translate, t } = useTranslation();
   const isEn = lang === "en";
   const { data: cultureData, isLoading } = useLiveData<any>("culture", { refetchInterval: 24 * 60 * 60 * 1000 });
   const culture = cultureData || {};
@@ -226,7 +240,12 @@ export const CultureEventsPanel = () => {
           info={isEn ? "Annual cultural festivals in Muğla." : "Kültür ve Turizm Bakanlığı 2024 — yıllık toplam festival sayısı (Muğla)."}
         />
       </div>
-      <div className="max-h-[160px] overflow-y-auto pr-0.5">
+      <div
+        className="max-h-[160px] overflow-y-auto pr-0.5"
+        tabIndex={0}
+        role="region"
+        aria-label={t("Yaklaşan etkinlikler listesi")}
+      >
         <StatusList
           items={(
             culture.upcoming_events || [

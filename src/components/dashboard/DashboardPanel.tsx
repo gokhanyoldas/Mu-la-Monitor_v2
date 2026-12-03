@@ -1,4 +1,4 @@
-import { ReactNode, useState, type KeyboardEvent } from "react";
+import { ReactNode, useState, type KeyboardEvent, useId } from "react";
 import { ChevronDown } from "lucide-react";
 import { useTranslation } from "@/hooks/useTranslation";
 import { PanelHelpTooltip } from "./PanelHelpTooltip";
@@ -50,36 +50,49 @@ export const DashboardPanel = ({
   const { t } = useTranslation();
   const [isOpen, setIsOpen] = useState(defaultOpen);
   const open = collapsible ? isOpen : true;
+  const panelId = useId();
+  const headerId = useId();
 
-  const handleKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
-    if (!collapsible) return;
+  const handleKeyDown = (e: KeyboardEvent<HTMLButtonElement>) => {
     if (e.key === "Enter" || e.key === " ") {
       e.preventDefault();
       setIsOpen((v) => !v);
     }
   };
 
+  const toggleOpen = () => setIsOpen((v) => !v);
+
   return (
     <div className={`panel-border rounded-lg overflow-visible ${className}`}>
-      <div
-        className={`flex items-center justify-between px-3 py-2 border-b border-border bg-secondary/30 rounded-t-lg ${
-          collapsible
-            ? "cursor-pointer select-none hover:bg-secondary/50 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary"
-            : ""
-        }`}
-        onClick={collapsible ? () => setIsOpen((v) => !v) : undefined}
-        onKeyDown={handleKeyDown}
-        tabIndex={collapsible ? 0 : undefined}
-        role={collapsible ? "button" : undefined}
-        aria-expanded={collapsible ? open : undefined}
-      >
+      <div className="flex items-center justify-between px-3 py-2 border-b border-border bg-secondary/30 rounded-t-lg">
         <div className="flex items-center gap-2 min-w-0">
           {icon && <span className="text-primary text-sm shrink-0" aria-hidden="true">{icon}</span>}
           <div className="min-w-0">
             <div className="flex items-center gap-1.5">
-              <h3 className="font-mono text-xs font-semibold uppercase tracking-wider text-foreground/85 truncate">
-                {t(title)}
-              </h3>
+              {collapsible ? (
+                <button
+                  id={headerId}
+                  type="button"
+                  onClick={toggleOpen}
+                  onKeyDown={handleKeyDown}
+                  aria-expanded={open}
+                  aria-controls={panelId}
+                  className="flex items-center gap-1.5 text-foreground/85 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary rounded px-1 py-0.5"
+                >
+                  <h3 className="font-mono text-xs font-semibold uppercase tracking-wider truncate">
+                    {t(title)}
+                  </h3>
+                  <ChevronDown
+                    size={14}
+                    aria-hidden="true"
+                    className={`text-muted-foreground transition-transform duration-300 flex-shrink-0 ${open ? "rotate-180" : ""}`}
+                  />
+                </button>
+              ) : (
+                <h3 className="font-mono text-xs font-semibold uppercase tracking-wider text-foreground/85 truncate">
+                  {t(title)}
+                </h3>
+              )}
               <PanelHelpTooltip panelTitle={title} customHelpText={helpText} />
             </div>
             {subtitle && (
@@ -89,7 +102,7 @@ export const DashboardPanel = ({
             )}
           </div>
           {count !== undefined && (
-            <span className="text-[10px] font-mono tabular-nums-stat text-muted-foreground bg-muted px-1.5 py-0.5 rounded shrink-0">
+            <span className="text-[10px] font-mono tabular-nums-stat text-foreground/90 bg-muted/50 px-1.5 py-0.5 rounded shrink-0 border border-border/30">
               {count}
             </span>
           )}
@@ -104,18 +117,14 @@ export const DashboardPanel = ({
               {t(badge)}
             </span>
           )}
-          {collapsible && (
-            <ChevronDown
-              size={14}
-              aria-hidden="true"
-              className={`text-muted-foreground transition-transform duration-300 ${open ? "rotate-180" : ""}`}
-            />
-          )}
         </div>
       </div>
       <div
+        id={panelId}
         className="grid transition-all duration-300 ease-in-out"
         style={{ gridTemplateRows: open ? "1fr" : "0fr" }}
+        role={collapsible ? "region" : undefined}
+        aria-labelledby={collapsible ? headerId : undefined}
       >
         <div className="overflow-hidden rounded-b-lg">
           <div className="p-3">{children}</div>

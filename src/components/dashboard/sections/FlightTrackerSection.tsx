@@ -82,7 +82,7 @@ const FlightRow = ({ flight, type, isEn }: { flight: Flight; type: "dep" | "arr"
 };
 
 export const FlightTrackerSection = () => {
-  const { lang } = useTranslation();
+  const { lang, t } = useTranslation();
   const isEn = lang === "en";
   const [selectedAirport, setSelectedAirport] = useState(0);
   const [viewMode, setViewMode] = useState<"dep" | "arr">("dep");
@@ -196,7 +196,12 @@ export const FlightTrackerSection = () => {
       </div>
 
       {/* Flight rows */}
-      <div className="space-y-1 max-h-[320px] overflow-y-auto">
+      <div
+        className="space-y-1 max-h-[320px] overflow-y-auto"
+        tabIndex={0}
+        role="region"
+        aria-label={t("Uçuş listesi")}
+      >
         {flights.map((f, idx) => (
           <FlightRow key={`${f.flightNo}-${idx}`} flight={f} type={viewMode} isEn={isEn} />
         ))}

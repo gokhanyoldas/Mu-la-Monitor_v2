@@ -237,7 +237,7 @@ export const ProtocolSection = () => {
           <Users className="w-4 h-4 text-primary" aria-hidden="true" />
           <h3 className="text-sm font-mono font-bold">{t("Muğla İl Protokol Listesi")}</h3>
           <PanelHelpTooltip panelTitle="Muğla İl Protokol Listesi" />
-          <span className="text-[10px] font-mono tabular-nums-stat text-muted-foreground bg-muted/60 px-1.5 py-0.5 rounded">
+          <span className="text-[10px] font-mono tabular-nums-stat text-foreground/90 bg-muted/50 px-1.5 py-0.5 rounded border border-border/30">
             {isLoading
               ? t("Denetleniyor...")
               : dataOrigin === "reference"
@@ -365,7 +365,12 @@ export const ProtocolSection = () => {
       </div>
 
       {/* Liste Görünümü */}
-      <div className="space-y-1.5 max-h-[650px] overflow-y-auto scrollbar-thin">
+      <div
+        className="space-y-1.5 max-h-[650px] overflow-y-auto scrollbar-thin"
+        tabIndex={0}
+        role="region"
+        aria-label={t("Protokol üyeleri listesi")}
+      >
         {Array.from(filtered.entries()).map(([category, members]) => {
           const isExpanded = expandedCategories.has(category) || searchTerm.trim().length > 0 || Boolean(districtFilter || roleFilter);
           const displayCat = category || "ÜST DÜZEY YÖNETİCİLER";

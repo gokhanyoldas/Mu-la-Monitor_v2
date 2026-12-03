@@ -254,7 +254,12 @@ export const NewsletterSignupWidget = () => {
             </DialogTitle>
             <DialogDescription>{t("Sürüm")} {CONSENT_VERSION}</DialogDescription>
           </DialogHeader>
-          <div className="max-h-[55vh] overflow-y-auto pr-1 space-y-3 text-[11px] leading-relaxed text-muted-foreground">
+          <div
+            className="max-h-[55vh] overflow-y-auto pr-1 space-y-3 text-[11px] leading-relaxed text-muted-foreground"
+            tabIndex={0}
+            role="region"
+            aria-label={t("KVKK aydınlatma metni içeriği")}
+          >
             <p>
               {t("Bu bülten, Muğla Monitör tarafından 6698 sayılı Kişisel Verilerin Korunması Kanunu (KVKK) ve Ticari İletişim ve Ticari Elektronik İletiler Hakkında Yönetmelik (İYS) kapsamında sunulur.")}
             </p>
