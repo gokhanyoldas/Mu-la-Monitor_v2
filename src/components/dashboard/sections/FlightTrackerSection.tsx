@@ -7,6 +7,7 @@ import {
   useFlightsQuery,
   type FlightItem,
 } from "@/queries/dashboardQueries";
+import { toIstanbul } from "@/lib/istanbulTime";
 
 type Flight = FlightItem;
 
@@ -96,7 +97,7 @@ export const FlightTrackerSection = () => {
   const airports = flightsData?.airports ?? REFERENCE_AIRPORTS;
   const isLiveSource = flightsData?.isLive ?? false;
   const lastUpdate = flightsData?.fetchedAt
-    ? new Date(flightsData.fetchedAt).toLocaleTimeString("tr-TR", { hour12: false })
+    ? toIstanbul(flightsData.fetchedAt).toLocaleTimeString("tr-TR", { hour12: false })
     : null;
 
   const fetchLiveData = () => {

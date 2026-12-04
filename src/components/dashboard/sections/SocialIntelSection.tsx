@@ -15,6 +15,7 @@ import {
 import { useUnifiedIntelligence } from "@/contexts/UnifiedIntelligenceContext";
 import { useTranslation } from "@/hooks/useTranslation";
 import { formatRelativeTime } from "@/lib/time-utils";
+import { toIstanbul } from "@/lib/istanbulTime";
 import {
   useMonitorStore,
   selectSocialFeed,
@@ -52,7 +53,7 @@ export const SocialIntelSection = () => {
             totalMentions: res.totalMentions,
             positiveRatio: res.positiveRatio,
             negativeRatio: res.negativeRatio,
-            lastUpdatedAt: new Date().toISOString(),
+            lastUpdatedAt: toIstanbul(new Date()).toISOString(),
           });
         }
       }

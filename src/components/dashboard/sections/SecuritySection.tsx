@@ -16,6 +16,7 @@ import {
 } from "@/services/topicGroundingService";
 import { formatQuakeLocation } from "@/hooks/useAISummary";
 import { formatRelativeTime } from "@/lib/time-utils";
+import { toIstanbul } from "@/lib/istanbulTime";
 import {
   useMonitorStore,
   selectEarthquakes,
@@ -561,7 +562,7 @@ export const SecuritySection = () => {
   const newsItems =
     liveNews && liveNews.length > 0
       ? liveNews.map((n: any) => ({
-          time: new Date().toLocaleTimeString(dateLocale, { hour: "2-digit", minute: "2-digit", hour12: false }),
+          time: toIstanbul(new Date()).toLocaleTimeString(dateLocale, { hour: "2-digit", minute: "2-digit", hour12: false }),
           text: n.title || n.description || "",
           type: "info" as const,
           reads: "",

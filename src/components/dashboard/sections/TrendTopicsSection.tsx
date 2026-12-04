@@ -9,6 +9,7 @@ import {
   computeSocialTrendsFromPosts,
 } from "@/services/social-intel-service";
 import { useMonitorStore, selectSocialFeed } from "@/store/useMonitorStore";
+import { toIstanbul } from "@/lib/istanbulTime";
 
 type TrendItem = {
   keyword: string;
@@ -106,7 +107,7 @@ export const TrendTopicsSection = () => {
           .map((item) => ({ name: item.keyword.replace("#", "").slice(0, 6), value: item.mentions }));
 
   const lastUpdate = dataUpdatedAt
-    ? new Date(dataUpdatedAt).toLocaleTimeString(dateLocale, { hour: "2-digit", minute: "2-digit" })
+    ? toIstanbul(dataUpdatedAt).toLocaleTimeString(dateLocale, { hour: "2-digit", minute: "2-digit" })
     : null;
 
   return (

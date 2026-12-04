@@ -10,6 +10,7 @@ import { NotificationBell } from "@/components/NotificationBell";
 import { useTranslation } from "@/hooks/useTranslation";
 import { useMonitorStore, selectLastSyncedAt, selectActiveDistrict } from "@/store/useMonitorStore";
 import { formatRelativeTime } from "@/lib/time-utils";
+import { toIstanbul } from "@/lib/istanbulTime";
 
 export type DashboardTab = "genel" | "diyagram" | "ekonomi" | "cevre" | "turizm" | "ulasim" | "sosyal" | "guvenlik" | "enerji" | "protokol" | "ag_grafigi";
 
@@ -99,7 +100,7 @@ export const DashboardHeader = ({
   };
 
   useEffect(() => {
-    const timer = setInterval(() => setTime(new Date()), 1000);
+    const timer = setInterval(() => setTime(toIstanbul(new Date())), 1000);
     return () => clearInterval(timer);
   }, []);
 
@@ -114,7 +115,10 @@ export const DashboardHeader = ({
   };
 
   const formatTime = (d: Date) => {
-    return d.toLocaleTimeString(lang === "en" ? "en-US" : lang === "de" ? "de-DE" : "tr-TR", { hour12: false });
+    return d.toLocaleTimeString(lang === "en" ? "en-US" : lang === "de" ? "de-DE" : "tr-TR", {
+      hour12: false,
+      timeZone: "Europe/Istanbul",
+    });
   };
 
   return (

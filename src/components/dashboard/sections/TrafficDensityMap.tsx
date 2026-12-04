@@ -7,6 +7,7 @@ import { useOptionalUnifiedIntelligence } from "@/contexts/UnifiedIntelligenceCo
 import { useTranslation } from "@/hooks/useTranslation";
 import type { GroundTruthTrafficPatch } from "@/services/fieldArbitrationEngine";
 import { DEFAULT_TRAFFIC_HOTSPOTS } from "@/data/officialReferenceData";
+import { toIstanbul } from "@/lib/istanbulTime";
 
 type DistrictZone = {
   name: string;
@@ -390,7 +391,7 @@ export const TrafficDensityMap = () => {
         {(typeof trafficData?.fetched_at === "string" || typeof trafficData?.updated_at === "string") && (() => {
           const fetchedAt = trafficData.fetched_at ?? trafficData.updated_at;
           return !Number.isNaN(new Date(fetchedAt).getTime())
-            ? ` · ${isEn ? "Fetched" : "Alındı"}: ${new Date(fetchedAt).toLocaleString(dateLocale)}`
+            ? ` · ${isEn ? "Fetched" : "Alındı"}: ${toIstanbul(fetchedAt).toLocaleString(dateLocale)}`
             : "";
         })()}
       </div>

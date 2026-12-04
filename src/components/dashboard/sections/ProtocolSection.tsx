@@ -16,6 +16,7 @@ import {
   selectProtocolOverride,
   resolveProtocolMembers,
 } from "@/store/useMonitorStore";
+import { toIstanbul } from "@/lib/istanbulTime";
 
 type ProtocolDisplayMember = ProtocolMember & { district?: string | null };
 type ProtocolScrapeStatus = {
@@ -223,7 +224,7 @@ export const ProtocolSection = () => {
     ? Date.now() - validScrapeDate.getTime() > 48 * 60 * 60 * 1000
     : false;
   const scrapeTime = validScrapeDate
-    ? validScrapeDate.toLocaleString(isEn ? "en-US" : "tr-TR", {
+    ? toIstanbul(validScrapeDate).toLocaleString(isEn ? "en-US" : "tr-TR", {
         dateStyle: "medium",
         timeStyle: "short",
       })
