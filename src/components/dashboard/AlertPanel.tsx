@@ -2,6 +2,7 @@ import { useMonitorStore, selectCitizenAlertsItems, selectCitizenAlertsUnreadCou
 import { useOptionalUnifiedIntelligence } from "@/contexts/UnifiedIntelligenceContext";
 import { useTranslation } from "@/hooks/useTranslation";
 import { formatRelativeTime } from "@/lib/time-utils";
+import { toIstanbul } from "@/lib/istanbulTime";
 import { Bell, BellRing, X, Settings, RefreshCw, Zap, ExternalLink } from "lucide-react";
 import { useState, useRef, useEffect } from "react";
 
@@ -220,7 +221,7 @@ export const AlertPanel = () => {
                       <div className="flex items-center gap-1.5 mt-1 flex-wrap">
                         <p
                           className="text-[9px] font-mono text-muted-foreground"
-                          title={new Date(alert.timestamp).toLocaleString(dateLocale)}
+                          title={toIstanbul(alert.timestamp).toLocaleString(dateLocale)}
                         >
                           {formatRelativeTime(alert.timestamp, lang)}
                         </p>

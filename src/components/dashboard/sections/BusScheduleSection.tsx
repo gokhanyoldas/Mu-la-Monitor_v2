@@ -7,10 +7,10 @@ import {
   REFERENCE_BUS_ROUTES,
   useBusScheduleQuery,
 } from "@/queries/dashboardQueries";
+import { istanbulMinutesSinceMidnight, toIstanbul } from "@/lib/istanbulTime";
 
 const getNextDeparture = (departures: string[]) => {
-  const now = new Date();
-  const nowMin = now.getHours() * 60 + now.getMinutes();
+  const nowMin = istanbulMinutesSinceMidnight();
   for (const d of departures) {
     const [h, m] = d.split(":").map(Number);
     if (h * 60 + m > nowMin) return d;
@@ -91,7 +91,7 @@ export const BusScheduleSection = () => {
         <div className="flex items-center gap-2">
           {lastFetchedAt && !Number.isNaN(new Date(lastFetchedAt).getTime()) && (
             <span className="text-[8px] font-mono text-muted-foreground">
-              {isEn ? "Fetched" : "Alındı"}: {new Date(lastFetchedAt).toLocaleString(isEn ? "en-US" : "tr-TR")}
+              {isEn ? "Fetched" : "Alındı"}: {toIstanbul(lastFetchedAt).toLocaleString(isEn ? "en-US" : "tr-TR")}
             </span>
           )}
           <button

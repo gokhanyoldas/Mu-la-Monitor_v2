@@ -54,6 +54,7 @@ import {
   type TravelMode,
 } from "@/utils/muglaTransitGraph";
 import { calculateDistanceKm, TRANSIT_STOP_SNAP_MAX_DISTANCE_KM } from "@/lib/geoUtils";
+import { istanbulNow } from "@/lib/istanbulTime";
 import { useLeafletHeatmap, useMuglaHeatmapPoints } from "@/hooks/useLeafletHeatmap";
 import { HeatmapToggleButton } from "@/components/map/HeatmapToggleButton";
 import {
@@ -382,13 +383,13 @@ export const MultimodalRoutePlanner = () => {
   );
 
   const resolveDepartDate = useCallback((): Date => {
-    if (!departTimeInput) return new Date();
+    const now = istanbulNow(); // Istanbul (Europe/Istanbul) time, not system-local
+    if (!departTimeInput) return new Date(now.getTime());
     const match = /^(\d{1,2}):(\d{2})$/.exec(departTimeInput.trim());
-    if (!match) return new Date();
-    const now = new Date();
-    const d = new Date(now);
-    d.setHours(Number(match[1]), Number(match[2]), 0, 0);
-    return d;
+    if (!match) return new Date(now.getTime());
+    const d = istanbulNow();
+    d.setHours(Number(match[1]), Number(match[2]), 0, 0); // set in Istanbul time
+    return new Date(d.getTime());
   }, [departTimeInput]);
 
   const executePlan = useCallback(

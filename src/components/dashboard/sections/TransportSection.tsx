@@ -18,6 +18,7 @@ import {
   useFlightsQuery,
   useTrafficAlertsQuery,
 } from "@/queries/dashboardQueries";
+import { toIstanbul } from "@/lib/istanbulTime";
 
 type RoadWorksProject = {
   name: string;
@@ -181,7 +182,7 @@ export const TrafficSummaryPanel = () => {
         </span>
         <span>
           {fetchedAt && !Number.isNaN(new Date(fetchedAt).getTime())
-            ? `${isEn ? "Fetched" : "Alındı"}: ${new Date(fetchedAt).toLocaleString(isEn ? "en-US" : "tr-TR")}`
+            ? `${isEn ? "Fetched" : "Alındı"}: ${toIstanbul(fetchedAt).toLocaleString(isEn ? "en-US" : "tr-TR")}`
             : (isEn ? "Fetch time unavailable" : "Alınma zamanı bilinmiyor")}
         </span>
       </div>
@@ -231,7 +232,7 @@ export const TrafficSummaryPanel = () => {
                     >
                       {source.source}
                       {source.published_at && !Number.isNaN(new Date(source.published_at).getTime())
-                        ? ` · ${new Date(source.published_at).toLocaleString(isEn ? "en-US" : "tr-TR")}`
+                        ? ` · ${toIstanbul(source.published_at).toLocaleString(isEn ? "en-US" : "tr-TR")}`
                         : ""}
                       {source.text ? ` — ${source.text}` : ""}
                     </a>
@@ -559,7 +560,7 @@ export const InfrastructureProjectsPanel = () => {
             {roadWorks?.updated_at && (
               <span className="block mt-0.5 text-muted-foreground/60">
                 {isEn ? "Last updated" : "Son güncelleme"}:{" "}
-                {new Date(roadWorks.updated_at).toLocaleString(dateLocale, {
+                {toIstanbul(roadWorks.updated_at).toLocaleString(dateLocale, {
                   day: "2-digit",
                   month: "short",
                   hour: "2-digit",
