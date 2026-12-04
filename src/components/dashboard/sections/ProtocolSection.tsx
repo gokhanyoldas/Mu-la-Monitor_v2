@@ -1,5 +1,5 @@
 import { useState, useMemo, useEffect, useCallback } from "react";
-import { Search, ChevronDown, ChevronUp, ExternalLink, Users, RefreshCw, Phone, Zap } from "lucide-react";
+import { Search, ChevronDown, ChevronUp, ExternalLink, Users, RefreshCw, Phone, Zap, Download } from "lucide-react";
 import { useNavigate } from "react-router-dom";
 import { PROTOCOL_DATA, type ProtocolMember } from "@/data/protocol-data";
 import { supabase } from "@/integrations/supabase/client";
@@ -17,6 +17,7 @@ import {
   resolveProtocolMembers,
 } from "@/store/useMonitorStore";
 import { toIstanbul } from "@/lib/istanbulTime";
+import { exportToCsv } from "@/lib/csvExport";
 
 type ProtocolDisplayMember = ProtocolMember & { district?: string | null };
 type ProtocolScrapeStatus = {
@@ -217,6 +218,32 @@ export const ProtocolSection = () => {
   const expandAll = () => setExpandedCategories(new Set(filtered.keys()));
   const collapseAll = () => setExpandedCategories(new Set());
 
+  const handleExportProtocolCsv = useCallback(() => {
+    const rows: unknown[][] = [
+      [
+        t("Sıra", "No"),
+        t("Ünvan", "Title"),
+        t("İsim", "Name"),
+        t("Kategori", "Category"),
+        t("Telefon", "Phone"),
+        t("Faks", "Fax"),
+      ],
+    ];
+    for (const [category, members] of filtered.entries()) {
+      for (const m of members) {
+        rows.push([
+          m.sira ?? "",
+          m.unvan,
+          m.isim,
+          category || t("Üst Düzey Yöneticiler", "Top Executives"),
+          m.telefon ?? "",
+          m.faks ?? "",
+        ]);
+      }
+    }
+    exportToCsv(rows, "mughla-protokol-listesi", false);
+  }, [filtered, t]);
+
   const totalVisible = Array.from(filtered.values()).reduce((s, a) => s + a.length, 0);
   const scrapeDate = scrapeStatus.scrapedAt ? new Date(scrapeStatus.scrapedAt) : null;
   const validScrapeDate = scrapeDate && Number.isFinite(scrapeDate.getTime()) ? scrapeDate : null;
@@ -341,8 +368,8 @@ export const ProtocolSection = () => {
       </div>
 
       {/* Kontroller */}
-      <div className="flex items-center justify-between text-[10px] font-mono text-muted-foreground">
-        <div className="flex gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] font-mono text-muted-foreground">
+        <div className="flex gap-2 flex-wrap">
           <button
             type="button"
             onClick={expandAll}
@@ -357,6 +384,15 @@ export const ProtocolSection = () => {
             className="text-primary hover:underline rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
           >
             {t("Tümünü Kapat")}
+          </button>
+          <button
+            type="button"
+            onClick={handleExportProtocolCsv}
+            disabled={totalVisible === 0}
+            className="text-primary hover:underline bg-muted/30 px-2 py-1 rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary disabled:opacity-50 disabled:pointer-events-none"
+          >
+            <Download className="w-3 h-3 mr-1" aria-hidden="true" />
+            {t("CSV İndir", "Download CSV")}
           </button>
         </div>
         <div>
