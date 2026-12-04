@@ -7,6 +7,7 @@ import {
   resolveSupabaseKeyFromRecord,
   sanitizeSupabaseKey,
 } from "./src/config/supabase-env-utils.ts";
+import { visualizer } from "rollup-plugin-visualizer";
 
 export { resolveViteBase, assertProductionEnv };
 
@@ -52,6 +53,23 @@ export default defineConfig(({ command, mode }) => {
     process.env.VITE_APP_URL = appUrl;
   }
 
+  const plugins: any[] = [react()];
+
+  // Optional bundle analyzer: only runs when ANALYZE=true.
+  // Generates stats.html at project root (outside dist/) so normal builds stay clean.
+  if (mergedEnv.ANALYZE === "true") {
+    plugins.push(
+      visualizer({
+        open: false,
+        gzipSize: true,
+        brotliSize: true,
+        template: "sunburst",
+        filename: "stats.html",
+        projectRoot: process.cwd(),
+      })
+    );
+  }
+
   return {
     base,
     server: {
@@ -71,10 +89,25 @@ export default defineConfig(({ command, mode }) => {
       "process.env.VITE_SUPABASE_PUBLISHABLE_KEY": JSON.stringify(supabasePublishableKey),
       "process.env.APP_URL": JSON.stringify(appUrl),
     },
-    plugins: [react()],
+    plugins,
     resolve: {
       alias: {
         "@": fileURLToPath(new URL("./src", import.meta.url)),
+      },
+    },
+    build: {
+      rollupOptions: {
+        output: {
+          manualChunks: (id) => {
+            if (id.includes("node_modules")) {
+              if (id.includes("leaflet")) return "vendor-leaflet";
+              if (id.includes("recharts")) return "vendor-recharts";
+              if (id.includes("@supabase/supabase-js")) return "vendor-supabase";
+              if (id.includes("@tanstack/react-query")) return "vendor-react-query";
+            }
+            return undefined;
+          },
+        },
       },
     },
   };

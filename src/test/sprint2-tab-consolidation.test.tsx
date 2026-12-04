@@ -107,7 +107,7 @@ describe("Sprint 2 — Tekilleştirme ve Sekme Mimarisi", () => {
     expect(screen.getByText(/Haber Doğrulama Merkezi/i)).toBeTruthy();
   });
 
-  it("Genel Bakış yalnızca 8 özet kutusunu, Şehir Nabzı'nı ve ilk satırdaki 3 ana özet kartını (Trafik, Ekonomi, Turizm) içerir; kopya alt panelleri barındırmaz", () => {
+  it("Genel Bakış yalnızca 8 özet kutusunu, Şehir Nabzı'nı ve ilk satırdaki 3 ana özet kartını (Trafik, Ekonomi, Turizm) içerir; kopya alt panelleri barındırmaz", async () => {
     expect(DEFAULT_COLUMNS).toEqual({
       col1: ["traffic_summary"],
       col2: ["economy"],
@@ -140,10 +140,11 @@ describe("Sprint 2 — Tekilleştirme ve Sekme Mimarisi", () => {
       expect(screen.getByTestId(`overview-metric-${label}`)).toBeTruthy();
     }
 
-    // İlk satırdaki 3 ana özet kartı görünür
-    expect(screen.getByText(/Ulaşım & Trafik Akışı/i)).toBeTruthy();
-    expect(screen.getByText(/Ekonomi & İstihdam/i)).toBeTruthy();
-    expect(screen.getAllByText(/^Turizm$/i).length).toBeGreaterThan(0);
+    // İlk satırdaki 3 ana özet kartı görünür (lazy-loaded paneller için bekle)
+    await expect(screen.findByText(/Ulaşım & Trafik Akışı/i)).resolves.toBeTruthy();
+    await expect(screen.findByText(/Ekonomi & İstihdam/i)).resolves.toBeTruthy();
+    const turizm = await screen.findAllByText(/^Turizm$/i);
+    expect(turizm.length).toBeGreaterThan(0);
 
     // Diğer sekmelerin kopya büyük kartları Genel Bakış'ta bulunmaz
     expect(screen.queryByText(/Su & Barajlar/i)).toBeNull();

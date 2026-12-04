@@ -1,11 +1,17 @@
-import { useState } from "react";
+import React, { useState, Suspense } from "react";
 import { Send } from "lucide-react";
 import { useTranslation } from "@/hooks/useTranslation";
 import { DashboardHeader, resolveTelegramChannelUrl, type DashboardTab } from "@/components/dashboard/DashboardHeader";
 import { useMonitorUrlState } from "@/hooks/useMonitorUrlState";
-import { TourismMovementPanel } from "@/components/dashboard/sections/TourismSection";
-import { TrafficSummaryPanel } from "@/components/dashboard/sections/TransportSection";
-import { ProtocolSection } from "@/components/dashboard/sections/ProtocolSection";
+const TourismMovementPanel = React.lazy(
+  () => import("@/components/dashboard/sections/TourismSection").then((m) => ({ default: m.TourismMovementPanel }))
+);
+const TrafficSummaryPanel = React.lazy(
+  () => import("@/components/dashboard/sections/TransportSection").then((m) => ({ default: m.TrafficSummaryPanel }))
+);
+const ProtocolSection = React.lazy(
+  () => import("@/components/dashboard/sections/ProtocolSection").then((m) => ({ default: m.ProtocolSection }))
+);
 import { useLiveData } from "@/hooks/useLiveData";
 import { SmartCard } from "@/components/intelligence/SmartCard";
 // M10: Deprem Erken Uyarı Banner
@@ -15,7 +21,9 @@ import { AISummaryCard } from "@/components/AISummaryCard";
 import { NewsletterSignupWidget } from "@/components/dashboard/NewsletterSignupWidget";
 import { InvestigationHub } from "@/components/investigation/InvestigationHub";
 
-import { EconomyOverviewPanel } from "@/components/dashboard/sections/EconomySection";
+const EconomyOverviewPanel = React.lazy(
+  () => import("@/components/dashboard/sections/EconomySection").then((m) => ({ default: m.EconomyOverviewPanel }))
+);
 import {
   useDamIntelligence,
   useTourismIntelligence,
@@ -49,9 +57,33 @@ export const DEFAULT_COLUMNS: ColumnLayout = {
 };
 
 const PANEL_REGISTRY: Record<string, { title: string; category: string; component: React.ReactNode }> = {
-  traffic_summary: { title: "Trafik Özeti", category: "transport", component: <TrafficSummaryPanel /> },
-  economy: { title: "Ekonomi Özeti", category: "economy", component: <EconomyOverviewPanel /> },
-  tourism_general: { title: "Turizm Özeti", category: "tourism", component: <TourismMovementPanel /> },
+  traffic_summary: {
+    title: "Trafik Özeti",
+    category: "transport",
+    component: (
+      <Suspense fallback={<div className="h-32 animate-pulse bg-muted/40 rounded-lg" />}>
+        <TrafficSummaryPanel />
+      </Suspense>
+    ),
+  },
+  economy: {
+    title: "Ekonomi Özeti",
+    category: "economy",
+    component: (
+      <Suspense fallback={<div className="h-32 animate-pulse bg-muted/40 rounded-lg" />}>
+        <EconomyOverviewPanel />
+      </Suspense>
+    ),
+  },
+  tourism_general: {
+    title: "Turizm Özeti",
+    category: "tourism",
+    component: (
+      <Suspense fallback={<div className="h-32 animate-pulse bg-muted/40 rounded-lg" />}>
+        <TourismMovementPanel />
+      </Suspense>
+    ),
+  },
 };
 
 const COLUMNS_STORAGE_KEY = "mugla_dashboard_columns_v8";
@@ -696,13 +728,17 @@ const Index = () => {
             </div>
           ) : activeTab === "diyagram" ? (
             <div className="space-y-5">
-              <InvestigationHub initialView={hubInitialView} />
+              <Suspense fallback={<div className="h-64 animate-pulse bg-muted/40 rounded-lg" />}>
+                <InvestigationHub initialView={hubInitialView} />
+              </Suspense>
             </div>
           ) : activeTab === "protokol" ? (
             <div className="space-y-5">
-              <SmartCard category="protocol">
-                <ProtocolSection />
-              </SmartCard>
+              <Suspense fallback={<div className="h-64 animate-pulse bg-muted/40 rounded-lg" />}>
+                <SmartCard category="protocol">
+                  <ProtocolSection />
+                </SmartCard>
+              </Suspense>
             </div>
           ) : (
             (() => {
