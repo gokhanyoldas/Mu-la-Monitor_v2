@@ -174,14 +174,22 @@ describe("Option A — Robotik özet önek kaldırıldı (Günün Özeti)", () =
         },
       ],
       alerts: [],
-      monitorData: [],
+      monitorData: [
+        {
+          source: "news-scrape",
+          district_name: "Marmaris",
+          content: "Marmaris'te feribot seferleri iptal edildi, fırtına uyarısı devam ediyor.",
+          category: "ulasim",
+          sentiment: "neutral",
+          created_at: RECENT,
+        },
+      ],
       protocolMembers: [],
     });
 
     expect(html).not.toMatch(/Muğla Monitör \d{4}-\d{2}-\d{2} Günlük Şehir Özeti/i);
-    expect(html).toContain("Günün Özeti");
-    expect(html).toContain("fırtına uyarısı");
-    expect(html).toContain("feribotlar iptal edildi");
+    expect(html).toContain("Dün Muğla'da");
+    expect(html).toContain("feribot seferleri iptal edildi");
   });
 
   it("E-posta bülteninde de robotik önek YOK", () => {
@@ -195,14 +203,23 @@ describe("Option A — Robotik özet önek kaldırıldı (Günün Özeti)", () =
           summary: "Bugün Muğla genelinde fırtına uyarısı var. Marmaris'te feribotlar iptal edildi.",
         },
       ],
-      monitorData: [],
+      monitorData: [
+        {
+          source: "news-scrape",
+          district_name: "Marmaris",
+          content: "Marmaris'te feribot seferleri iptal edildi, fırtına uyarısı devam ediyor.",
+          category: "ulasim",
+          sentiment: "neutral",
+          created_at: RECENT,
+        },
+      ],
       protocolMembers: [],
     });
 
     expect(text).not.toMatch(/Muğla Monitör \d{4}-\d{2}-\d{2} Günlük Şehir Özeti/i);
     expect(html).not.toMatch(/Muğla Monitör \d{4}-\d{2}-\d{2} Günlük Şehir Özeti/i);
-    expect(text).toContain("fırtına uyarısı");
-    expect(text).toContain("feribotlar iptal edildi");
+    expect(text).toContain("feribot seferleri iptal edildi");
+    expect(html).toContain("feribot seferleri iptal edildi");
   });
 
   it("run-autonomous-agent buildJournalisticDailySummary'de robotik önek YOK", async () => {
@@ -285,7 +302,7 @@ describe("Option A — Boş sayım satırları elenir (Enerji: 5 aktif kesinti g
     expect(html).toContain("Menteşe");
     expect(html).toContain("Köyceğiz");
     expect(html).toContain("08:00-12:00");
-    expect(html).toContain("Öne Çıkan Şehir Gelişmeleri");
+    expect(html).toContain("Dün Muğla'da");
   });
 });
 

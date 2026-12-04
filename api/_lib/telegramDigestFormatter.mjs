@@ -22,7 +22,7 @@ const ALERT_CARD_DESCRIPTION_MAX_LENGTH = 260;
 // TEK KAYNAK (düz metin): hem Telegram hem e-posta bülteninin altında ortak kullanılır;
 // HTML tarafı bu metni kaçışlayarak (escape) render eder, böylece metin asla dağılmaz.
 export const DIGEST_COMMUNITY_FOOTER =
-  "💬 Siz de katkı sunun: Yol, kesinti ya da yoğunluk bildiriminizi iletin; bu bülteni komşularınızla paylaşın.";
+  "Saha gözlemlerinizi ve yerel bildirimlerinizi Muğla Monitör üzerinden iletebilir, bülteni ilgililerle paylaşabilirsiniz.";
 
 // 25 Kasım 2026 tarihli 2026/398 sayılı Cumhurbaşkanlığı Atama Kararnamesi ile
 // Muğla Valiliği'ne atanan GÜNCEL vali. Eski kayıt (Dr. İdris Akbıyık) stale'dir.
@@ -995,6 +995,35 @@ function cleanSourceLabel(rawSource, metadata) {
   return "";
 }
 
+/**
+ * Alert kaynağının geçerli http:/https: URL'sini döndürür (bülten kaynak bağlantısı için).
+ * metadata.source_url, metadata.sourceUrl, url, link alanlarını dener;
+ * sadece http:/https: şemalı URL'leri kabul eder.
+ */
+function extractAlertSourceUrl(alert) {
+  if (!alert || typeof alert !== "object") return "";
+  const candidates = [
+    alert?.metadata?.source_url,
+    alert?.metadata?.sourceUrl,
+    alert?.url,
+    alert?.link,
+    alert?.source_url,
+    alert?.sourceUrl,
+  ];
+  for (const cand of candidates) {
+    if (typeof cand !== "string" || !cand.trim()) continue;
+    try {
+      const parsed = new URL(cand.trim());
+      if (parsed.protocol === "http:" || parsed.protocol === "https:") {
+        return parsed.toString().replace(/\/+$/, "");
+      }
+    } catch {
+      continue;
+    }
+  }
+  return "";
+}
+
 function extractDistrictForAlert(alert, rawTitle, rawBody) {
   const explicitCandidates = [
     alert?.district,
@@ -1478,6 +1507,7 @@ export function extractStructuredAlerts(alerts, maxAlerts = 4) {
     });
     if (!headline) continue;
 
+    const sourceUrl = extractAlertSourceUrl(alert);
     items.push({
       icon,
       severity,
@@ -1486,6 +1516,7 @@ export function extractStructuredAlerts(alerts, maxAlerts = 4) {
       sourceLabel,
       title: boundedTitle,
       description: boundedDescription,
+      sourceUrl,
     });
 
     if (items.length >= maxAlerts) break;
@@ -1614,8 +1645,9 @@ function sanitizeCitizenMonitorText(rawText) {
   let text = sanitizeTelemetryText(stripMarkdownPlain(rawText));
   if (!text) return "";
 
-  // Cümle/madde sonlarındaki sıfır-sinyal ve dahili senkronizasyon eklerini buda
+  // Dahili senkronizasyon satırlarını buda (başta veya çizgiyle ayrılmış)
   text = text
+    .replace(/^Grup\s+[A-D]\s+canlı\s+senkronizasyon[^.!?]*\.?/gi, "")
     .replace(/\s*[—–-]\s*Grup\s+[A-D]\s+canlı\s+senkronizasyon[^.!?]*\.?/gi, "")
     .replace(/\s*;\s*0\s+güncel[^.!?]*\.?/gi, "")
     .replace(/\s+ve\s+0\s+(?:güncel|yeni|aktif|turizm|yol|acil)[^.!?]*\.?/gi, "")
@@ -2078,6 +2110,182 @@ function clampTelegramHtmlSafely(lines, footerLine, maxLength = TELEGRAM_MAX_MES
   return [...kept, "…", "", footerLine].join("\n").replace(/\n{3,}/g, "\n\n").trim();
 }
 
+/**
+ * Geçerli http:/https: URL'si için satır içi tıklanabilir kaynak bağlantısı üretir.
+ * URL geçerli değilse boş string döner (asla uydurma bağlantı yok).
+ */
+export function renderSourceLink(url) {
+  if (typeof url !== "string" || !url.trim()) return "";
+  try {
+    const parsed = new URL(url.trim());
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return "";
+    return ` — <a href="${escapeTelegramHtml(parsed.toString().replace(/\/+$/, ""))}">Kaynak ↗</a>`;
+  } catch {
+    return "";
+  }
+}
+
+/**
+ * "Dün Muğla'da" bölümü için 1–3 doğrulanmış gelişme seçer (son 24–48 saat).
+ * monitor_data'dan non-protokol, non-diyagram gelişmeleri ve alerts'tan
+ * bilgilendirici (non-critical) uyarıları alır. "tatbikat" gibi nitelendirmeler
+ * korunur. En fazla 3 öğe döner.
+ */
+export function buildDunMuğlaItems(monitorData, alerts, now) {
+  const items = [];
+  const cutoff = now instanceof Date ? now.getTime() - 48 * 3600 * 1000 : Date.now() - 48 * 3600 * 1000;
+
+  // 1) monitor_data'dan gerçek gelişmeler (protokol/diyagram hariç, içerik barındıran)
+  for (const row of Array.isArray(monitorData) ? monitorData : []) {
+    if (items.length >= 3) break;
+    const catKey = String(row?.category || "").trim().toLowerCase();
+    if (catKey === "protokol" || catKey === "diyagram" || catKey === "ilceler") continue;
+    const content = summarizeMonitorRowForCitizen(row);
+    if (!content || content.length < 10) continue;
+    const ts = row?.created_at || row?.updated_at;
+    if (ts && Number.isFinite(Date.parse(String(ts))) && Date.parse(String(ts)) < cutoff) continue;
+    const district = typeof row?.district_name === "string" && row.district_name.trim()
+      ? ` [${escapeTelegramHtml(row.district_name.trim())}]`
+      : "";
+    items.push({
+      text: `${escapeTelegramHtml(content)}${district}`,
+      sourceUrl: "",
+    });
+  }
+
+  // 2) alerts'tan bilgilendirici (non-critical) gelişmeler
+  for (const alert of Array.isArray(alerts) ? alerts : []) {
+    if (items.length >= 3) break;
+    const severity = String(alert?.severity || "").toLowerCase();
+    if (severity === "critical" || severity === "kritik" || severity === "high" || severity === "yüksek")
+      continue;
+    // Mikro-depremler (M < 3.0) bültene girmez
+    if (isMicroEarthquake(alert)) continue;
+    // Trafik uyarıları yalnızca Bugün Sokağa Çıkmadan'da görünür (Dün'de tekrarlanmaz)
+    if (isTrafficFamilyAlert(alert?.title || alert?.headline || "", alert, alert?.description || alert?.summary || alert?.body || ""))
+      continue;
+    const title = alert?.title || alert?.headline || "";
+    const body = alert?.description || alert?.summary || alert?.body || "";
+    const text = (body && body !== title ? `${title}: ${body}` : title).trim();
+    if (!text || text.length < 10) continue;
+    const district = typeof alert?.district_name === "string" && alert.district_name.trim()
+      ? ` [${escapeTelegramHtml(alert.district_name.trim())}]`
+      : "";
+    items.push({
+      text: `${escapeTelegramHtml(text)}${district}`,
+      sourceUrl: extractAlertSourceUrl(alert),
+    });
+  }
+
+  return items.slice(0, 3);
+}
+
+/**
+ * "Bugün Sokağa Çıkmadan" bölümü için aktif kesintiler, hava/rüzgar/deniz,
+ * yol çalışması/kapanışı ve resmi görev (sadece senior protokol değişikliği) öğeleri seçer.
+ */
+export function buildBugunSokagaCikamadanItems(alerts, protocolMembers, now) {
+  const items = [];
+
+  // 1) Kritik/yüksek uyarılar (kesinti, hava uyarısı, yol kapanışı vb.)
+  // extractStructuredAlerts zaten deduplikasyon, başlık temizleme ve kaynak etiketlemeyi yapar.
+  const structuredAlerts = extractStructuredAlerts(
+    Array.isArray(alerts) ? alerts : [],
+    20
+  ).filter((item) => item.severity === "critical" || item.severity === "high");
+  for (const alert of structuredAlerts) {
+    // extractStructuredAlerts zaten yüksek şiddetli uyarıları içerir;
+    // burada sourceUrl'i orijinal alert nesnesinden almak için eşleştiriyoruz.
+    const original = (Array.isArray(alerts) ? alerts : []).find((a) =>
+      String(a?.title || a?.headline || "") === alert.title
+    );
+    const title = escapeTelegramHtml(alert.title || alert.headline || "");
+    const description = alert.description ? escapeTelegramHtml(alert.description) : "";
+    const text = description ? `${title}. ${description}` : title;
+    items.push({
+      text,
+      sourceUrl: original ? extractAlertSourceUrl(original) : alert.sourceUrl || "",
+    });
+  }
+
+  // 2) Senior protokol değişikliği varsa vatanca-dostu haber şikli olarak ekle
+  const seniorChanges = extractSeniorProtocolChanges(protocolMembers);
+  for (const change of seniorChanges) {
+    items.push({
+      text: change.text,
+      sourceUrl: change.sourceUrl,
+    });
+  }
+
+  return items;
+}
+
+/**
+ * Protokol kayıtlarından yalnızca senior public-interest ofisinde gerçek
+ * kişi/unvan değişikliği varsa vatanca-dostu Türkçe haber şikli üretir.
+ * "Protocol change:" kalıbı kullanılmaz; küçük/parti/geçici diff'ler atılır.
+ */
+function extractSeniorProtocolChanges(protocolMembers) {
+  const changes = [];
+  const senior = filterCitizenProtocolMembers(Array.isArray(protocolMembers) ? protocolMembers : []);
+  for (const m of senior) {
+    const unvan = String(m.unvan || m.title || "").trim();
+    const isim = String(m.isim || m.name || "").trim();
+    if (!unvan || !isim) continue;
+    // Sadece senior roller (Vali, Kaymakam, Belediye Başkanı, Emniyet, Başsavcı, Rektör,
+    // İl Sağlık/MEB Müdürü) – filterCitizenProtocolMembers zaten filtreler
+    changes.push({
+      text: `${escapeTelegramHtml(unvan)}: ${escapeTelegramHtml(isim)} atanadı/güncellendi.`,
+      sourceUrl: "",
+    });
+  }
+  return changes;
+}
+
+/**
+ * "Yarın ve Yaklaşanlar" bölümü için yarının hava/fırtına uyarısı, planlı kesinti,
+ * yol çalışması veya yaklaşan etkinlik öğelerini seçer. Veri yoksa boş dizi döner.
+ */
+export function buildYarinVeYaklasanlarItems(alerts, monitorData, now) {
+  const items = [];
+  const tomorrowStart = new Date(now);
+  tomorrowStart.setHours(0, 0, 0, 0);
+  tomorrowStart.setDate(tomorrowStart.getDate() + 1);
+  const tomorrowEnd = new Date(tomorrowStart);
+  tomorrowEnd.setDate(tomorrowEnd.getDate() + 1);
+
+  // Yarına yönelik planlı kesinti / yol çalışması / etkinlik (published_at veya created_at yarın)
+  for (const row of Array.isArray(monitorData) ? monitorData : []) {
+    const ts = row?.created_at || row?.updated_at;
+    if (!ts || !Number.isFinite(Date.parse(String(ts)))) continue;
+    const rowDate = new Date(Date.parse(String(ts)));
+    if (rowDate >= tomorrowStart && rowDate < tomorrowEnd) {
+      const content = String(row?.content || "").trim();
+      if (!content) continue;
+      const district = typeof row?.district_name === "string" && row.district_name.trim()
+        ? ` [${escapeTelegramHtml(row.district_name.trim())}]`
+        : "";
+      items.push({ text: `${escapeTelegramHtml(content)}${district}`, sourceUrl: "" });
+    }
+  }
+  for (const alert of Array.isArray(alerts) ? alerts : []) {
+    const ts = alert?.metadata?.published_at || alert?.published_at || alert?.occurred_at || alert?.created_at;
+    if (!ts || !Number.isFinite(Date.parse(String(ts)))) continue;
+    const rowDate = new Date(Date.parse(String(ts)));
+    if (rowDate >= tomorrowStart && rowDate < tomorrowEnd) {
+      const title = alert?.title || alert?.headline || "";
+      const body = alert?.description || alert?.summary || alert?.body || "";
+      const text = (body && body !== title ? `${title}: ${body}` : title).trim();
+      if (!text) continue;
+      const district = typeof alert?.district_name === "string" && alert.district_name.trim()
+        ? ` [${escapeTelegramHtml(alert.district_name.trim())}]`
+        : "";
+      items.push({ text: `${escapeTelegramHtml(text)}${district}`, sourceUrl: extractAlertSourceUrl(alert) });
+    }
+  }
+  return items;
+}
+
 export function buildDailyDigestHtml({
   dateHeader,
   now = new Date(),
@@ -2113,75 +2321,37 @@ export function buildDailyDigestHtml({
   const freshAiSummaries = filterRowsByFreshness(aiSummaries, ["generated_at", "created_at", "date"], now);
 
   const lines = [
-    `<b>📍 MUĞLA GÜNLÜK ŞEHİR BÜLTENİ</b>`,
+    `<b>📍 MUĞLA MONİTÖR</b>`,
     `<i>${escapeTelegramHtml(resolvedDateHeader)}</i>`,
     "",
   ];
 
-  // 1. Günün Özeti (ai_summaries — temiz Telegram HTML, ham Markdown ve yarım kelime yok)
-  // Aktif uyarılar varken çelişkili "acil uyarı bulunmuyor" satırları ayıklanır.
-  const rawSummary = sanitizeDailySummaryAgainstAlerts(
-    selectPrimaryAiSummary(freshAiSummaries),
-    freshAlerts
-  );
-  const formattedSummary = formatMarkdownToTelegramHtml(rawSummary, SUMMARY_MAX_VISIBLE_LENGTH);
-  if (formattedSummary) {
-    lines.push(`<b>🧭 Günün Özeti</b>`);
-    lines.push(formattedSummary);
+  // --- Dün Muğla'da: 1–3 doğrulanmış gelişme (son 24–48 saat) ---
+  const dunItems = buildDunMuğlaItems(freshMonitorData, freshAlerts, now);
+  if (dunItems.length > 0) {
+    lines.push(`<b>📰 Dün Muğla'da</b>`);
+    for (const item of dunItems) {
+      lines.push(`• ${item.text}${renderSourceLink(item.sourceUrl)}`);
+    }
     lines.push("");
   }
 
-  // 2. Güncel Uyarılar (alert_events — tekilleştirilmiş, kaynak öneki temizlenmiş, ≤140 karakter)
-  // TEK KAYNAK: hem uyarı listesi hem de varsa özet sayacı aynı `alertItems` dizisinden türer;
-  // böylece "Günün Özeti %50" derken "Güncel Uyarılar %44" gibi çelişkiler asla oluşmaz.
-  const alertItems = extractStructuredAlerts(freshAlerts, 4);
-  const alertLines = alertItems.map((item) => renderAlertItemForTelegram(item));
-  lines.push(`<b>🚨 Güncel Uyarılar (${alertLines.length})</b>`);
-  if (alertLines.length > 0) {
-    lines.push(...alertLines);
-  } else {
-    lines.push(`✅ Bugün Muğla'da kayda geçen kritik bir şehir uyarısı yok.`);
-  }
-  lines.push("");
-
-  // 3. Öne Çıkan Şehir Gelişmeleri (monitor_data — vatandaş dostu, 0-sinyal & dahili senkronizasyon yok,
-  //    boş sektör sayımı yerine yalnızca gerçek doğrulanmış 1 satırlık başlıklar)
-  const monitorItems = extractCitizenMonitorItems(freshMonitorData, 6);
-  const sectorLines = monitorItems.map((item) => {
-    const districtTag = item.district ? ` (${item.district})` : "";
-    return `• <b>${escapeTelegramHtml(item.label)}${escapeTelegramHtml(districtTag)}:</b> ${escapeTelegramHtml(item.snippet)}`;
-  });
-
-  if (sectorLines.length > 0) {
-    lines.push(`<b>🏙️ Öne Çıkan Şehir Gelişmeleri</b>`);
-    lines.push(...sectorLines);
+  // --- Bugün Sokağa Çıkmadan: aktif kesintiler, hava/rüzgar/deniz, yol çalışması/kapanışı, resmi görevler ---
+  const bugunItems = buildBugunSokagaCikamadanItems(freshAlerts, protocolMembers, now);
+  if (bugunItems.length > 0) {
+    lines.push(`<b>🚰 Bugün Sokağa Çıkmadan</b>`);
+    for (const item of bugunItems) {
+      lines.push(`• ${item.text}${renderSourceLink(item.sourceUrl)}`);
+    }
     lines.push("");
   }
 
-  // 4. Muğla Protokol İzleme — sadece vatandaş bültenine uygun senior roller
-  // (Vali, Kaymakam, Belediye Başkanı, Emniyet/Başsavcı, Rektör, İl Sağlık/MEB Müdürü).
-  // Orta yönetim / vekil müdür (Müdür V.) gürültüsü filtrelenir ve Müdür/Müdür V. çiftleri tekilleştirilir.
-  // Fallback: eğer senior rollerden Vali/Büyükşehir Belediye Başkanı yoksa, resolveActiveMuglaProtocol'tan ekle
-  const { governor, mayor } = resolveActiveMuglaProtocol(protocolMembers);
-  const citizenProtocolMembers = filterCitizenProtocolMembers(protocolMembers);
-  const protocolMembersForDisplay = [...citizenProtocolMembers];
-  if (governor && !protocolMembersForDisplay.some(m => (m.unvan || m.title || "").includes("Vali"))) {
-    protocolMembersForDisplay.unshift({ unvan: governor.unvan, isim: governor.isim });
-  }
-  if (mayor && !protocolMembersForDisplay.some(m => (m.unvan || m.title || "").includes("Büyükşehir Belediye Başkanı"))) {
-    protocolMembersForDisplay.push({ unvan: mayor.unvan, isim: mayor.isim });
-  }
-
-  if (protocolMembersForDisplay.length > 0) {
-    lines.push(`<b>🏛️ Muğla Protokol İzleme</b>`);
-    for (const member of protocolMembersForDisplay) {
-      const unvan = String(member.unvan || member.title || "").trim();
-      const isim = String(member.isim || member.name || "").trim();
-      if (unvan && isim) {
-        lines.push(
-          `• ${escapeTelegramHtml(unvan)}: <b>${escapeTelegramHtml(isim)}</b>`
-        );
-      }
+  // --- Yarın ve Yaklaşanlar: yarının hava/fırtına uyarısı, planlı kesinti, yol çalışması, yaklaşan etkinlikler ---
+  const varinItems = buildYarinVeYaklasanlarItems(freshAlerts, freshMonitorData, now);
+  if (varinItems.length > 0) {
+    lines.push(`<b>🔮 Yarın ve Yaklaşanlar</b>`);
+    for (const item of varinItems) {
+      lines.push(`• ${item.text}${renderSourceLink(item.sourceUrl)}`);
     }
     lines.push("");
   }

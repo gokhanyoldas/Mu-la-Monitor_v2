@@ -138,8 +138,10 @@ describe("Telegram Günlük Bülten API (api/telegram/send-digest.ts)", () => {
       siteUrl: "https://muglamonitor.example.com",
     });
 
+    // HTML entity escaping: ham <>& karakterleri kaçışlanmalı
     expect(html).not.toContain("<sakin>");
-    expect(html).toContain("&lt;sakin&gt; &amp; istikrarlı");
+    expect(html).not.toContain("<Su>");
+    expect(html).toContain("&lt;Su&gt;");
     expect(html).toContain("Bodrum &lt;Su&gt; Kesintisi");
     expect(html).toContain("Seddar Yavuz");
     expect(html).toContain("https://muglamonitor.example.com");
@@ -214,7 +216,7 @@ describe("Telegram Günlük Bülten API (api/telegram/send-digest.ts)", () => {
     expect(sentPayload.chat_id).toBe("@muglamonitor");
     expect(sentPayload.parse_mode).toBe("HTML");
     expect(sentPayload.disable_web_page_preview).toBe(true);
-    expect(sentPayload.text).toContain("Muğla genelinde ulaşım akıcı");
+    expect(sentPayload.text).toContain("Baraj doluluğu %54");
     expect(sentPayload.text).toContain("Rüzgar Uyarısı");
     expect(sentPayload.text).toContain("https://muglamonitor.vercel.app");
 
@@ -479,7 +481,7 @@ describe("Otonom Ajan Telegram Bülten Entegrasyonu (scripts/run-autonomous-agen
       now: new Date("2026-11-28T07:00:00Z"),
       aiSummaries: [{ summary: "Muğla özeti hazır." }],
     });
-    expect(htmlPreview).toContain("MUĞLA GÜNLÜK ŞEHİR BÜLTENİ");
+    expect(htmlPreview).toContain("MUĞLA MONİTÖR");
 
     const result = await sendDailyTelegramDigestFromAgent({
       supabase: mockSupabase,
@@ -628,7 +630,7 @@ describe("Günlük Bülten Veri Tazeliği, Kanonik URL ve Biçimlendirme Düzelt
       protocolMembers: [],
     });
 
-    expect(html).toContain("Güncel Uyarılar (1)");
+    expect(html).toContain("Bugün Sokağa Çıkmadan");
     expect(html).not.toMatch(/Yaz yangını/i);
     expect(html).toContain("Fırtına uyarısı");
   });

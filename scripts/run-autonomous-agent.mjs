@@ -1306,7 +1306,7 @@ export function buildGroundingPrompt(group, now = new Date()) {
     `- Sıcak, doğrudan ve aktif Türkçe gazetecilik diliyle yaz; okuyan Muğla sakinine seslenir gibi net ve sade ol.`,
     `- KESİNLİKLE "-mıştır / -miştir / -muştur / -müştür" ile biten kuru bürokratik kalıpları KULLANMA; eylemi geçmişte edilgen değil, doğrudan ve aktif çatıyla anlat (örn. "Bodrum'da su kesintisi yarın 09.00'da başlıyor" — "Bodrum'da su kesintisi başlatılmıştır" DEĞİL).`,
     `- Her özet/kısa bilgi, "bu, Muğla'da yaşayan birini bugün etkiler mi?" sorusunu yanıtlasın; sansasyon, abartı ve genel geçer dolgu cümlesi kullanma.`,
-    `- Başlığı kopyalamakla yetinme: haberin detayından GERÇEK yaşam etkisini özetle — etkilenen mahalle/sokak, kesinti saat aralığı, rüzgâr hızı ve feribot/deniz seferi etkisi, yeni yakıt/ulaşım fiyatı veya hat değişikliği, yol çalışmasının süresi gibi somut bilgiyi ver.`,
+    `- Başlığı kopyalamakla yetinme: haberin detayından GERÇEK yaşam etkisini özetle — etkilenen mahalle/sokak, kesinti saat aralığı, rüzgâr hızı ve feribot/deniz seferi etkisi, yeni yakıt/ulaşım fiyatı veya hat değişikliği, yol çalışmasının süresi gibi somut bilgiyi ver. RSS kaynağından gelen "description" / "contentSnippet" alanını da kullanarak somut detayı zenginleştir.`,
     `- İçeriği gerçek etki alanına göre ayır ve brifingle: Hava & Deniz, Ulaşım & Trafik, Altyapı & Kesintiler, Kent & Ekonomi.`,
     `- YALNIZCA gerçekten doğrulanmış gelişmeyi yaz. Ham sensör/dahili motor jargonu KESİNLİKLE yasaktır: duygu/sentiment puanı (örn. "-0.08 ortalama duygu"), sıçrama çarpanı ("×4.0 artış", "9 katlık sıçrama"), baz çizgisi ("baseline ~0.3/sa"), "ani yoğunluk sıçraması" ve boş sayım satırları ("215 yerel gündem başlığı incelendi", "7 çevre gündemi", "12 ulaşım gelişmesi", "440 protokol kaydı").`,
     `- Gürültüyü ele: M < 3.0 mikro-depremler ile kış aylarındaki gerçek dışı "%100" trafik yoğunluğu yanlış alarmları bültene GİRMEZ; trafik/ yol gelişmesini yalnızca gerçek kaza, yol kapanması veya doğrulanmış ağır tıkanıklık varsa bildir.`,
@@ -2450,6 +2450,24 @@ export async function fetchOpenSourceRssFallback(group, fetchImpl = globalThis.f
       const rawLink = (block.match(/<link>([\s\S]*?)<\/link>/i)?.[1] || "").trim();
       const rawSource = (block.match(/<source[^>]*>(?:<!\[CDATA\[)?([\s\S]*?)(?:\]\]>)?<\/source>/i)?.[1] || "Yerel Basın RSS").trim();
       const rawPubDate = (block.match(/<pubDate>([\s\S]*?)<\/pubDate>/i)?.[1] || "").trim();
+      // HTML-stripped description / contentSnippet for real-world impact summarization
+      const rawDescription = (block.match(/<description>(?:<!\[CDATA\[)?([\s\S]*?)(?:\]\]>)?<\/description>/i)?.[1] || "")
+        .replace(/<[^>]+>/g, " ")
+        .replace(/&amp;/g, "&")
+        .replace(/&quot;/g, '"')
+        .replace(/&#39;/g, "'")
+        .replace(/&nbsp;/g, " ")
+        .replace(/\s+/g, " ")
+        .trim();
+      const rawContentEncoded = (block.match(/<content:encoded>(?:<!\[CDATA\[)?([\s\S]*?)(?:\]\]>)?<\/content:encoded>/i)?.[1] || "")
+        .replace(/<[^>]+>/g, " ")
+        .replace(/&amp;/g, "&")
+        .replace(/&quot;/g, '"')
+        .replace(/&#39;/g, "'")
+        .replace(/&nbsp;/g, " ")
+        .replace(/\s+/g, " ")
+        .trim();
+      const description = rawContentEncoded || rawDescription || "";
       if (!rawTitle) continue;
 
       // Deduplicate by title across sources
@@ -2468,6 +2486,8 @@ export async function fetchOpenSourceRssFallback(group, fetchImpl = globalThis.f
         platform: "rss_fallback",
         author: rawSource,
         content: rawTitle,
+        description,
+        contentSnippet: description,
         sentiment: "neutral",
         region: districts[0] || "Muğla",
         url: sanitizeHttpUrl(rawLink),
@@ -2606,6 +2626,89 @@ export async function fetchMuttasTransitOverrides(fetchImpl = globalThis.fetch, 
       : null;
 
   return { cacheRow, overrides };
+}
+
+/**
+ * MUSKİ (Muğla Su ve Kanalize İdaresi) su kesintileri sayfasından
+ * https://muski.gov.tr/su-kesintileri hafif, bounded fetch.
+ * Timeout ve fallback ile güvenli: ağ hatası veya geçersiz yanıtta boş dizi döner.
+ * Çıktı: ilçe/mahalle bazında planlı veya aktif su kesintileri.
+ */
+export async function fetchMuskiWaterOutages(fetchImpl = globalThis.fetch, now = new Date()) {
+  if (typeof fetchImpl !== "function") return { outages: [], cacheRow: null };
+  const url = "https://muski.gov.tr/su-kesintileri";
+  const nowIso = now.toISOString();
+
+  try {
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 10000); // 10 saniye sınırı
+
+    const res = await fetchImpl(url, {
+      method: "GET",
+      headers: {
+        Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+        "User-Agent": "MuglaMonitor-MUSKI/2.0",
+      },
+      signal: controller.signal,
+    });
+
+    clearTimeout(timeoutId);
+
+    if (!res?.ok) {
+      return { outages: [], cacheRow: null };
+    }
+
+    const html = await res.text();
+    if (!html || html.length < 100) return { outages: [], cacheRow: null };
+
+    // Basit HTML parsing: tablo satırlarından ilçe/mahalle/saat bilgisini çıkar
+    // MUSKİ sayfası yapısına göre: <tr><td>İlçe</td><td>Mahalle</td><td>Saat</td></tr>
+    const outages = [];
+    const rowRe = /<tr[^>]*>([\s\S]*?)<\/tr>/gi;
+    let rowMatch;
+    while ((rowMatch = rowRe.exec(html)) !== null && outages.length < 20) {
+      const row = rowMatch[1];
+      const cells = row.match(/<td[^>]*>([\s\S]*?)<\/td>/gi);
+      if (!cells || cells.length < 2) continue;
+      const cleanCells = cells.map((c) =>
+        c
+          .replace(/<[^>]+>/g, " ")
+          .replace(/&amp;/g, "&")
+          .replace(/&quot;/g, '"')
+          .replace(/&#39;/g, "'")
+          .replace(/&nbsp;/g, " ")
+          .replace(/\s+/g, " ")
+          .trim()
+      );
+      const district = cleanCells[0] || "";
+      const neighborhood = cleanCells[1] || "";
+      const hours = cleanCells[2] || "";
+      if (!district && !neighborhood) continue;
+      outages.push({
+        district,
+        neighborhood,
+        hours,
+        type: "planli",
+        status: "aktif",
+        source: "MUSKİ",
+        sourceUrl: url,
+        published_at: nowIso,
+      });
+    }
+
+    const cacheRow =
+      outages.length > 0
+        ? {
+            data_type: "muski_water_outages",
+            data: { outages, source: "MUSKİ su kesintileri", source_url: url, fetched_at: nowIso },
+            fetched_at: nowIso,
+          }
+        : null;
+
+    return { outages, cacheRow };
+  } catch {
+    return { outages: [], cacheRow: null };
+  }
 }
 
 /**
@@ -3427,7 +3530,7 @@ export function buildSocialSharePack({ dailyBrief, dateKey, siteUrl, now = new D
     `📍 Muğla ${resolvedDateKey} — Günlük Şehir Bülteni`,
     brief || "Muğla'nın 13 ilçesinden doğrulanmış günlük gelişmeler.",
     "",
-    "💬 Siz de katkı sunun: Yol, kesinti ya da yoğunluk bildiriminizi iletin; bu bülteni komşularınızla paylaşın.",
+    "Saha gözlemlerinizi ve yerel bildirimlerinizi Muğla Monitör üzerinden iletebilir, bülteni ilgililerle paylaşabilirsiniz.",
     "",
     `🔗 Canlı panel: ${safeSite}`,
     "#Muğla #MuğlaMonitor #Şehirİstihbaratı #MuğlaHaber #YaşayanŞehir",

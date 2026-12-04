@@ -517,7 +517,7 @@ describe("Newsletter daily delivery — subscriber schema compatibility, safe no
 });
 
 describe("Digest quality regression fixes (email, Telegram & autonomous agent)", () => {
-  it("1. syncs Günün Özeti with Güncel Uyarılar (never outputs contradictory 'acil uyarı bulunmuyor' or generic fallback template)", () => {
+  it("1. syncs Günün Özeti with Bugün Sokağa Çıkmadan (never outputs contradictory 'acil uyarı bulunmuyor' or generic fallback template)", () => {
     const contradictorySummary = [
       "Hava & Deniz: Baraj ve deniz durumu izleniyor.",
       "Ulaşım & Altyapı: Yol ve altyapı akışında güncel bir aksama bildirilmedi.",
@@ -684,17 +684,18 @@ describe("Digest quality regression fixes (email, Telegram & autonomous agent)",
     expect(email.html).not.toMatch(/itibariyle Bod(?![a-zçğıöşü])/i);
     expect(email.html).toContain("Bodrum yarımadasında kuvvetli fırtına bekleniyor.");
 
-    // Title and description are rendered in cleanly separated blocks, never glued into one sentence
-    expect(email.html).toContain(">Fethiye merkezde şebeke bakım çalışması</div>");
-    expect(email.html).toContain(
-      ">Çalışmalar 09:00-15:00 saatleri arasında Taşyaka mahallesini kapsayacaktır.</div>"
-    );
+    // Alerts appear in Bugün Sokağa Çıkmadan section with clean separation
+    expect(email.html).toContain("Bugün Sokağa Çıkmadan");
+    expect(email.text).toContain("BÜĞÜN SOKAĞA ÇIKAMADAN");
+    expect(email.html).toContain("Fethiye merkezde şebeke bakım çalışması");
+    expect(email.html).toContain("Çalışmalar 09:00-15:00 saatleri arasında Taşyaka mahallesini");
+    // Title and description are NOT glued into one sentence with colon (they're separate blocks)
     expect(email.html).not.toContain(
       "Fethiye merkezde şebeke bakım çalışması: Çalışmalar 09:00-15:00"
     );
   });
 
-  it("4. removes 'İzlenen aktif protokol kaydı' count jargon from both email and Telegram protocol boxes", () => {
+  it("4. removes 'İzlenen aktif protokol kaydı' count jargon and static protocol roster", () => {
     const protocolMembers = [
       { isim: "Dr. İdris Akbıyık", unvan: "Muğla Valisi", status: "active" },
       { isim: "Ahmet Aras", unvan: "Muğla Büyükşehir Belediye Başkanı", status: "active" },
@@ -715,14 +716,14 @@ describe("Digest quality regression fixes (email, Telegram & autonomous agent)",
     });
 
     for (const rendered of [email.html, email.text, telegram]) {
-      // PR #47 Qodo fix: stale "Dr. İdris Akbıyık" kaydı yerine doğrulanmış güncel vali
-      // "Seddar Yavuz" gösterilir; eski vali adı vatandaş bültenine asla sızmaz.
-      expect(rendered).toContain("Seddar Yavuz");
-      expect(rendered).not.toContain("İdris Akbıyık");
-      expect(rendered).not.toContain("Akbıyık");
-      expect(rendered).toContain("Ahmet Aras");
+      // Statik protokol rostersi bültende asla görünmez (fazla 30 satır bile değil)
+      expect(rendered).not.toContain("Muğla Protokol İzleme");
+      expect(rendered).not.toContain("MUĞLA PROTOKOL İZLEME");
       expect(rendered).not.toContain("İzlenen aktif protokol kaydı");
       expect(rendered).not.toContain("440");
+      // Eski/yanlış vali kaydı sızmaz
+      expect(rendered).not.toContain("İdris Akbıyık");
+      expect(rendered).not.toContain("Akbıyık");
     }
   });
 });
