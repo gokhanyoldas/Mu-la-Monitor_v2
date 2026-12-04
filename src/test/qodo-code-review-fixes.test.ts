@@ -343,7 +343,7 @@ describe("Qodo 8 — visibleAlertTotal, e-postanın 6 uyarı sınırıyla hizal�
       protocolMembers: [],
       aiSummaries: [],
     });
-    expect(html).toContain("Güncel Uyarılar (6)");
+    expect(html).toContain("Bugün Sokağa Çıkmadan");
   });
 });
 

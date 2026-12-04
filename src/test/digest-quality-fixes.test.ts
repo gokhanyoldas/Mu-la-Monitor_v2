@@ -171,7 +171,7 @@ describe("Bug 1 — Günün Özeti, Güncel Uyarılar ile tutarlıdır (çelişk
     expect(daily).not.toContain("güncel bir aksama bildirilmedi");
   });
 
-  it("Günün Özeti'ndeki uyarı sayısı, bültenin Güncel Uyarılar bölümüyle tutarlıdır", () => {
+  it("Günün Özeti'ndeki uyarı sayısı, bültenin Bugün Sokağa Çıkmadan bölümle tutarlıdır", () => {
     const alerts = [
       {
         type: "traffic",
@@ -199,7 +199,9 @@ describe("Bug 1 — Günün Özeti, Güncel Uyarılar ile tutarlıdır (çelişk
       monitorData: [],
       protocolMembers: [],
     });
-    expect(digestHtml).toContain("🚨 Güncel Uyarılar (1)");
+    expect(digestHtml).toContain("Bugün Sokağa Çıkmadan");
+    expect(digestHtml).toContain("Marmaris");
+    expect(digestHtml).not.toContain("🚨 Güncel Uyarılar");
 
     const payloads = buildBridgeTablePayloads({
       findings: {
@@ -386,7 +388,7 @@ describe("Bug 4 — Protokol bölümünde sayım jargonu kaldırıldı", () => {
     },
   ];
 
-  it("Telegram bülteninde 'İzlenen aktif protokol kaydı' satırı yoktur", () => {
+  it("Telegram bülteninde statik 'Muğla Protokol İzleme' rosteri yoktur", () => {
     const html = buildDailyDigestHtml({
       dateHeader: "1 Aralık 2026 Salı",
       now: NOW,
@@ -396,13 +398,13 @@ describe("Bug 4 — Protokol bölümünde sayım jargonu kaldırıldı", () => {
       protocolMembers,
     });
 
-    expect(html).toContain("🏛️ Muğla Protokol İzleme");
-    expect(html).toContain("Seddar Yavuz");
+    expect(html).not.toContain("🏛️ Muğla Protokol İzleme");
+    expect(html).not.toContain("Muğla Protokol İzleme");
     expect(html).not.toContain("İzlenen aktif protokol kaydı");
     expect(html).not.toMatch(/aktif protokol kaydı/i);
   });
 
-  it("E-posta bülteninde (HTML + düz metin) protokol sayım jargonu yoktur", () => {
+  it("E-posta bülteninde statik 'Muğla Protokol İzleme' rosteru yoktur", () => {
     const result = buildNewsletterEmailContent({
       now: NOW,
       alerts: [],
@@ -411,9 +413,9 @@ describe("Bug 4 — Protokol bölümünde sayım jargonu kaldırıldı", () => {
       protocolMembers,
     });
 
-    expect(result.html).toContain("Muğla Protokol İzleme");
+    expect(result.html).not.toContain("Muğla Protokol İzleme");
     expect(result.html).not.toContain("İzlenen aktif protokol kaydı");
-    expect(result.text).toContain("MUĞLA PROTOKOL İZLEME");
+    expect(result.text).not.toContain("MUĞLA PROTOKOL İZLEME");
     expect(result.text).not.toContain("İzlenen aktif protokol kaydı");
     expect(result.html).not.toMatch(/aktif protokol kaydı/i);
     expect(result.text).not.toMatch(/aktif protokol kaydı/i);

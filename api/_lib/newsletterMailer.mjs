@@ -17,6 +17,9 @@
 import {
   ALERT_RECENCY_FIELDS,
   DIGEST_COMMUNITY_FOOTER,
+  buildBugunSokagaCikamadanItems,
+  buildDunMuğlaItems,
+  buildYarinVeYaklasanlarItems,
   escapeTelegramHtml,
   extractCitizenMonitorItems,
   extractStructuredAlerts,
@@ -26,6 +29,7 @@ import {
   formatTurkishDateHeader,
   getFreshnessCutoffIso,
   getIstanbulDateKey,
+  renderSourceLink,
   resolveActiveMuglaProtocol,
   sanitizeDailySummaryAgainstAlerts,
   sanitizePublicSiteUrl,
@@ -209,6 +213,44 @@ function severityBadgeColors(severity) {
 }
 
 /**
+ * E-posta tek-bullet satırını HTML table row olarak render eder.
+ * sourceUrl geçerli bir http:/https: ise "— Kaynak ↗" bağlantısı eklenir.
+ */
+function renderEmailBullet(text, sourceUrl) {
+  const sourceHtml = sourceUrl
+    ? ` <span style="color:#94a3b8;font-style:italic;">— <a href="${escapeTelegramHtml(sourceUrl)}" style="color:#34d399;text-decoration:underline;">Kaynak ↗</a></span>`
+    : "";
+  return `<tr><td style="padding:6px 10px;font-size:13px;line-height:1.5;color:#cbd5e1;">• ${text}${sourceHtml}</td></tr>`;
+}
+
+function buildSectionEmailHtml(title, emoji, items) {
+  if (items.length === 0) return "";
+  return `
+    <tr>
+      <td style="padding:16px 24px 4px;">
+        <h2 style="margin:0 0 10px;font-size:15px;font-weight:700;color:#f8fafc;border-left:3px solid #10b981;padding-left:10px;">
+          ${emoji} ${title}
+        </h2>
+        <table role="presentation" width="100%" cellspacing="0" cellpadding="0">
+          ${items.map((item) => renderEmailBullet(item.text, item.sourceUrl)).join("")}
+        </table>
+      </td>
+    </tr>`;
+}
+
+function buildDunMuğlaEmailHtml(items) {
+  return buildSectionEmailHtml("Dün Muğla'da", "📰", items);
+}
+
+function buildBugunSokagaCikamadanEmailHtml(items) {
+  return buildSectionEmailHtml("Bugün Sokağa Çıkmadan", "🚰", items);
+}
+
+function buildYarinVeYaklasanlarEmailHtml(items) {
+  return buildSectionEmailHtml("Yarın ve Yaklaşanlar", "🔮", items);
+}
+
+/**
  * Koyu/zümrüt (dark/emerald) mobil uyumlu Türkçe HTML günlük bülten + düz metin sürümünü üretir.
  * Abonenin seçtiği ilçeler varsa tam Muğla bülteninin üstünde vurgulanır.
  */
@@ -266,9 +308,14 @@ export function buildNewsletterEmailContent({
   const { activeMembers, governor, mayor } = resolveActiveMuglaProtocol(protocolMembers);
   const citizenProtocolMembers = filterCitizenProtocolMembers(protocolMembers);
 
+  // Dün · Bugün · Yarın section items
+  const dunItems = buildDunMuğlaItems(freshMonitorData, freshAlerts, now);
+  const bugunItems = buildBugunSokagaCikamadanItems(freshAlerts, protocolMembers, now);
+  const varinItems = buildYarinVeYaklasanlarItems(freshAlerts, freshMonitorData, now);
+
   const scopeLabel = hasSelectedDistricts
-    ? `Öncelikli İlçeler: ${selectedDistricts.join(" · ")} (Tam Muğla Bülteni)`
-    : "Tüm Muğla (13 İlçe)";
+    ? `Öncelikli İlçeler: ${selectedDistricts.join(" · ")}`
+    : "";
 
   const highlightedAlerts = hasSelectedDistricts
     ? sortedAlerts.filter((a) => selectedDistrictSet.has(normalizeDistrictKey(a.district)))
@@ -294,7 +341,7 @@ export function buildNewsletterEmailContent({
                   ${selectedDistricts
                     .map(
                       (d) =>
-                        `<span style="display:inline-block;margin:2px 6px 2px 0;padding:3px 9px;border-radius:6px;background:#064e3b;border:1px solid #10b981;color:#a7f3d0;font-size:12px;font-weight:600;">${escapeTelegramHtml(d)}</span>`
+                        `<span style="display:inline-block;margin:2px 6px 2px 0;padding:3px 9px;border-radius:6px;background:#064e3b;border:1px solid #10b981;color:#a7f3d0;font-size:12px;font-weight:600;">${escapeTelegramHtml(d)} <span style="font-size:9px;opacity:0.7;">SEÇİLİ İLÇE</span></span>`
                     )
                     .join("")}
                 </div>
@@ -419,44 +466,11 @@ export function buildNewsletterEmailContent({
         </tr>`
       : "";
 
-  // Muğla Protokol İzleme bölümü - hem senior roller hem de fallback Vali/Büyükşehir Belediye Başkanı
-  // citizenProtocolMembers'dan zaten olanları al, yoksa governor/mayor fallback ekle
-  const protocolMembersForDisplay = [...citizenProtocolMembers];
-  if (governor && !protocolMembersForDisplay.some(m => (m.unvan || m.title || "").includes("Vali"))) {
-    protocolMembersForDisplay.unshift({ unvan: governor.unvan, isim: governor.isim });
-  }
-  if (mayor && !protocolMembersForDisplay.some(m => (m.unvan || m.title || "").includes("Büyükşehir Belediye Başkanı"))) {
-    protocolMembersForDisplay.push({ unvan: mayor.unvan, isim: mayor.isim });
-  }
-
-  const hasProtocol = protocolMembersForDisplay.length > 0;
-  const activeProtocolCount = protocolMembersForDisplay.length;
-  const protocolSection = hasProtocol
-    ? `
-      <tr>
-        <td style="padding:18px 24px 6px;">
-          <h2 style="margin:0 0 10px;font-size:15px;font-weight:700;color:#f8fafc;border-left:3px solid #10b981;padding-left:10px;">
-            Muğla Protokol İzleme
-          </h2>
-          <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background:#111b29;border:1px solid #1e293b;border-radius:8px;">
-            <tr>
-              <td style="padding:12px 14px;font-size:13px;line-height:1.65;color:#cbd5e1;">
-                ${protocolMembersForDisplay
-                  .map(
-                    (member) =>
-                      `<div>${escapeTelegramHtml(
-                        member.unvan || member.title || ""
-                      )}: <strong style="color:#f8fafc;">${escapeTelegramHtml(
-                        member.isim || member.name || ""
-                      )}</strong></div>`
-                  )
-                  .join("")}
-              </td>
-            </tr>
-          </table>
-        </td>
-      </tr>`
-    : "";
+  // Muğla Protokol İzleme bölümü kaldırıldı — sadece gerçek senior rol değişikliği
+  // olduğunda "Bugün Sokağa Çıkmadan" bölümünde citizen-relevant öğe olarak görünür.
+  const hasProtocol = false;
+  const activeProtocolCount = 0;
+  const protocolSection = "";
 
   const html = `<!doctype html>
 <html lang="tr">
@@ -475,22 +489,21 @@ export function buildNewsletterEmailContent({
             <tr>
               <td style="background-color:#0c1a16;border-bottom:1px solid #134e4a;padding:22px 24px;">
                 <div style="font-size:11px;font-weight:700;letter-spacing:2px;text-transform:uppercase;color:#34d399;">
-                  MUĞLA MONİTÖR · YAŞAYAN ŞEHİR PLATFORMU
+                  MUĞLA MONİTÖR
                 </div>
                 <h1 style="margin:6px 0 4px;font-size:22px;line-height:1.25;font-weight:800;color:#ffffff;">
                   Günlük Şehir Bülteni
                 </h1>
                 <div style="font-size:13px;color:#94a3b8;">
-                  ${escapeTelegramHtml(resolvedDateHeader)} · ${escapeTelegramHtml(scopeLabel)}
+                  ${escapeTelegramHtml(resolvedDateHeader)}${scopeLabel ? ` · ${escapeTelegramHtml(scopeLabel)}` : ""}
                 </div>
               </td>
             </tr>
 
             ${districtHighlightSection}
-            ${summarySection}
-            ${alertsSection}
-            ${monitorSection}
-            ${protocolSection}
+            ${buildDunMuğlaEmailHtml(dunItems)}
+            ${buildBugunSokagaCikamadanEmailHtml(bugunItems)}
+            ${buildYarinVeYaklasanlarEmailHtml(varinItems)}
 
             <!-- Topluluk & Organik Paylaşım Daveti (ortak DIGEST_COMMUNITY_FOOTER, kaçışlanmış) -->
             <tr>
@@ -537,47 +550,31 @@ export function buildNewsletterEmailContent({
 
   const textParts = [
     NEWSLETTER_SUBJECT,
-    `${resolvedDateHeader} — ${scopeLabel}`,
+    resolvedDateHeader,
     "",
   ];
-  if (summaryRendered.plain) {
-    textParts.push("GÜNÜN ÖZETİ", summaryRendered.plain, "");
-  }
-  textParts.push(`GÜNCEL UYARILAR (${sortedAlerts.length})`);
-  if (sortedAlerts.length > 0) {
-    for (const item of sortedAlerts) {
-      const src = item.sourceLabel ? ` — ${item.sourceLabel}` : "";
-      const plainTitle = truncateAtBoundary(
-        String(item.title || item.headline || ""),
-        EMAIL_CARD_TITLE_MAX_LENGTH,
-        { preferSentence: false }
-      );
-      const detail =
-        typeof item.description === "string" &&
-        item.description.trim() &&
-        item.description !== item.title
-          ? ` — ${truncateAtBoundary(item.description, EMAIL_CARD_DESCRIPTION_MAX_LENGTH, {
-              preferSentence: false,
-            })}`
-          : "";
-      textParts.push(`- [${item.district}] ${plainTitle}${detail}${src}`);
-    }
-  } else {
-    textParts.push("Kayıtlı kritik şehir uyarısı bulunmuyor.");
-  }
-  textParts.push("");
-  if (monitorItems.length > 0) {
-    textParts.push("ÖNE ÇIKAN ŞEHİR GELİŞMELERİ");
-    for (const item of monitorItems) {
-      const dist = item.district ? ` (${item.district})` : "";
-      textParts.push(`- ${item.label}${dist}: ${item.snippet}`);
+  if (dunItems.length > 0) {
+    textParts.push("DÜN MUĞLA'DA");
+    for (const item of dunItems) {
+      const src = item.sourceUrl ? ` — ${item.sourceUrl}` : "";
+      textParts.push(`- ${item.text}${src}`);
     }
     textParts.push("");
   }
-  if (hasProtocol) {
-    textParts.push("MUĞLA PROTOKOL İZLEME");
-    if (governor) textParts.push(`- ${governor.unvan}: ${governor.isim}`);
-    if (mayor) textParts.push(`- ${mayor.unvan}: ${mayor.isim}`);
+  if (bugunItems.length > 0) {
+    textParts.push("BÜĞÜN SOKAĞA ÇIKAMADAN");
+    for (const item of bugunItems) {
+      const src = item.sourceUrl ? ` — ${item.sourceUrl}` : "";
+      textParts.push(`- ${item.text}${src}`);
+    }
+    textParts.push("");
+  }
+  if (varinItems.length > 0) {
+    textParts.push("YARIN VE YAKLASANLAR");
+    for (const item of varinItems) {
+      const src = item.sourceUrl ? ` — ${item.sourceUrl}` : "";
+      textParts.push(`- ${item.text}${src}`);
+    }
     textParts.push("");
   }
   textParts.push(

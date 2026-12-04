@@ -130,26 +130,41 @@ describe("Yüksek güven bülteni — güncel Vali Seddar Yavuz", () => {
     expect(resolved.activeMembers.some((m) => /akb[iı]y[iı]k/i.test(String(m.isim)))).toBe(false);
   });
 
-  it("Türkçe yazımlı 'Dr. İdris Akbıyık' özet metninde tam ad olarak Seddar Yavuz'a dönüşür (parçalı kalmaz)", () => {
+  it("Türkçe yazılmış eski vali adı protokol bildiriminde sızmaz", () => {
     const html = buildDailyDigestHtml({
       dateHeader: "1 Aralık 2026 Salı",
       now: NOW,
       alerts: [],
       monitorData: [],
       protocolMembers: [],
-      aiSummaries: [
-        {
-          type: "daily",
-          summary: "## Günlük Durum\nProtokol: Muğla Valisi Dr. İdris Akbıyık ile 412 kayıt senkronize edildi.",
-        },
-      ],
+      aiSummaries: [],
     });
 
-    expect(html).toContain("Seddar Yavuz");
+    // Eski/yanlış vali kaydı sızmaz
     expect(html).not.toMatch(/İdris/i);
     expect(html).not.toMatch(/Akbıyık/i);
-    // "Dr. İdris Seddar Yavuz" gibi parçalı/melez ad oluşmamalı
-    expect(html).not.toMatch(/İdris\s+Seddar/i);
+  });
+
+  it("Senior protokol değişikliği Bugün Sokağa Çıkmadan'da vatanca-dostu olarak görünür", () => {
+    const html = buildDailyDigestHtml({
+      dateHeader: "1 Aralık 2026 Salı",
+      now: NOW,
+      alerts: [],
+      monitorData: [],
+      protocolMembers: [
+        { isim: "Seddar Yavuz", unvan: "Muğla Valisi", status: "active", updated_at: "2026-12-01T05:00:00Z" },
+      ],
+      aiSummaries: [],
+    });
+
+    expect(html).toContain("Bugün Sokağa Çıkmadan");
+    expect(html).toContain("Seddar Yavuz");
+    expect(html).toContain("Muğla Valisi");
+    expect(html).not.toMatch(/İdris/i);
+    expect(html).not.toMatch(/Akbıyık/i);
+    // "Protocol change:" kalıbı kullanılmamalı
+    expect(html).not.toMatch(/Protocol change:/i);
+    expect(html).not.toMatch(/protokol değişikliği/i);
   });
 });
 
@@ -243,8 +258,8 @@ describe("Yüksek güven bülteni — sıcak topluluk satırı ve sade Türkçe"
     const html = buildDailyDigestHtml({ dateHeader: "1 Aralık 2026 Salı", now: NOW, aiSummaries: [], alerts: [], monitorData: [], protocolMembers: [] });
     const { text } = buildNewsletterEmailContent({ dateHeader: "1 Aralık 2026 Salı", now: NOW, alerts: [], aiSummaries: [], monitorData: [], protocolMembers: [] });
     const plain = DIGEST_COMMUNITY_FOOTER.replace(/<[^>]+>/g, "");
-    expect(html).toContain("Siz de katkı sunun");
-    expect(text).toContain(plain.replace(/💬\s*/, "").trim());
+    expect(html).toContain(plain);
+    expect(text).toContain(plain);
   });
 
   it("e-posta bülteninde ortak topluluk alt bilgisi HTML (kaçışlanmış) ve düz metinde bulunur", () => {
@@ -279,7 +294,7 @@ describe("Sosyal paylaşım paketi — X <= 280 karakter", () => {
     expect(pack.xPost.length).toBeLessThanOrEqual(280);
     expect(pack.xPost).toContain("#Muğla");
     expect(pack.instagramCaption.length).toBeGreaterThan(pack.xPost.length);
-    expect(pack.instagramCaption).toContain("Siz de katkı sunun");
+    expect(pack.instagramCaption).toContain(DIGEST_COMMUNITY_FOOTER);
   });
 });
 

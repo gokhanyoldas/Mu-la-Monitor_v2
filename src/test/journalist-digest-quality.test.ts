@@ -204,7 +204,7 @@ describe("Gazeteci düzeyi günlük bülten — ham metrik ve sayım dökümü y
     expect(clean).not.toMatch(/olumlu\s+5\s*\/\s*olumsuz/i);
   });
 
-  it("Öne Çıkan Şehir Gelişmeleri bölümü sayım yerine somut doğrulanmış bilgi gösterir", () => {
+  it("Dün Muğla'da bölümü sayım yerine somut doğrulanmış bilgi gösterir", () => {
     const html = buildDailyDigestHtml({
       dateHeader: "1 Aralık 2026 Salı",
       now: NOW,
@@ -244,7 +244,7 @@ describe("Gazeteci düzeyi günlük bülten — ham metrik ve sayım dökümü y
       protocolMembers: [],
     });
 
-    expect(html).toContain("🏙️ Öne Çıkan Şehir Gelişmeleri");
+    expect(html).toContain("Dün Muğla'da");
     // Statik, her gün tekrarlayan bütçe satırı artık bültene girmez (yalnızca yeni gelişmeler)
     expect(html).not.toContain("Yerel yönetim bütçesi 44.8 Milyar ₺ (2026)");
     // Bu turda doğrulanan somut gelişme gösterilir
@@ -276,8 +276,8 @@ describe("Gazeteci düzeyi günlük bülten — ham metrik ve sayım dökümü y
       ],
     });
 
-    expect(html).toContain("Öne Çıkan Şehir Gelişmeleri");
-    expect(text).toContain("ÖNE ÇIKAN ŞEHİR GELİŞMELERİ");
+    expect(html).toContain("Dün Muğla'da");
+    expect(text).toContain("DÜN MUĞLA'DA");
     expect(html).toContain("Baraj doluluğu ort. %54.2 (3/8 baraj)");
     // Karanlık/zümrüt tasarım ve CTA korunur
     expect(html).toContain("#10b981");
