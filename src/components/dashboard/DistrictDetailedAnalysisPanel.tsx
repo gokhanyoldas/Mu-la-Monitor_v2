@@ -1,7 +1,7 @@
 // src/components/dashboard/DistrictDetailedAnalysisPanel.tsx
 // Muğla 13 İlçe Detay Analiz Paneli — Harita Pinleri ve GeoJSON ile Çift Yönlü Senkronize
 
-import React, { useState, useEffect } from "react";
+import React, { useCallback, useState, useEffect } from "react";
 import {
   DISTRICT_DETAILED_METRICS,
   DistrictDetailedMetric
@@ -26,7 +26,8 @@ import {
   CheckCircle2,
   Maximize2,
   Loader2,
-  Radio
+  Radio,
+  Download
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -39,6 +40,7 @@ import {
 } from "@/services/supabaseService";
 import { useTranslation } from "@/hooks/useTranslation";
 import { formatRelativeTime } from "@/lib/time-utils";
+import { exportToCsv } from "@/lib/csvExport";
 import { useMonitorStore } from "@/store/useMonitorStore";
 
 interface DistrictDetailedAnalysisPanelProps {
@@ -135,6 +137,30 @@ export const DistrictDetailedAnalysisPanel: React.FC<DistrictDetailedAnalysisPan
     if (density === "Orta") return "bg-cyan-500/20 text-cyan-300 border-cyan-500/50";
     return "bg-slate-700/40 text-slate-300 border-slate-600";
   };
+
+  const handleExportDistrictCsv = useCallback(() => {
+    const rows: unknown[][] = [
+      [
+        t("İlçe", "District"),
+        t("Tür", "Type"),
+        t("Yerleşik Nüfus", "Resident Population"),
+        t("Yaz Piki (Tahmini)", "Summer Peak (Est.)"),
+        t("Turizm Endeksi", "Tourism Index"),
+        t("Bileşik Risk", "Composite Risk"),
+      ],
+    ];
+    for (const d of districtList) {
+      rows.push([
+        d.name,
+        d.type === "coastal" ? t("Kıyı Turizm", "Coastal Tourism") : t("İç İlçe", "Inland District"),
+        d.populationFormatted,
+        d.summerPopulationPeakFormatted,
+        d.tourismScore,
+        d.compositeRiskScore,
+      ]);
+    }
+    exportToCsv(rows, "mughla-ilceler-kiyasa", false);
+  }, [districtList, t]);
 
   return (
     <div className={`bg-[#0b111e] border border-slate-700/80 rounded-xl overflow-hidden shadow-2xl ${className}`}>
@@ -518,6 +544,19 @@ export const DistrictDetailedAnalysisPanel: React.FC<DistrictDetailedAnalysisPan
       ) : (
         /* ── MOD 2: 13 İLÇE KIYASLAMA TABLOSU ── */
         <div className="p-4 space-y-4">
+          <div className="flex items-center justify-between gap-2">
+            <h4 className="text-sm font-mono font-bold text-slate-300">
+              {t("13 İlçe Kiyasa Tablosu", "13 District Comparison Table")}
+            </h4>
+            <button
+              type="button"
+              onClick={handleExportDistrictCsv}
+              className="text-xs font-mono text-cyan-300 hover:text-cyan-200 bg-slate-800/50 border border-slate-700 px-2 py-1 rounded hover:bg-slate-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-500"
+            >
+              <Download className="w-3 h-3 mr-1" aria-hidden="true" />
+              {t("CSV İndir", "Download CSV")}
+            </button>
+          </div>
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs font-mono border-collapse">
               <thead>
