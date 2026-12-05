@@ -1,9 +1,9 @@
 // src/services/tomtomMapService.ts
 // Muğla Monitör v2 — Modüler TomTom Harita Görüntüleme & Trafik Katmanı Servisi
 //
-// TomTom tile istekleri sunucu tarafındaki `tomtom-proxy` Edge Function
-// üzerinden yönlendirilir. TOMTOM_API_KEY asla istemci bundle'ına sızmaz;
-// yalnızca Supabase proxy'si üzerinden sunucu secret'ıyla eklenir.
+// TomTom tile istekleri Vercel Serverless Function (`/api/tomtom-proxy`)
+// üzerinden yönlendirilir. TOMTOM_API_KEY sadece sunucu tarafında
+// (process.env.TOMTOM_API_KEY) tutulur; istemci bundle'ına asla sızmaz.
 
 import { ENV } from "@/config/env";
 
@@ -17,32 +17,23 @@ export interface TomTomLayerUrls {
 }
 
 export const TOMTOM_MISSING_KEY_MESSAGE =
-  "TomTom trafik katmanı Supabase Edge Function (tomtom-proxy) üzerinden sağlanır; istemci tarafında anahtar gerekmez.";
+  "TomTom trafik katmanı Vercel Serverless Function (/api/tomtom-proxy) üzerinden sağlanır; istemci tarafında anahtar gerekmez.";
 
 export const DEFAULT_CARTO_VOYAGER_URL =
   "https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png";
 
-function supabaseFunctionUrl(): string | null {
-  const supabaseUrl = ENV.VITE_SUPABASE_URL;
-  if (!supabaseUrl) return null;
-  return `${supabaseUrl.replace(/\/$/, "")}/functions/v1/tomtom-proxy`;
-}
-
 export function isTomTomConfigured(): boolean {
-  // Proxy üzerinden TomTom erişimi: Supabase URL'i tanımlıysa proxy çalışır.
-  return Boolean(supabaseFunctionUrl());
+  // Proxy same-origin (/api/tomtom-proxy); çalışır olması için uygulama URL'i tanımlı olmalı.
+  return Boolean(ENV.VITE_APP_URL);
 }
 
 /**
  * TomTom Raster Harita, Trafik Akışı ve Trafik Olayları tile URL şablonlarını üretir.
- * API anahtarı sunucu tarafındaki tomtom-proxy'de tutulur; istemci sadece proxy URL'sini çağırır.
+ * API anahtarı sunucu tarafındaki /api/tomtom-proxy'de tutulur; istemci sadece proxy URL'sini çağırır.
  */
 export function buildTomTomLayerUrls(): TomTomLayerUrls {
-  const proxy = supabaseFunctionUrl();
   const qs = (layer: string, z: number = 0, x: number = 0, y: number = 0) =>
-    proxy
-      ? `${proxy}?layer=${encodeURIComponent(layer)}&z=${z}&x=${x}&y=${y}`
-      : "";
+    `/api/tomtom-proxy?layer=${encodeURIComponent(layer)}&z=${z}&x=${x}&y=${y}`;
 
   return {
     cartoVoyager: DEFAULT_CARTO_VOYAGER_URL,

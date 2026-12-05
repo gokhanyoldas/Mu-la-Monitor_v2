@@ -64,26 +64,26 @@ describe("TomTom Harita & Canlı Trafik Servisi", () => {
     vi.unstubAllEnvs();
   });
 
-  it("VITE_SUPABASE_URL varlığını doğru algılar (proxy üzerinden TomTom)", () => {
-    vi.stubEnv("VITE_SUPABASE_URL", "");
+  it("VITE_APP_URL varlığını doğru algılar (proxy üzerinden TomTom)", () => {
+    vi.stubEnv("VITE_APP_URL", "");
     expect(isTomTomConfigured()).toBe(false);
 
-    vi.stubEnv("VITE_SUPABASE_URL", "https://ntheudveohozxdjgcvif.supabase.co");
+    vi.stubEnv("VITE_APP_URL", "https://muglamonitor.vercel.app");
     expect(isTomTomConfigured()).toBe(true);
   });
 
   it("TomTom proxy tile URL şablonlarını doğru üretir (istemciye key sızmaz)", () => {
-    vi.stubEnv("VITE_SUPABASE_URL", "https://ntheudveohozxdjgcvif.supabase.co");
+    vi.stubEnv("VITE_APP_URL", "https://muglamonitor.vercel.app");
     const urls = buildTomTomLayerUrls();
 
     expect(urls.trafficFlow).toBe(
-      "https://ntheudveohozxdjgcvif.supabase.co/functions/v1/tomtom-proxy?layer=traffic-flow&z=0&x=0&y=0"
+      "/api/tomtom-proxy?layer=traffic-flow&z=0&x=0&y=0"
     );
     expect(urls.trafficIncidents).toBe(
-      "https://ntheudveohozxdjgcvif.supabase.co/functions/v1/tomtom-proxy?layer=traffic-incidents&z=0&x=0&y=0"
+      "/api/tomtom-proxy?layer=traffic-incidents&z=0&x=0&y=0"
     );
     expect(urls.tomtomNight).toBe(
-      "https://ntheudveohozxdjgcvif.supabase.co/functions/v1/tomtom-proxy?layer=basic-night&z=0&x=0&y=0"
+      "/api/tomtom-proxy?layer=basic-night&z=0&x=0&y=0"
     );
     expect(TOMTOM_MISSING_KEY_MESSAGE).not.toContain("VITE_TOMTOM_API_KEY");
   });

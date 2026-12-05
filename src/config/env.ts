@@ -217,7 +217,7 @@ export function getRuntimeEnvSummary() {
     supabaseUrl: ENV.VITE_SUPABASE_URL,
     hasSupabaseKey: Boolean(ENV.VITE_SUPABASE_ANON_KEY),
     hasGeminiKey: false,
-    hasTomTomKey: Boolean(ENV.VITE_SUPABASE_URL),
+    hasTomTomKey: Boolean(ENV.VITE_APP_URL),
     hasSentryDsn: Boolean(ENV.VITE_SENTRY_DSN),
     isProd: ENV.IS_PROD,
     isDev: ENV.IS_DEV,
