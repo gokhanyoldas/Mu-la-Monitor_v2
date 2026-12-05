@@ -396,6 +396,11 @@ describe("Option A — Protokol bölümü hem Telegram hem E-posta'da senior rol
   ];
 
   it("Telegram bülteninde sadece senior protokol roller görünür (Şube Müdürü gibi orta yönetim filtrelenir)", () => {
+    const protocolChanges = [
+      { unvan: "Muğla Valisi", isim: "Seddar YAVUZ", change_type: "atama", updated_at: "2026-11-30T08:00:00Z" },
+      { unvan: "Bodrum Kaymakamı", isim: "Ali KARA", change_type: "atama", updated_at: "2026-11-30T08:00:00Z" },
+      { unvan: "Marmaris Belediye Başkanı", isim: "Ayşe ÇELİK", change_type: "atama", updated_at: "2026-11-30T08:00:00Z" },
+    ];
     const html = buildDailyDigestHtml({
       dateHeader: "1 Aralık 2026 Salı",
       now: NOW,
@@ -403,6 +408,7 @@ describe("Option A — Protokol bölümü hem Telegram hem E-posta'da senior rol
       alerts: [],
       monitorData: [],
       protocolMembers,
+      protocolChanges,
     });
 
     expect(html).toContain("Muğla Valisi");
@@ -418,6 +424,11 @@ describe("Option A — Protokol bölümü hem Telegram hem E-posta'da senior rol
   });
 
   it("E-posta bülteninde sadece senior protokol roller görünür", () => {
+    const protocolChanges = [
+      { unvan: "Muğla Valisi", isim: "Seddar YAVUZ", change_type: "atama", updated_at: "2026-11-30T08:00:00Z" },
+      { unvan: "Bodrum Kaymakamı", isim: "Ali KARA", change_type: "atama", updated_at: "2026-11-30T08:00:00Z" },
+      { unvan: "Marmaris Belediye Başkanı", isim: "Ayşe ÇELİK", change_type: "atama", updated_at: "2026-11-30T08:00:00Z" },
+    ];
     const { html, text } = buildNewsletterEmailContent({
       dateHeader: "1 Aralık 2026 Salı",
       now: NOW,
@@ -425,6 +436,7 @@ describe("Option A — Protokol bölümü hem Telegram hem E-posta'da senior rol
       aiSummaries: [],
       monitorData: [],
       protocolMembers,
+      protocolChanges,
     });
 
     expect(html).toContain("Muğla Valisi");

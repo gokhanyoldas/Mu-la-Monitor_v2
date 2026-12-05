@@ -664,6 +664,16 @@ function normalizeTurkishForMatch(input) {
     .trim();
 }
 
+/**
+ * İki bölümü de kapsayan başlık dedup anahtarı üretir: normalized title + district.
+ * sourceUrl'e ihtiyaç duymadan, farklı kaynaklardan gelen aynı haberin tekilleştirilmesini sağlar.
+ */
+function makeDedupKey(title, district) {
+  const normTitle = normalizeTurkishForMatch(String(title || "")).slice(0, 120);
+  const normDistrict = normalizeTurkishForMatch(String(district || "")).trim();
+  return `${normTitle}|||${normDistrict}`;
+}
+
 function escapeRegExp(str) {
   return str.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
@@ -1207,12 +1217,37 @@ function turkishLocativeSuffix(name) {
 /**
  * Trafik uyarısından temiz, gazeteci üslubu tek satırlık başlık üretir:
  * "Trafik: Bodrum: Bodrum yoğunluğu %74" -> "Bodrum'da trafik yoğunluğu %74".
+ *
+ * Teyitsiz veya düşük güvenli (%100 probe yanılgısı, < %85) trafik verisi için
+ * kesin "%100" ifadesi kullanılmaz; bunun yerine "ölçülemiyor / teyit bekleniyor"
+ * dizgisi döner.
+ *
+ * @param district - Muğla ilçesi adı
+ * @param rawTitle - Ham başlık
+ * @param rawBody - Ham gövde
+ * @param alert - Tam alert nesnesi (teyit kontrolü için; opsiyonel)
  */
-function buildTrafficHeadline(district, rawTitle, rawBody) {
+function buildTrafficHeadline(district, rawTitle, rawBody, alert) {
   const density = extractTrafficDensityPct(rawBody) ?? extractTrafficDensityPct(rawTitle);
   const normAll = normalizeTurkishForMatch(`${rawTitle} ${rawBody}`);
   const isAnomaly = /anomali|ani artis|yukselis|sicrama/.test(normAll);
   const place = `${district}${turkishLocativeSuffix(district)}`;
+
+  // Teyit kontrolü: alert nesnesi varsa hasTrafficVerification kullanır.
+  let isVerified = false;
+  if (alert && typeof alert === "object") {
+    isVerified = hasTrafficVerification(alert);
+  }
+
+  // Teyitsiz %100 veya < %85 yoğunluk: kesin ifade kullanma
+  if (density !== null && !isVerified) {
+    if (density >= UNREALISTIC_TRAFFIC_DENSITY_THRESHOLD || density < SEVERE_CONGESTION_PCT) {
+      return isAnomaly
+        ? `${place} trafik yoğunluğu ani artış gösterdi (ölçülemiyor / teyit bekleniyor)`
+        : `${place} trafik yoğunluğu (ölçülemiyor / teyit bekleniyor)`;
+    }
+  }
+
   const densityText = density !== null ? ` %${density}` : "";
   return isAnomaly
     ? `${place} trafik yoğunluğu ani artış gösterdi${densityText}`
@@ -1465,7 +1500,7 @@ export function extractStructuredAlerts(alerts, maxAlerts = 4) {
       const dedupeKey = `${normalizeTurkishForMatch(district)}|__traffic__`;
       if (seenKeys.has(dedupeKey)) continue;
       seenKeys.add(dedupeKey);
-      titlePart = buildTrafficHeadline(district, rawTitle, rawBody);
+      titlePart = buildTrafficHeadline(district, rawTitle, rawBody, alert);
     } else {
       let cleanTitle = stripRedundantPrefixesFromTitle(rawTitle, district, sourceLabel);
       const cleanBody = stripRedundantPrefixesFromTitle(rawBody, district, sourceLabel);
@@ -2130,10 +2165,35 @@ export function renderSourceLink(url) {
  * monitor_data'dan non-protokol, non-diyagram gelişmeleri ve alerts'tan
  * bilgilendirici (non-critical) uyarıları alır. "tatbikat" gibi nitelendirmeler
  * korunur. En fazla 3 öğe döner.
+ *
+ * Aynı haber başlığı (title + district, sourceUrl zorunlu değil) 24 saat
+ * penceresinde birden fazla kez gösterilmez (dedupe). `seenTitles` dışarıdan
+ * verildiyse buildBugunSokagaCikamadanItems ile paylaşılır ve iki bölümde de
+ * aynı başlık tekrarlanmaz.
+ *
+ * @param seenTitles - Paylaşılan başlık dedup kümeleri (title + district)
  */
-export function buildDunMuğlaItems(monitorData, alerts, now) {
+export function buildDunMuğlaItems(monitorData, alerts, now, seenTitles = new Set()) {
   const items = [];
   const cutoff = now instanceof Date ? now.getTime() - 48 * 3600 * 1000 : Date.now() - 48 * 3600 * 1000;
+  const dedupCutoff = now instanceof Date ? now.getTime() - 24 * 3600 * 1000 : Date.now() - 24 * 3600 * 1000;
+
+  const considerItem = (text, sourceUrl, ts, district) => {
+    if (!text || text.length < 10) return false;
+    if (ts && Number.isFinite(Date.parse(String(ts))) && Date.parse(String(ts)) < cutoff) return false;
+    // 24 saatlik dedup: aynı title + district kombinasyonu tekrarlanır (sourceUrl zorunlu değil)
+    const key = makeDedupKey(text, district);
+    if (seenTitles.has(key)) return false;
+    seenTitles.add(key);
+    const districtTag = typeof district === "string" && district.trim()
+      ? ` [${escapeTelegramHtml(district.trim())}]`
+      : "";
+    items.push({
+      text: `${escapeTelegramHtml(text)}${districtTag}`,
+      sourceUrl: sourceUrl || "",
+    });
+    return true;
+  };
 
   // 1) monitor_data'dan gerçek gelişmeler (protokol/diyagram hariç, içerik barındıran)
   for (const row of Array.isArray(monitorData) ? monitorData : []) {
@@ -2143,14 +2203,11 @@ export function buildDunMuğlaItems(monitorData, alerts, now) {
     const content = summarizeMonitorRowForCitizen(row);
     if (!content || content.length < 10) continue;
     const ts = row?.created_at || row?.updated_at;
-    if (ts && Number.isFinite(Date.parse(String(ts))) && Date.parse(String(ts)) < cutoff) continue;
+    if (ts && Number.isFinite(Date.parse(String(ts))) && Date.parse(String(ts)) < dedupCutoff) continue;
     const district = typeof row?.district_name === "string" && row.district_name.trim()
-      ? ` [${escapeTelegramHtml(row.district_name.trim())}]`
+      ? row.district_name.trim()
       : "";
-    items.push({
-      text: `${escapeTelegramHtml(content)}${district}`,
-      sourceUrl: "",
-    });
+    considerItem(content, "", ts, district);
   }
 
   // 2) alerts'tan bilgilendirici (non-critical) gelişmeler
@@ -2167,14 +2224,11 @@ export function buildDunMuğlaItems(monitorData, alerts, now) {
     const title = alert?.title || alert?.headline || "";
     const body = alert?.description || alert?.summary || alert?.body || "";
     const text = (body && body !== title ? `${title}: ${body}` : title).trim();
-    if (!text || text.length < 10) continue;
+    const ts = alert?.metadata?.published_at || alert?.published_at || alert?.occurred_at || alert?.created_at;
     const district = typeof alert?.district_name === "string" && alert.district_name.trim()
-      ? ` [${escapeTelegramHtml(alert.district_name.trim())}]`
+      ? alert.district_name.trim()
       : "";
-    items.push({
-      text: `${escapeTelegramHtml(text)}${district}`,
-      sourceUrl: extractAlertSourceUrl(alert),
-    });
+    considerItem(text, extractAlertSourceUrl(alert), ts, district);
   }
 
   return items.slice(0, 3);
@@ -2182,9 +2236,12 @@ export function buildDunMuğlaItems(monitorData, alerts, now) {
 
 /**
  * "Bugün Sokağa Çıkmadan" bölümü için aktif kesintiler, hava/rüzgar/deniz,
- * yol çalışması/kapanışı ve resmi görev (sadece senior protokol değişikliği) öğeleri seçer.
+ * yol çalışması/kapanışı ve resmi görev (sadece gerçek protokol değişikliği) öğeleri seçer.
+ *
+ * @param seenTitles - buildDunMuğlaItems ile paylaşılan başlık dedup kümesi (title + district)
+ * @param protocolChanges - Gerçek protocol_changes kayıtları (boşsa protokol öğesi eklenmez)
  */
-export function buildBugunSokagaCikamadanItems(alerts, protocolMembers, now) {
+export function buildBugunSokagaCikamadanItems(alerts, protocolMembers = [], protocolChanges = [], now = new Date(), seenTitles = new Set()) {
   const items = [];
 
   // 1) Kritik/yüksek uyarılar (kesinti, hava uyarısı, yol kapanışı vb.)
@@ -2202,6 +2259,12 @@ export function buildBugunSokagaCikamadanItems(alerts, protocolMembers, now) {
     const title = escapeTelegramHtml(alert.title || alert.headline || "");
     const description = alert.description ? escapeTelegramHtml(alert.description) : "";
     const text = description ? `${title}. ${description}` : title;
+    const district = typeof alert?.district_name === "string" && alert.district_name.trim()
+      ? alert.district_name.trim()
+      : "";
+    // Başlık+district bazlı dedup: aynı haber farklı outlet'lerden tek tek düşmez
+    if (seenTitles.has(makeDedupKey(alert.title || alert.headline || "", district))) continue;
+    seenTitles.add(makeDedupKey(alert.title || alert.headline || "", district));
     items.push({
       text,
       sourceUrl: original ? extractAlertSourceUrl(original) : alert.sourceUrl || "",
@@ -2209,7 +2272,8 @@ export function buildBugunSokagaCikamadanItems(alerts, protocolMembers, now) {
   }
 
   // 2) Senior protokol değişikliği varsa vatanca-dostu haber şikli olarak ekle
-  const seniorChanges = extractSeniorProtocolChanges(protocolMembers);
+  // Sadece gerçek protocol_changes verisi varsa görünür; rostersindeki her üye gösterilmez.
+  const seniorChanges = extractSeniorProtocolChanges(protocolChanges, protocolMembers, now);
   for (const change of seniorChanges) {
     items.push({
       text: change.text,
@@ -2221,21 +2285,59 @@ export function buildBugunSokagaCikamadanItems(alerts, protocolMembers, now) {
 }
 
 /**
- * Protokol kayıtlarından yalnızca senior public-interest ofisinde gerçek
- * kişi/unvan değişikliği varsa vatanca-dostu Türkçe haber şikli üretir.
- * "Protocol change:" kalıbı kullanılmaz; küçük/parti/geçici diff'ler atılır.
+ * Protokol kayıtlarından yalnızca gerçek protocol_changes verisi varsa
+ * vatanca-dostu Türkçe haber şikli üretir. protocol_members rostersindeki
+ * her üye "atanadı/güncellendi" olarak gösterilmez; yalnızca
+ * protocol_changes tablosunda gerçek bir değişiklik kaydı olan senior roller
+ * görünür. "Protocol change:" kalıbı kullanılmaz; küçük/parti/geçici diff'ler atılır.
+ *
+ * @param protocolChanges - Gerçek protocol_changes kayıtları (boşsa sonuç da boş)
+ * @param protocolMembers - protocol_members rostersi (unvan/isim çözümleme için)
+ * @param now - Referans zaman (24-48h pencere kontrolü için)
  */
-function extractSeniorProtocolChanges(protocolMembers) {
+export function extractSeniorProtocolChanges(protocolChanges, protocolMembers = [], now = new Date()) {
   const changes = [];
-  const senior = filterCitizenProtocolMembers(Array.isArray(protocolMembers) ? protocolMembers : []);
-  for (const m of senior) {
+  if (!Array.isArray(protocolChanges) || protocolChanges.length === 0) return changes;
+
+  const cutoff = now instanceof Date ? now.getTime() - 48 * 3600 * 1000 : Date.now() - 48 * 3600 * 1000;
+
+  // protocol_members üzerinden lookup haritası oluştur (unvan + isim anahtarı)
+  const memberLookup = new Map();
+  for (const m of Array.isArray(protocolMembers) ? protocolMembers : []) {
     const unvan = String(m.unvan || m.title || "").trim();
     const isim = String(m.isim || m.name || "").trim();
+    if (unvan && isim) {
+      memberLookup.set(`${unvan}|||${isim}`, m);
+    }
+  }
+
+  const seenKeys = new Set();
+  for (const ch of protocolChanges) {
+    const ts = ch?.updated_at || ch?.created_at || ch?.changed_at;
+    if (ts && Number.isFinite(Date.parse(String(ts))) && Date.parse(String(ts)) < cutoff) continue;
+
+    const unvan = String(ch?.unvan || ch?.title || "").trim();
+    const isim = String(ch?.isim || ch?.name || "").trim();
+    const changeType = String(ch?.change_type || ch?.action || "").trim();
+
+    // Küçük/parti/geçici diff'leri atla: yalnızca gerçek atama/güncelleme
     if (!unvan || !isim) continue;
-    // Sadece senior roller (Vali, Kaymakam, Belediye Başkanı, Emniyet, Başsavcı, Rektör,
-    // İl Sağlık/MEB Müdürü) – filterCitizenProtocolMembers zaten filtreler
+    if (/atama|güncelleme|değişiklik|nam|atek/.test(changeType) === false && changeType !== "") {
+      // change_type belirlıysa ama anlamlı değilse atla
+      continue;
+    }
+
+    const key = `${unvan}|||${isim}`;
+    if (seenKeys.has(key)) continue;
+    seenKeys.add(key);
+
+    // protocol_members'dan eşleşen kaydı bul (daha tam bilgi için)
+    const member = memberLookup.get(key);
+    const displayUnvan = member ? String(member.unvan || member.title || unvan).trim() : unvan;
+    const displayIsim = member ? String(member.isim || member.name || isim).trim() : isim;
+
     changes.push({
-      text: `${escapeTelegramHtml(unvan)}: ${escapeTelegramHtml(isim)} atanadı/güncellendi.`,
+      text: `${escapeTelegramHtml(displayUnvan)}: ${escapeTelegramHtml(displayIsim)} atanadı/güncellendi.`,
       sourceUrl: "",
     });
   }
@@ -2292,6 +2394,7 @@ export function buildDailyDigestHtml({
   monitorData = [],
   alerts = [],
   protocolMembers = [],
+  protocolChanges = [],
   aiSummaries = [],
   siteUrl,
 } = {}) {
@@ -2327,7 +2430,9 @@ export function buildDailyDigestHtml({
   ];
 
   // --- Dün Muğla'da: 1–3 doğrulanmış gelişme (son 24–48 saat) ---
-  const dunItems = buildDunMuğlaItems(freshMonitorData, freshAlerts, now);
+  // sharedTitles iki bölümde de aynı haberin tekrarlanmasını engeller
+  const sharedTitles = new Set();
+  const dunItems = buildDunMuğlaItems(freshMonitorData, freshAlerts, now, sharedTitles);
   if (dunItems.length > 0) {
     lines.push(`<b>📰 Dün Muğla'da</b>`);
     for (const item of dunItems) {
@@ -2337,7 +2442,7 @@ export function buildDailyDigestHtml({
   }
 
   // --- Bugün Sokağa Çıkmadan: aktif kesintiler, hava/rüzgar/deniz, yol çalışması/kapanışı, resmi görevler ---
-  const bugunItems = buildBugunSokagaCikamadanItems(freshAlerts, protocolMembers, now);
+  const bugunItems = buildBugunSokagaCikamadanItems(freshAlerts, protocolMembers, protocolChanges, now, sharedTitles);
   if (bugunItems.length > 0) {
     lines.push(`<b>🚰 Bugün Sokağa Çıkmadan</b>`);
     for (const item of bugunItems) {
