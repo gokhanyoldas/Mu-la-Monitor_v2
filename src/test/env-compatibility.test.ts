@@ -23,14 +23,12 @@ describe("Merkezi ENV Yapılandırması (Vite + Vercel + AI Studio)", () => {
     expect(getGeminiApiKey()).toBe("");
   });
 
-  it("VITE_SUPABASE_URL, VITE_SUPABASE_ANON_KEY ve VITE_TOMTOM_API_KEY değerlerini okur", () => {
+  it("VITE_SUPABASE_URL, VITE_SUPABASE_ANON_KEY değerlerini okur (TomTom proxy için)", () => {
     vi.stubEnv("VITE_SUPABASE_URL", "https://example.supabase.co");
     vi.stubEnv("VITE_SUPABASE_ANON_KEY", "anon-key-xyz");
-    vi.stubEnv("VITE_TOMTOM_API_KEY", "tomtom-key-789");
 
     expect(ENV.VITE_SUPABASE_URL).toBe("https://example.supabase.co");
     expect(ENV.VITE_SUPABASE_ANON_KEY).toBe("anon-key-xyz");
-    expect(ENV.VITE_TOMTOM_API_KEY).toBe("tomtom-key-789");
   });
 
   it("VITE_SUPABASE_ANON_KEY || VITE_SUPABASE_PUBLISHABLE_KEY çift anahtar önceliğini otomatik çözer", () => {
@@ -60,14 +58,11 @@ describe("Merkezi ENV Yapılandırması (Vite + Vercel + AI Studio)", () => {
     vi.stubEnv("VITE_SUPABASE_PUBLISHABLE_KEY", "");
     vi.stubEnv("VITE_GEMINI_API_KEY", "");
     vi.stubEnv("GEMINI_API_KEY", "");
-    vi.stubEnv("VITE_TOMTOM_API_KEY", "");
-    vi.stubEnv("TOMTOM_API_KEY", "");
 
     const warnings = validateEnvAndWarn();
-    expect(warnings.length).toBe(2);
+    expect(warnings.length).toBe(1); // yalnızca Supabase eksik
     expect(ENV.VITE_SUPABASE_URL).toBe("");
     expect((ENV as Record<string, unknown>).VITE_GEMINI_API_KEY).toBeUndefined();
-    expect(ENV.VITE_TOMTOM_API_KEY).toBe("");
   });
 
   it("boşlukları temizler ve çalışma zamanı özetini güvenli döndürür", () => {

@@ -16,11 +16,13 @@ Muğla'nın 13 ilçesi için gerçek zamanlı kentsel izleme, çevre/afet sensö
 
 - `VITE_SUPABASE_URL` — Supabase proje URL'si (`https://<project-ref>.supabase.co`)
 - `VITE_SUPABASE_ANON_KEY` (veya `VITE_SUPABASE_PUBLISHABLE_KEY`) — Supabase public anon/publishable key
-- `VITE_TOMTOM_API_KEY` — İsteğe bağlı harita trafik/olay tile anahtarı (yoksa açık harita katmanı kullanılır)
+- `VITE_TOMTOM_API_KEY` — İsteğe bağlı harita trafik/olay tile anahtarı (yoksa açık harita katmanı kullanılır). **Artık istemciye gerekmez; `tomtom-proxy` Edge Function üzerinden sunucu tarafındaki `TOMTOM_API_KEY` secret'ı kullanılır.**
 
 > **Güvenlik Notu:** Gemini anahtarı yalnızca sunucu tarafında (`GEMINI_API_KEY`) tutulur ve asla `VITE_` öneki ile tanımlanmaz; aksi halde istemci JS paketine gömülür.
 
 > **Güvenlik Notu:** `VITE_SUPABASE_URL` ve `VITE_SUPABASE_ANON_KEY` üretim (`vite build`) derlemesinde zorunludur; kaynak kodda hardcoded fallback veya `service_role` anahtarı bulunmaz.
+
+> **Güvenlik Notu (TomTom):** `VITE_TOMTOM_API_KEY` artık istemci tarafında kullanılmamaktadır. TomTom tile istekleri `tomtom-proxy` Supabase Edge Function üzerinden sunucu tarafındaki `TOMTOM_API_KEY` secret'ı ile yapılır. **TomTom Developer panelinde `muglamonitor.vercel.app` (ve Vercel production domain) domain kısıtı zorunludur; bu sınırlama olmadan anahtar diğer siteler tarafından kullanılabilir.**
 
 ---
 
