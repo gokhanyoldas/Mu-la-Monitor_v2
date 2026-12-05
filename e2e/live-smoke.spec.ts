@@ -31,26 +31,6 @@ const STATIC_ENDPOINTS = ['/llms.txt', '/robots.txt', '/sitemap.xml'] as const;
 test.describe.configure({ retries: 2 });
 
 /**
- * Helper: handle auth gate if present.
- * On initial load of `/`, if the "Misafir Olarak Devam Et" (Continue as Guest) button
- * is visible, click it and wait for the dashboard header/tabs to render.
- */
-async function handleAuthGate(page: import('@playwright/test').Page) {
-  const guestButton = page.getByRole('button', { name: 'Misafir Olarak Devam Et' });
-  if (await guestButton.isVisible({ timeout: 3_000 }).catch(() => false)) {
-    await guestButton.click();
-    // Wait for dashboard to render: header with MUĞLA MONİTÖR and tabs nav
-    await expect(page.locator('header')).toBeVisible({ timeout: 10_000 });
-    // Scope text checks to header to avoid strict-mode violations (multiple MUĞLA/MONİTÖR on page)
-    await expect(page.locator('header').getByText('MUĞLA', { exact: true })).toBeVisible();
-    await expect(page.locator('header').getByText('MONİTÖR', { exact: true })).toBeVisible();
-    await expect(page.locator('nav[aria-label="Panel sekmeleri"], nav[aria-label="Dashboard sections"]')).toBeVisible();
-    // Allow any post-auth navigation to settle
-    await page.waitForLoadState('networkidle');
-  }
-}
-
-/**
  * Helper: scroll an element into view if needed (for mobile horizontal scroll nav)
  */
 async function scrollIntoViewIfNeeded(page: import('@playwright/test').Page, locator: import('@playwright/test').Locator) {
@@ -170,7 +150,7 @@ test.describe('Live Smoke Tests', () => {
 
   test('Home page loads with zero JS errors and no 5xx responses', async ({ page }) => {
     await page.goto('/', { waitUntil: 'networkidle' });
-    await handleAuthGate(page);
+
 
     const errors = (page as any).__smokeErrors ?? [];
     const failed = (page as any).__smokeFailedResponses ?? [];
@@ -187,7 +167,7 @@ test.describe('Live Smoke Tests', () => {
 
   test('All 11 main tabs render real content without crashing', async ({ page }) => {
     await page.goto('/', { waitUntil: 'networkidle' });
-    await handleAuthGate(page);
+
 
     for (const tabLabel of MAIN_TABS) {
       await test.step(`Tab: ${tabLabel}`, async () => {
@@ -218,7 +198,7 @@ test.describe('Live Smoke Tests', () => {
 
   test('Ulaşım route planner renders and can run a basic route check', async ({ page }) => {
     await page.goto('/', { waitUntil: 'networkidle' });
-    await handleAuthGate(page);
+
 
     // Click Ulaşım tab using exact Turkish text
     const ulasimTab = page.locator(`nav[aria-label="Panel sekmeleri"] button:has-text("Ulaşım"), nav[aria-label="Dashboard sections"] button:has-text("Ulaşım")`).first();
@@ -293,7 +273,7 @@ test.describe('Live Smoke Tests', () => {
 
   test('Notification Center (Bildirim Merkezi) bell is accessible and opens', async ({ page }) => {
     await page.goto('/', { waitUntil: 'networkidle' });
-    await handleAuthGate(page);
+
 
     // Find the bell button in header - AlertPanel renders a button with aria-label containing "Bildirim merkezi" or "Alert center"
     const bellButton = page.locator('header button[aria-label*="Bildirim merkezi"], header button[aria-label*="Alert center"], header button[aria-label*="Bildirim merkez"]').first();
@@ -316,7 +296,7 @@ test.describe('Live Smoke Tests', () => {
   test('Mobile viewport: all tabs accessible via responsive nav', async ({ page }) => {
     // This runs in the mobile-chrome project (Pixel 5 viewport)
     await page.goto('/', { waitUntil: 'networkidle' });
-    await handleAuthGate(page);
+
 
     // Mobile nav - the nav has aria-label="Panel sekmeleri" (TR) or "Dashboard sections" (EN)
     const nav = page.locator('nav[aria-label="Panel sekmeleri"], nav[aria-label="Dashboard sections"]').first();
@@ -345,7 +325,7 @@ test.describe('Live Smoke Tests', () => {
 
   test('İlçeler dropdown: district navigation works', async ({ page }) => {
     await page.goto('/', { waitUntil: 'networkidle' });
-    await handleAuthGate(page);
+
 
     // Click the district selector trigger button
     const districtTrigger = page.locator('[data-testid="district-selector-trigger"]').first();
@@ -377,7 +357,7 @@ test.describe('Live Smoke Tests', () => {
 test.describe('Accessibility Audits (non-blocking)', () => {
   test('Genel Bakış (main dashboard) — wcag2a + wcag2aa', async ({ page }) => {
     await page.goto('/', { waitUntil: 'networkidle' });
-    await handleAuthGate(page);
+
 
     // Ensure Genel Bakış is active (it's the default)
     await expect(page.locator('header')).toBeVisible();
@@ -393,7 +373,7 @@ test.describe('Accessibility Audits (non-blocking)', () => {
 
   test('Ulaşım tab — wcag2a + wcag2aa', async ({ page }) => {
     await page.goto('/', { waitUntil: 'networkidle' });
-    await handleAuthGate(page);
+
 
     // Click Ulaşım tab
     const ulasimTab = page.locator(`nav[aria-label="Panel sekmeleri"] button:has-text("Ulaşım"), nav[aria-label="Dashboard sections"] button:has-text("Ulaşım")`).first();
