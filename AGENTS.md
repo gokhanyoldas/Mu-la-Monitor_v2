@@ -20,10 +20,11 @@
 `twitter-collect` · `news-scrape` · `job-worker` · `spike-scan` · `executive-report` · `mock-data-injector` · `protocol-scrape` · `data-scrape` · `reference-data` · `city-briefing` · `tourism-data-checker` · `transport-scrape`
 
 ## 🗄️ Önemli Tablolar
-`social_posts` (ilçe/kategori/sentiment/lat/lon) · `alert_events` (uyarılar) · `ai_summaries` (AI raporları, günlük cache) · `live_data_cache` (canlı veri snapshot) · `protocol_members` + `protocol_changes` (protokol izleme) · `district_pulse` (ilçe nabzı view)
+`social_posts` (ilçe/kategori/sentiment/lat/lon) · `alert_events` (uyarılar) · `ai_summaries` (AI raporları, günlük cache) · `live_data_cache` (canlı veri snapshot) · `protocol_members` + `protocol_changes` (protokol izleme) · `district_pulse` (ilçe nabzı view) · `retention_log` (retention temizleme çalıştırma kayıtları)
 
 ## ⏰ pg_cron Jobları
 - `news-scrape` */15dk · `spike-scan` */10dk · `executive-report` 07:00 · `protocol-scrape` 05:17 · `tourism-data-checker` Pzt 06:33
+- `retention-cleanup` 02:00 UTC (günlük): `public.cleanup_retention(60)` — `social_posts`, `alert_events`, `monitor_data` tablolarından 60 günden eski kayıtları siler (Free Tier 500 MB koruma). Retention süresi `p_retention_days` parametresiyle değiştirilebilir (örn. 30). Çalıştım sayımları `public.retention_log` tablosunda tutulur.
 
 ## 📊 Veri Kaynakları (doğrulanmış)
 - **Hava/AQI:** Open-Meteo (canlı, 15dk)
