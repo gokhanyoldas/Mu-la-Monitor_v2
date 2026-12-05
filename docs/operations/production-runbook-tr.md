@@ -77,6 +77,7 @@ Canlı Supabase projesinde release sorumlusu şu kontrolleri yapar:
 5. Secret Store’da server-side secret’ların bulunduğunu doğrula.
 6. RLS ile public read ve protected write davranışını staging/test kullanıcılarıyla doğrula.
 7. Cron/job worker çağrılarında `anon_key` kullanılmadığını doğrula.
+- **Retention:** `public.cleanup_retention(60)` pg_cron job'ı (`retention-cleanup`, günlük 02:00 UTC) `social_posts`, `alert_events`, `monitor_data` tablolarından 60 günden eski kayıtları siler. `service_role`/`security definer` ile çalışır, RLS'i bozmaz. Çalıştım kayıtları `public.retention_log` tablosunda tutulur. Retention süresi `p_retention_days` ile 30 veya 60 gün arasında ayarlanabilir.
 
 Canlı migration veya function deploy işlemi, project ref ve yetkili Supabase CLI oturumu doğrulanmadan çalıştırılmaz.
 

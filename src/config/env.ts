@@ -217,7 +217,7 @@ export function getRuntimeEnvSummary() {
     supabaseUrl: ENV.VITE_SUPABASE_URL,
     hasSupabaseKey: Boolean(ENV.VITE_SUPABASE_ANON_KEY),
     hasGeminiKey: false,
-    hasTomTomKey: Boolean(ENV.VITE_TOMTOM_API_KEY),
+    hasTomTomKey: Boolean(ENV.VITE_APP_URL),
     hasSentryDsn: Boolean(ENV.VITE_SENTRY_DSN),
     isProd: ENV.IS_PROD,
     isDev: ENV.IS_DEV,
@@ -235,11 +235,6 @@ export function validateEnvAndWarn(): string[] {
   if (!ENV.VITE_SUPABASE_URL || !ENV.VITE_SUPABASE_ANON_KEY) {
     warnings.push(
       "[ENV] VITE_SUPABASE_URL veya VITE_SUPABASE_ANON_KEY tanımlı değil — Supabase bağlantısı salt-okunur yerel yedek modda çalışacak."
-    );
-  }
-  if (!ENV.VITE_TOMTOM_API_KEY) {
-    warnings.push(
-      "[ENV] VITE_TOMTOM_API_KEY tanımlı değil — canlı trafik verisi Supabase Edge Function (reference-data) ve ücretsiz harita katmanı üzerinden devam edecek."
     );
   }
 
