@@ -260,6 +260,7 @@ export function buildNewsletterEmailContent({
   monitorData = [],
   alerts = [],
   protocolMembers = [],
+  protocolChanges = [],
   aiSummaries = [],
   subscriberDistricts = [],
   unsubscribeToken = "",
@@ -309,8 +310,10 @@ export function buildNewsletterEmailContent({
   const citizenProtocolMembers = filterCitizenProtocolMembers(protocolMembers);
 
   // Dün · Bugün · Yarın section items
-  const dunItems = buildDunMuğlaItems(freshMonitorData, freshAlerts, now);
-  const bugunItems = buildBugunSokagaCikamadanItems(freshAlerts, protocolMembers, now);
+  // sharedTitles iki bölümde de aynı haberin tekrarlanmasını engeller
+  const sharedTitles = new Set();
+  const dunItems = buildDunMuğlaItems(freshMonitorData, freshAlerts, now, sharedTitles);
+  const bugunItems = buildBugunSokagaCikamadanItems(freshAlerts, protocolMembers, protocolChanges, now, sharedTitles);
   const varinItems = buildYarinVeYaklasanlarItems(freshAlerts, freshMonitorData, now);
 
   const scopeLabel = hasSelectedDistricts
@@ -894,7 +897,7 @@ export async function dispatchDailyNewsletterDigest({
 
     // 3. Güncel bülten verilerini Supabase'den topla (yalnızca son 48 saat)
     const freshnessCutoff = getFreshnessCutoffIso(now);
-    const [monitorRes, alertRes, protocolRes, summaryRes] = await Promise.all([
+    const [monitorRes, alertRes, protocolRes, protocolChangeRes, summaryRes] = await Promise.all([
       selectTable(
         "monitor_data",
         `select=source,district_name,content,sentiment,category,created_at&created_at=gte.${freshnessCutoff}&order=created_at.desc&limit=30`
@@ -906,6 +909,9 @@ export async function dispatchDailyNewsletterDigest({
         data: [],
       })),
       selectTable("protocol_members", "select=*&order=updated_at.desc&limit=500").catch(() => ({
+        data: [],
+      })),
+      selectTable("protocol_changes", "select=*&order=updated_at.desc&limit=50").catch(() => ({
         data: [],
       })),
       selectTable(
@@ -924,6 +930,10 @@ export async function dispatchDailyNewsletterDigest({
       Array.isArray(protocolRes?.data) && protocolRes.data.length > 0
         ? protocolRes.data
         : fallbackProtocolMembers;
+    const protocolChanges =
+      Array.isArray(protocolChangeRes?.data) && protocolChangeRes.data.length > 0
+        ? protocolChangeRes.data
+        : [];
     const aiSummaries =
       Array.isArray(summaryRes?.data) && summaryRes.data.length > 0
         ? summaryRes.data
@@ -966,6 +976,7 @@ export async function dispatchDailyNewsletterDigest({
           monitorData,
           alerts,
           protocolMembers,
+          protocolChanges,
           aiSummaries,
           subscriberDistricts: subscriber.districts,
           unsubscribeToken: subscriber.unsubscribe_token,

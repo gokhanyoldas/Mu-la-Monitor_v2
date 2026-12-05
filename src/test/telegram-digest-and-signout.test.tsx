@@ -135,6 +135,7 @@ describe("Telegram Günlük Bülten API (api/telegram/send-digest.ts)", () => {
       alerts: [{ severity: "high", title: "Bodrum <Su> Kesintisi", body: "Bakım çalışması & hat yenileme." }],
       monitorData: [{ category: "cevre", district_name: "Menteşe", content: "Hava kalitesi 42 AQI" }],
       protocolMembers: [{ isim: "Seddar Yavuz", unvan: "Muğla Valisi" }],
+      protocolChanges: [{ unvan: "Muğla Valisi", isim: "Seddar Yavuz", change_type: "atama", updated_at: "2026-12-04T00:00:00Z" }],
       siteUrl: "https://muglamonitor.example.com",
     });
 
@@ -431,6 +432,10 @@ describe("Telegram Günlük Bülten API (api/telegram/send-digest.ts)", () => {
       protocolMembers: [
         { isim: "Seddar YAVUZ", unvan: "Muğla Valisi", updated_at: "2026-11-30T08:00:00Z" },
         { isim: "Ahmet Aras", unvan: "Muğla Büyükşehir Belediye Başkanı" },
+      ],
+      protocolChanges: [
+        { unvan: "Muğla Valisi", isim: "Seddar YAVUZ", change_type: "atama", updated_at: "2026-11-30T08:00:00Z" },
+        { unvan: "Muğla Büyükşehir Belediye Başkanı", isim: "Ahmet Aras", change_type: "atama", updated_at: "2026-11-30T08:00:00Z" },
       ],
       aiSummaries: [
         {

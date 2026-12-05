@@ -120,7 +120,9 @@ describe("Qodo 2 — Trafik kazası / yol kapanması yoğunluk uyarısı sayılm
           title: "Marmaris yoğunluğu %74",
           body: "Canlı ölçüm: Marmaris yoğunluğu %74 seviyesinde.",
           district: "Marmaris",
+          source: "TomTom",
           created_at: "2026-12-01T05:00:00Z",
+          metadata: { district: "Marmaris", density: 74, verified: true },
         },
       ],
       4

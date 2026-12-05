@@ -146,6 +146,14 @@ describe("Newsletter daily delivery — dark/emerald HTML rendering hygiene & pe
           updated_at: "2026-11-29T10:00:00Z",
         },
       ],
+      protocolChanges: [
+        {
+          unvan: "Muğla Valisi",
+          isim: "Seddar YAVUZ",
+          change_type: "atama",
+          updated_at: "2026-11-30T00:00:00Z",
+        },
+      ],
     });
 
     expect(result.subject).toBe("Muğla Monitör — Günlük Şehir Bülteni");
@@ -539,7 +547,7 @@ describe("Digest quality regression fixes (email, Telegram & autonomous agent)",
         title: "Trafik: Marmaris",
         body: "Marmaris yoğunluğu %74 — TomTom Canlı Akış.",
         source: "Canlı Trafik İzleme",
-        metadata: { district: "Marmaris", density: 74 },
+        metadata: { district: "Marmaris", density: 74, verified: true },
       },
     ];
 
@@ -621,7 +629,7 @@ describe("Digest quality regression fixes (email, Telegram & autonomous agent)",
           title: "Trafik: Marmaris",
           body: "Marmaris yoğunluğu %74 — TomTom Canlı Akış.",
           source: "Canlı Trafik İzleme",
-          metadata: { district: "Marmaris", density: 74 },
+          metadata: { district: "Marmaris", density: 74, verified: true },
         },
         {
           type: "traffic",
@@ -629,7 +637,7 @@ describe("Digest quality regression fixes (email, Telegram & autonomous agent)",
           title: "Trafik anomali: Marmaris",
           body: "Marmaris yoğunluğu %72 (önceki %38) — TomTom Canlı Akış.",
           source: "Canlı Trafik İzleme",
-          metadata: { district: "Marmaris", density: 72, previous_density: 38 },
+          metadata: { district: "Marmaris", density: 72, previous_density: 38, verified: true },
         },
         {
           type: "traffic",
@@ -637,7 +645,7 @@ describe("Digest quality regression fixes (email, Telegram & autonomous agent)",
           title: "Trafik: Bodrum: Bodrum yoğunluğu %68",
           body: "Bodrum yoğunluğu %68 — TomTom Canlı Akış.",
           source: "Canlı Trafik İzleme",
-          metadata: { district: "Bodrum", density: 68 },
+          metadata: { district: "Bodrum", density: 68, verified: true },
         },
       ],
       6

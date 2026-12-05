@@ -230,11 +230,15 @@ describe("Event-driven protocol news (no static roster)", () => {
   });
 
   it("Renders senior protocol change as Turkish news item without 'Protocol change:'", () => {
+    const protocolChanges = [
+      { unvan: "Muğla Valisi", isim: "Ahmet Yılmaz", updated_at: "2026-12-04T05:00:00Z" },
+    ];
     const html = buildDailyDigestHtml({
       now: NOW,
       monitorData: [],
       alerts: [],
       protocolMembers: protocolMembersWithSeniorChange,
+      protocolChanges,
       aiSummaries: [],
     });
     // Should render as a citizen-relevant news item in Bugün Sokağa Çıkmadan

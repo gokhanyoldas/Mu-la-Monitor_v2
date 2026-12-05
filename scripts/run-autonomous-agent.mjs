@@ -3481,6 +3481,7 @@ export function buildAgentTelegramDigestHtml({
   monitorData = [],
   alerts = [],
   protocolMembers = [],
+  protocolChanges = [],
   aiSummaries = [],
   siteUrl,
 } = {}) {
@@ -3489,6 +3490,7 @@ export function buildAgentTelegramDigestHtml({
     monitorData,
     alerts,
     protocolMembers,
+    protocolChanges,
     aiSummaries,
     siteUrl,
   });
@@ -3735,6 +3737,7 @@ export function buildAgentNewsletterEmailHtml({
   monitorData = [],
   alerts = [],
   protocolMembers = [],
+  protocolChanges = [],
   aiSummaries = [],
   subscriberDistricts = [],
   unsubscribeToken = "",
@@ -3745,6 +3748,7 @@ export function buildAgentNewsletterEmailHtml({
     monitorData,
     alerts,
     protocolMembers,
+    protocolChanges,
     aiSummaries,
     subscriberDistricts,
     unsubscribeToken,

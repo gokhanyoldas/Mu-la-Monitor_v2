@@ -146,6 +146,9 @@ describe("Yüksek güven bülteni — güncel Vali Seddar Yavuz", () => {
   });
 
   it("Senior protokol değişikliği Bugün Sokağa Çıkmadan'da vatanca-dostu olarak görünür", () => {
+    const protocolChanges = [
+      { unvan: "Muğla Valisi", isim: "Seddar Yavuz", change_type: "atama", updated_at: "2026-12-01T05:00:00Z" },
+    ];
     const html = buildDailyDigestHtml({
       dateHeader: "1 Aralık 2026 Salı",
       now: NOW,
@@ -154,6 +157,7 @@ describe("Yüksek güven bülteni — güncel Vali Seddar Yavuz", () => {
       protocolMembers: [
         { isim: "Seddar Yavuz", unvan: "Muğla Valisi", status: "active", updated_at: "2026-12-01T05:00:00Z" },
       ],
+      protocolChanges,
       aiSummaries: [],
     });
 
