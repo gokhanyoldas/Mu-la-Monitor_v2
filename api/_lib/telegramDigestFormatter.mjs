@@ -456,6 +456,38 @@ export function formatTurkishDateHeader(now = new Date()) {
   }
 }
 
+const TURKISH_MONTHS = new Map([
+  ["ocak", 0],
+  ["şubat", 1],
+  ["mart", 2],
+  ["nisan", 3],
+  ["mayıs", 4],
+  ["haziran", 5],
+  ["temmuz", 6],
+  ["ağustos", 7],
+  ["eylül", 8],
+  ["ekim", 9],
+  ["kasım", 10],
+  ["aralık", 11],
+]);
+
+/**
+ * `formatTurkishDateHeader` ile üretilen "28 Kasım 2026 Cumartesi" biçimindeki
+ * tarih başlığını geri Date nesnesine çevirir. `buildDailyDigestHtml` içinde
+ * `now` açıkça verilmediğinde referans zaman olarak kullanılır.
+ */
+export function parseTurkishDateHeader(dateHeader) {
+  if (typeof dateHeader !== "string") return null;
+  const match = dateHeader.match(/^(\d{1,2})\s+([A-Za-zÇçĞğİıÖöŞşÜü]+)\s+(\d{4})\b/);
+  if (!match) return null;
+  const day = Number.parseInt(match[1], 10);
+  const monthName = match[2].toLocaleLowerCase("tr-TR");
+  const year = Number.parseInt(match[3], 10);
+  const month = TURKISH_MONTHS.get(monthName);
+  if (month === undefined || !Number.isFinite(day) || !Number.isFinite(year)) return null;
+  return new Date(Date.UTC(year, month, day));
+}
+
 /**
  * Ham metindeki HTML varlıklarını (`&nbsp;`, `&amp;`, `&quot;`, `&#39;`, `&#x27;` ...)
  * kaçışlamadan ÖNCE temiz karakterlere/boşluklara çözer. Böylece Telegram/E-Posta
@@ -2390,7 +2422,7 @@ export function buildYarinVeYaklasanlarItems(alerts, monitorData, now) {
 
 export function buildDailyDigestHtml({
   dateHeader,
-  now = new Date(),
+  now = null,
   monitorData = [],
   alerts = [],
   protocolMembers = [],
@@ -2398,10 +2430,11 @@ export function buildDailyDigestHtml({
   aiSummaries = [],
   siteUrl,
 } = {}) {
+  const resolvedNow = now ?? parseTurkishDateHeader(dateHeader) ?? new Date();
   const resolvedDateHeader =
     typeof dateHeader === "string" && dateHeader.trim()
       ? dateHeader.trim()
-      : formatTurkishDateHeader(now);
+      : formatTurkishDateHeader(resolvedNow);
   const safeSiteUrl = sanitizePublicSiteUrl(siteUrl);
 
   // Veri tazeliği: yalnızca son 48 saat içindeki kayıtlar bültene girer.
@@ -2418,10 +2451,10 @@ export function buildDailyDigestHtml({
       "created_at",
       "timestamp",
     ],
-    now
+    resolvedNow
   );
-  const freshMonitorData = filterRowsByFreshness(monitorData, ["created_at", "updated_at"], now);
-  const freshAiSummaries = filterRowsByFreshness(aiSummaries, ["generated_at", "created_at", "date"], now);
+  const freshMonitorData = filterRowsByFreshness(monitorData, ["created_at", "updated_at"], resolvedNow);
+  const freshAiSummaries = filterRowsByFreshness(aiSummaries, ["generated_at", "created_at", "date"], resolvedNow);
 
   const lines = [
     `<b>📍 MUĞLA MONİTÖR</b>`,
@@ -2432,7 +2465,7 @@ export function buildDailyDigestHtml({
   // --- Dün Muğla'da: 1–3 doğrulanmış gelişme (son 24–48 saat) ---
   // sharedTitles iki bölümde de aynı haberin tekrarlanmasını engeller
   const sharedTitles = new Set();
-  const dunItems = buildDunMuğlaItems(freshMonitorData, freshAlerts, now, sharedTitles);
+  const dunItems = buildDunMuğlaItems(freshMonitorData, freshAlerts, resolvedNow, sharedTitles);
   if (dunItems.length > 0) {
     lines.push(`<b>📰 Dün Muğla'da</b>`);
     for (const item of dunItems) {
@@ -2442,7 +2475,7 @@ export function buildDailyDigestHtml({
   }
 
   // --- Bugün Sokağa Çıkmadan: aktif kesintiler, hava/rüzgar/deniz, yol çalışması/kapanışı, resmi görevler ---
-  const bugunItems = buildBugunSokagaCikamadanItems(freshAlerts, protocolMembers, protocolChanges, now, sharedTitles);
+  const bugunItems = buildBugunSokagaCikamadanItems(freshAlerts, protocolMembers, protocolChanges, resolvedNow, sharedTitles);
   if (bugunItems.length > 0) {
     lines.push(`<b>🚰 Bugün Sokağa Çıkmadan</b>`);
     for (const item of bugunItems) {
@@ -2452,7 +2485,7 @@ export function buildDailyDigestHtml({
   }
 
   // --- Yarın ve Yaklaşanlar: yarının hava/fırtına uyarısı, planlı kesinti, yol çalışması, yaklaşan etkinlikler ---
-  const varinItems = buildYarinVeYaklasanlarItems(freshAlerts, freshMonitorData, now);
+  const varinItems = buildYarinVeYaklasanlarItems(freshAlerts, freshMonitorData, resolvedNow);
   if (varinItems.length > 0) {
     lines.push(`<b>🔮 Yarın ve Yaklaşanlar</b>`);
     for (const item of varinItems) {

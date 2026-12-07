@@ -173,11 +173,14 @@ export function createSupabaseRestClient({
         err.status = res.status;
         throw err;
       }
-      const countHeader = res.headers.get("content-range");
+      const countHeader = res.headers?.get("content-range");
       let count = null;
       if (countHeader) {
         const m = countHeader.match(/\/(\d+)$/);
         if (m) count = Number(m[1]);
+      }
+      if (count === null && res.ok) {
+        count = Array.isArray(rows) ? rows.length : 0;
       }
       return { error: null, count, data: await res.json().catch(() => null) };
     },
