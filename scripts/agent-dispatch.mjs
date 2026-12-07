@@ -11,7 +11,7 @@ import {
   TELEGRAM_DIGEST_CACHE_KEY,
 } from "./agent-format.mjs";
 
-import { getFreshnessCutoffIso, getIstanbulDateKey } from "../api/_lib/telegramDigestFormatter.mjs";
+import { getFreshnessCutoffIso, getIstanbulDateKey, countVerifiedDigestItemsTelegram } from "../api/_lib/telegramDigestFormatter.mjs";
 import { dispatchDailyNewsletterDigest } from "../api/_lib/newsletterMailer.mjs";
 
 // ──────────────────────────────────────────────────────────────────────────────
@@ -128,6 +128,22 @@ export async function sendDailyTelegramDigestFromAgent({
       aiSummaries,
       siteUrl: resolvedSiteUrl,
     });
+
+    // QUALITY GATE: Telegram bülteni için doğrulanmış öğe sayısını kontrol et (taste.md §3)
+    const verifiedItemCount = countVerifiedDigestItemsTelegram(htmlText);
+    if (verifiedItemCount < 2) {
+      const warnMsg = `Quality gate failed: only ${verifiedItemCount} verified item(s) in Telegram digest; aborting dispatch.`;
+      recordWarning("Telegram günlük bülten quality gate", warnMsg);
+      console.log(`[1. Ajan] ${warnMsg}`);
+      return {
+        attempted: true,
+        sent: false,
+        skipped: true,
+        reason: "quality_gate_failed",
+        date: todayKey,
+        verifiedItems: verifiedItemCount,
+      };
+    }
 
     const endpoint = `https://api.telegram.org/bot${encodeURIComponent(botToken)}/sendMessage`;
     const response = await fetchImpl(endpoint, {

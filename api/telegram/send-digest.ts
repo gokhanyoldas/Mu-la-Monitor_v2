@@ -13,6 +13,7 @@ import {
   formatTurkishDateHeader,
   getFreshnessCutoffIso,
   getIstanbulDateKey,
+  countVerifiedDigestItemsTelegram,
   type AiSummaryRow,
   type AlertEventRow,
   type MonitorDataRow,
@@ -56,6 +57,7 @@ export interface TelegramDigestResult {
     aiSummaries: number;
   };
   error?: string;
+  verifiedItems?: number;
 }
 
 const TELEGRAM_DEDUP_CACHE_KEY = "telegram_digest_last_sent";
@@ -310,6 +312,21 @@ export async function sendDailyTelegramDigest(options?: {
     aiSummaries,
     siteUrl: resolvedSiteUrl,
   });
+
+  // QUALITY GATE: Telegram bülteni için doğrulanmış öğe sayısını kontrol et (taste.md §3)
+  const verifiedItemCount = countVerifiedDigestItemsTelegram(htmlMessage);
+  if (verifiedItemCount < 2) {
+    console.log(
+      `[Telegram] Quality gate failed: only ${verifiedItemCount} verified item(s) in digest; aborting dispatch.`
+    );
+    return {
+      ok: true,
+      skipped: true,
+      reason: "quality_gate_failed",
+      date: todayKey,
+      verifiedItems: verifiedItemCount,
+    };
+  }
 
   const telegramEndpoint = `https://api.telegram.org/bot${encodeURIComponent(botToken)}/sendMessage`;
   const telegramRes = await fetchImpl(telegramEndpoint, {
