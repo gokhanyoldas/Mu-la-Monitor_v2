@@ -2,6 +2,7 @@ import { useEffect } from "react";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { BrowserRouter, Routes, Route } from "react-router-dom";
 import { lazy, Suspense } from "react";
+import type { Session } from "@supabase/supabase-js";
 
 const Index          = lazy(() => import("./pages/Index"));
 const SocialIntel    = lazy(() => import("./pages/SocialIntel"));
@@ -32,7 +33,14 @@ import { NewsletterActionBanner } from "@/components/dashboard/NewsletterActionB
 import { useSupabaseRealtimeSync } from "@/hooks/useSupabaseRealtimeSync";
 
 function AppContent() {
-  const { hasDashboardAccess, isLoading, enterAsGuest, applySession } = useAuth();
+  const {
+    hasDashboardAccess,
+    isLoading,
+    enterAsGuest,
+    applySession,
+    showAuthPage,
+    closeLogin,
+  } = useAuth();
   useSupabaseRealtimeSync(hasDashboardAccess);
 
   useEffect(() => {
@@ -41,12 +49,28 @@ function AppContent() {
     return () => { intelligenceHub.stop(); };
   }, [hasDashboardAccess]);
 
+  const handleAuthenticated = (nextSession: Session | null) => {
+    applySession(nextSession);
+    closeLogin();
+  };
+
+  const handleEnterAsGuest = () => {
+    enterAsGuest();
+    closeLogin();
+  };
+
   if (isLoading) {
     return <PageLoader />;
   }
 
+  if (showAuthPage) {
+    return (
+      <AuthPage onAuth={handleEnterAsGuest} onAuthenticated={handleAuthenticated} />
+    );
+  }
+
   if (!hasDashboardAccess) {
-    return <AuthPage onAuth={enterAsGuest} onAuthenticated={applySession} />;
+    return <AuthPage onAuth={handleEnterAsGuest} onAuthenticated={handleAuthenticated} />;
   }
 
   return (

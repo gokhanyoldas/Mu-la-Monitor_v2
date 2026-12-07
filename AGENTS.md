@@ -20,10 +20,11 @@
 `twitter-collect` · `news-scrape` · `job-worker` · `spike-scan` · `executive-report` · `mock-data-injector` · `protocol-scrape` · `data-scrape` · `reference-data` · `city-briefing` · `tourism-data-checker` · `transport-scrape`
 
 ## 🗄️ Önemli Tablolar
-`social_posts` (ilçe/kategori/sentiment/lat/lon) · `alert_events` (uyarılar) · `ai_summaries` (AI raporları, günlük cache) · `live_data_cache` (canlı veri snapshot) · `protocol_members` + `protocol_changes` (protokol izleme) · `district_pulse` (ilçe nabzı view)
+`social_posts` (ilçe/kategori/sentiment/lat/lon) · `alert_events` (uyarılar) · `ai_summaries` (AI raporları, günlük cache) · `live_data_cache` (canlı veri snapshot) · `protocol_members` + `protocol_changes` (protokol izleme) · `district_pulse` (ilçe nabzı view) · `retention_log` (retention temizleme çalıştırma kayıtları)
 
 ## ⏰ pg_cron Jobları
 - `news-scrape` */15dk · `spike-scan` */10dk · `executive-report` 07:00 · `protocol-scrape` 05:17 · `tourism-data-checker` Pzt 06:33
+- `retention-cleanup` 02:00 UTC (günlük): `public.cleanup_retention(60)` — `social_posts`, `alert_events`, `monitor_data` tablolarından 60 günden eski kayıtları siler (Free Tier 500 MB koruma). Retention süresi `p_retention_days` parametresiyle değiştirilebilir (örn. 30). Çalıştım sayımları `public.retention_log` tablosunda tutulur.
 
 ## 📊 Veri Kaynakları (doğrulanmış)
 - **Hava/AQI:** Open-Meteo (canlı, 15dk)
@@ -67,7 +68,9 @@ Vercel (kalıcı): claim linki ile `*.vercel.app` adresi alınabilir
 
 ## 🚦 Canlı Trafik (TomTom)
 - `reference-data` → `fetchTrafficDensity`, TomTom Flow Segment API ile **gerçek zamanlı** ilçe yoğunlukları üretir (segment 30 sn tazeleme, edge cache TTL 5 dk)
-- `TOMTOM_API_KEY` secret'ı gerekli (edge function'da `Deno.env.get("TOMTOM_API_KEY")`); API key son kullanıcıya sızmaz
+- `TOMTOM_API_KEY` secret'ı gerekli (Vercel Serverless Function `process.env.TOMTOM_API_KEY`); API key son kullanıcıya sızmaz
+- Harita tile istekleri (`TrafficDensityMap`, `TransportSection`) `tomtom-proxy` Vercel Serverless Function (`/api/tomtom-proxy`) üzerinden sunucu tarafındaki `TOMTOM_API_KEY` ile yapılır; `VITE_TOMTOM_API_KEY` istemci bundle'ına **sızmaz**
+- **TomTom Developer panelinde `muglamonitor.vercel.app` (ve Vercel production domain) domain kısıtı zorunludur.**
 - `TRAFFIC_POINTS` = **Muğla'nın 13 ilçesi** (Bodrum, Datça, Marmaris, Fethiye, Milas, Menteşe, Dalaman, Ortaca, Köyceğiz, Yatağan, Ula, Seydikemer, Kavaklıdere); yoğunluk = 1 − currentSpeed/freeFlowSpeed
 - **Otomatik güncelleme:** pg_cron job `refresh-traffic-live` her 5 dk `reference-data` traffic_density'yi çağırır → `live_data_cache` arka planda tazelenir, frontend Realtime/poll ile güncel veriyi alır
 - Frontend `TrafficDensityMap.tsx` backend'in `hotspots` alanını okur (`zones` eski şema), hover'da anlık hız + veri güvenirliği (%) gösterir; kartlar: Ort. Yoğunluk / En Yoğun Bölge / Kritik Bölge

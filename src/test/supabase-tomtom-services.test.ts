@@ -64,26 +64,27 @@ describe("TomTom Harita & Canlı Trafik Servisi", () => {
     vi.unstubAllEnvs();
   });
 
-  it("VITE_TOMTOM_API_KEY varlığını doğru algılar", () => {
-    vi.stubEnv("VITE_TOMTOM_API_KEY", "");
+  it("VITE_APP_URL varlığını doğru algılar (proxy üzerinden TomTom)", () => {
+    vi.stubEnv("VITE_APP_URL", "");
     expect(isTomTomConfigured()).toBe(false);
 
-    vi.stubEnv("VITE_TOMTOM_API_KEY", "tt-test-key");
+    vi.stubEnv("VITE_APP_URL", "https://muglamonitor.vercel.app");
     expect(isTomTomConfigured()).toBe(true);
   });
 
-  it("TomTom Flow, Incidents ve Night tile URL şablonlarını doğru üretir", () => {
-    const urls = buildTomTomLayerUrls("demo-key-123");
+  it("TomTom proxy tile URL şablonlarını doğru üretir (istemciye key sızmaz)", () => {
+    vi.stubEnv("VITE_APP_URL", "https://muglamonitor.vercel.app");
+    const urls = buildTomTomLayerUrls();
 
     expect(urls.trafficFlow).toBe(
-      "https://api.tomtom.com/traffic/map/4/tile/flow/relative/{z}/{x}/{y}.png?key=demo-key-123&tileSize=256"
+      "/api/tomtom-proxy?layer=traffic-flow&z=0&x=0&y=0"
     );
     expect(urls.trafficIncidents).toBe(
-      "https://api.tomtom.com/traffic/map/4/tile/incidents/s3/{z}/{x}/{y}.png?key=demo-key-123&tileSize=256"
+      "/api/tomtom-proxy?layer=traffic-incidents&z=0&x=0&y=0"
     );
     expect(urls.tomtomNight).toBe(
-      "https://api.tomtom.com/map/1/tile/basic/night/{z}/{x}/{y}.png?key=demo-key-123&tileSize=256"
+      "/api/tomtom-proxy?layer=basic-night&z=0&x=0&y=0"
     );
-    expect(TOMTOM_MISSING_KEY_MESSAGE).toContain("VITE_TOMTOM_API_KEY");
+    expect(TOMTOM_MISSING_KEY_MESSAGE).not.toContain("VITE_TOMTOM_API_KEY");
   });
 });

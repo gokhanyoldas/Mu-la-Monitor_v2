@@ -27,7 +27,7 @@ export function formatUserShortLabel(user: AuthUser): string {
 }
 
 export const AccountMenu = () => {
-  const { user, isAuthenticated, signOut } = useAuth();
+  const { user, isAuthenticated, signOut, openLogin } = useAuth();
   const { lang } = useTranslation();
   const { toast } = useToast();
   const isEn = lang === "en";
@@ -61,8 +61,21 @@ export const AccountMenu = () => {
     };
   }, []);
 
+  // Misafir (giriş yapmamış) kullanıcı için sağ üstte "Giriş Yap" butonu
   if (!isAuthenticated || !user) {
-    return null;
+    return (
+      <button
+        type="button"
+        data-testid="header-login-btn"
+        onClick={() => openLogin()}
+        aria-label={isEn ? "Log in" : "Giriş Yap"}
+        title={isEn ? "Log in" : "Giriş Yap"}
+        className="inline-flex items-center gap-1 px-2 py-1.5 rounded-md border border-border/50 bg-muted/15 hover:bg-primary/15 hover:border-primary/40 hover:text-primary text-[10px] font-mono text-foreground/85 transition-colors whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+      >
+        <Mail size={11} aria-hidden="true" />
+        <span>{isEn ? "Log in" : "Giriş Yap"}</span>
+      </button>
+    );
   }
 
   const displayLabel = formatUserShortLabel(user);

@@ -20,6 +20,9 @@ interface AuthContextType {
   signOut: () => Promise<void>;
   enterAsGuest: () => void;
   applySession: (nextSession: Session | null) => void;
+  showAuthPage: boolean;
+  openLogin: () => void;
+  closeLogin: () => void;
 }
 
 const AuthContext = createContext<AuthContextType>({
@@ -38,6 +41,9 @@ const AuthContext = createContext<AuthContextType>({
   signOut: async () => {},
   enterAsGuest: () => {},
   applySession: () => {},
+  showAuthPage: false,
+  openLogin: () => {},
+  closeLogin: () => {},
 });
 
 import { safeStorage } from "@/lib/safe-storage";
@@ -59,8 +65,13 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
   const [session, setSession] = useState<Session | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [isGuest, setIsGuest] = useState(() => {
-    return safeStorage.getItem("mugla-guest") === "true";
+    // Varsayılan açılış misafir (salt-okunur). "mugla-guest" açıkça "false"
+    // olarak işaretlenmedikçe misafir modunda açılır (ilk ziyaret, çıkış sonrası vb.).
+    const stored = safeStorage.getItem("mugla-guest");
+    return stored !== "false";
   });
+
+  const [showAuthPage, setShowAuthPage] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -124,15 +135,19 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
     }
     setUser(null);
     setSession(null);
-    setIsGuest(false);
+    // Çıkış sonrası varsayılan misafir görünümüne dön (login wall gösterme)
+    setIsGuest(true);
     setIsLoading(false);
-    safeStorage.removeItem("mugla-guest");
+    safeStorage.setItem("mugla-guest", "true");
   };
 
   const enterAsGuest = () => {
     setIsGuest(true);
     safeStorage.setItem("mugla-guest", "true");
   };
+
+  const openLogin = () => setShowAuthPage(true);
+  const closeLogin = () => setShowAuthPage(false);
 
   // Misafir modu (mugla-guest) ASLA isAuthenticated = true vermez; yalnızca salt-okunur erişim sağlar.
   const isAuthenticated = Boolean(user && session);
@@ -162,6 +177,9 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
         signOut,
         enterAsGuest,
         applySession,
+        showAuthPage,
+        openLogin,
+        closeLogin,
       }}
     >
       {children}
