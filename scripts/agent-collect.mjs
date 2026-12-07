@@ -148,18 +148,23 @@ export function createSupabaseRestClient({
       );
       if (!res.ok) {
         const errMsg = await parseErrorBody(res);
-        const err = new Error(`Supabase SELECT ${table} hatası: ${errMsg}`);
-        err.status = res.status;
-        throw err;
+        return { data: null, error: { status: res.status, message: errMsg } };
       }
-      return res.json();
+      const data = await res.json();
+      return { data: Array.isArray(data) ? data : [], error: null };
     },
 
     async insert(table, rows, opts = {}) {
+      if (!Array.isArray(rows) || rows.length === 0) {
+        return { error: null, count: 0 };
+      }
       const url = `${baseRestUrl}/${encodeURIComponent(table)}`;
+      const prefer = opts.ignoreDuplicates
+        ? "resolution=ignore-duplicates,return=minimal"
+        : "return=minimal";
       const headers = {
         ...baseHeaders,
-        Prefer: opts.ignoreDuplicates ? "resolution=merge-duplicates,return=minimal" : "return=representation",
+        Prefer: prefer,
       };
       const res = await fetchWithRetry(
         fetchImpl,
@@ -169,20 +174,9 @@ export function createSupabaseRestClient({
       );
       if (!res.ok) {
         const errMsg = await parseErrorBody(res);
-        const err = new Error(`Supabase INSERT ${table} hatası: ${errMsg}`);
-        err.status = res.status;
-        throw err;
+        return { error: { status: res.status, message: errMsg }, count: 0 };
       }
-      const countHeader = res.headers?.get("content-range");
-      let count = null;
-      if (countHeader) {
-        const m = countHeader.match(/\/(\d+)$/);
-        if (m) count = Number(m[1]);
-      }
-      if (count === null && res.ok) {
-        count = Array.isArray(rows) ? rows.length : 0;
-      }
-      return { error: null, count, data: await res.json().catch(() => null) };
+      return { error: null, count: rows.length, data: null };
     },
 
     async upsert(table, rows, opts = {}) {
@@ -200,11 +194,9 @@ export function createSupabaseRestClient({
       );
       if (!res.ok) {
         const errMsg = await parseErrorBody(res);
-        const err = new Error(`Supabase UPSERT ${table} hatası: ${errMsg}`);
-        err.status = res.status;
-        throw err;
+        return { error: { status: res.status, message: errMsg } };
       }
-      return { error: null, data: await res.json().catch(() => null) };
+      return { error: null, data: null };
     },
   };
 }
