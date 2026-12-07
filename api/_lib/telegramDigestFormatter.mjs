@@ -324,6 +324,10 @@ const TELEMETRY_LABEL_RULES = [
     "",
   ],
   [/\bolumlu\s+\d+\s*\/\s*olumsuz\s+\d+\s*\/\s*n[oö]tr\s+\d+\b/gi, ""],
+   // taste.md §1.1: Yasaklı telemetri kalıpları - tamamen silinmeli
+   [/\bprotocol\s+change:?/gi, ""],
+   [/\bprotokol\s+değişikliği\b/gi, ""],
+   [/\bDEMO\b/gi, ""],
 ];
 
 // Vatandaşa ASLA gösterilmemesi gereken dahili tarayıcı (spike-scanner) telemetri uyarıları.
@@ -2319,6 +2323,8 @@ export function buildBugunSokagaCikamadanItems(alerts, protocolMembers = [], pro
 
   // 3) FALLBACK: Eğer alert_events boşsa (veya hiç öğe yoksa), taze ai_summaries ve RSS başlıklarını kullan
   // Bu, Gemini 429/rate-limit durumunda boş/tek-satır bülten önler (taste.md §4).
+  // Fallback öğeleri "Bugün" bölümüne düştüğü için seenTitles deduplikasyonunu ATLAYIZ;
+  // seenTitles sadece "Dün" ve "Bugün" ikisinde de alert varsa tekrarlama önlemek içindir.
   if (items.length === 0) {
     // 3a) ai_summaries'ten günlük/executive özeti çıkar -> maddelere böl
     const primarySummary = selectPrimaryAiSummary(aiSummaries);
@@ -2331,11 +2337,8 @@ export function buildBugunSokagaCikamadanItems(alerts, protocolMembers = [], pro
           // Başlık satırlarını (kalın) ve madde satırlarını (bullet) işle
           const cleanLine = line.replace(/^<b>(.+)<\/b>$/, "$1").replace(/^•\s*/, "").trim();
           if (cleanLine && cleanLine.length >= 15) {
-            const key = makeDedupKey(cleanLine, "");
-            if (!seenTitles.has(key)) {
-              seenTitles.add(key);
-              items.push({ text: cleanLine, sourceUrl: "" });
-            }
+            // Fallback: seenTitles kontrolü YOK - "Bugün" bölümüne düştüğü için
+            items.push({ text: cleanLine, sourceUrl: "" });
           }
         }
       }
@@ -2358,9 +2361,7 @@ export function buildBugunSokagaCikamadanItems(alerts, protocolMembers = [], pro
         const district = typeof row?.district_name === "string" && row.district_name.trim()
           ? row.district_name.trim()
           : "";
-        const key = makeDedupKey(content, district);
-        if (seenTitles.has(key)) continue;
-        seenTitles.add(key);
+        // Fallback: seenTitles kontrolü YOK - "Bugün" bölümüne düştüğü için
         const districtTag = district ? ` [${escapeTelegramHtml(district)}]` : "";
         items.push({ text: `${escapeTelegramHtml(content)}${districtTag}`, sourceUrl: "" });
       }

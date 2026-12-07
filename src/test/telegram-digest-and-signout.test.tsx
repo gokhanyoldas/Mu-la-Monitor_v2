@@ -469,10 +469,61 @@ describe("Otonom Ajan Telegram Bülten Entegrasyonu (scripts/run-autonomous-agen
   it("Telegram API hata verdiğinde ajanı çökertmez, token sızdırmadan uyarı kaydeder", async () => {
     const warnings: { step: string; detail: string }[] = [];
     const secretToken = "99999:SUPER_SECRET_BOT_TOKEN";
+    const testDate = new Date("2026-11-28T07:00:00Z");
+    const testDateISO = testDate.toISOString();
 
     const mockSupabase = {
       select: vi.fn(async (table: string) => {
         if (table === "live_data_cache") return { data: [] };
+        if (table === "monitor_data") {
+          return {
+            data: [
+              {
+                source: "news-scrape",
+                district_name: "Bodrum",
+                content: "Bodrum'da akşam saatlerinde kuvvetli rüzgar ve fırtına bekleniyor, deniz seferleri etkilenebilir.",
+                category: "cevre",
+                sentiment: "neutral",
+                created_at: testDateISO,
+              },
+              {
+                source: "executive-report",
+                district_name: "Marmaris",
+                content: "Marmaris İçmeler kavşağında asfalt yenileme çalışması gün boyu sürecek, tek akışlı trafik.",
+                category: "ulasim",
+                sentiment: "neutral",
+                created_at: testDateISO,
+              },
+            ],
+          };
+        }
+        if (table === "alert_events") {
+          return {
+            data: [
+              {
+                title: "Bodrum kıyılarında kuvvetli fırtına uyarısı",
+                description: "Meteoroloji akşam saatlerinde kuvvetli rüzgar ve fırtına bekliyor, deniz seferleri etkilenebilir.",
+                severity: "high",
+                district_name: "Bodrum",
+                source: "MGM",
+                metadata: { source_url: "https://mgm.gov.tr/bodrum-firtina", source_name: "MGM" },
+                published_at: testDateISO,
+              },
+            ],
+          };
+        }
+        if (table === "ai_summaries") {
+          return {
+            data: [
+              {
+                type: "daily",
+                summary: "## Günlük Özet\n\n### Genel\n- **Bodrum** kıyılarında kuvvetli fırtına uyarısı etkili.\n- Marmaris İçmeler kavşağında asfalt yenileme çalışması devam ediyor.",
+                generated_at: testDateISO,
+              },
+            ],
+          };
+        }
+        if (table === "protocol_members") return { data: [] };
         return { data: [] };
       }),
       upsert: vi.fn(async () => ({ error: null })),
@@ -483,8 +534,43 @@ describe("Otonom Ajan Telegram Bülten Entegrasyonu (scripts/run-autonomous-agen
     ) as unknown as typeof fetch;
 
     const htmlPreview = buildAgentTelegramDigestHtml({
-      now: new Date("2026-11-28T07:00:00Z"),
-      aiSummaries: [{ summary: "Muğla özeti hazır." }],
+      now: testDate,
+      monitorData: [
+        {
+          source: "news-scrape",
+          district_name: "Bodrum",
+          content: "Bodrum'da akşam saatlerinde kuvvetli rüzgar ve fırtına bekleniyor, deniz seferleri etkilenebilir.",
+          category: "cevre",
+          sentiment: "neutral",
+          created_at: testDateISO,
+        },
+        {
+          source: "executive-report",
+          district_name: "Marmaris",
+          content: "Marmaris İçmeler kavşağında asfalt yenileme çalışması gün boyu sürecek, tek akışlı trafik.",
+          category: "ulasim",
+          sentiment: "neutral",
+          created_at: testDateISO,
+        },
+      ],
+      alerts: [
+        {
+          title: "Bodrum kıyılarında kuvvetli fırtına uyarısı",
+          description: "Meteoroloji akşam saatlerinde kuvvetli rüzgar ve fırtına bekliyor, deniz seferleri etkilenebilir.",
+          severity: "high",
+          district_name: "Bodrum",
+          source: "MGM",
+          metadata: { source_url: "https://mgm.gov.tr/bodrum-firtina", source_name: "MGM" },
+          published_at: testDateISO,
+        },
+      ],
+      aiSummaries: [
+        {
+          type: "daily",
+          summary: "## Günlük Özet\n\n### Genel\n- **Bodrum** kıyılarında kuvvetli fırtına uyarısı etkili.\n- Marmaris İçmeler kavşağında asfalt yenileme çalışması devam ediyor.",
+          generated_at: testDateISO,
+        },
+      ],
     });
     expect(htmlPreview).toContain("MUĞLA MONİTÖR");
 
@@ -495,7 +581,7 @@ describe("Otonom Ajan Telegram Bülten Entegrasyonu (scripts/run-autonomous-agen
         TELEGRAM_CHAT_ID: "@muglamonitor",
       },
       fetchImpl: failingFetch,
-      now: new Date("2026-11-28T07:00:00Z"),
+      now: testDate,
       recordWarning: (step: string, detail: string) => warnings.push({ step, detail }),
     });
 

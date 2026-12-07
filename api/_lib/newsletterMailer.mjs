@@ -255,7 +255,7 @@ function buildYarinVeYaklasanlarEmailHtml(items) {
  * Quality gate için kullanılır (taste.md §3).
  * Kriter: öğe metni ≥15 karakter VE (sourceUrl varsa geçerli http/https) VE yasaklı telemetri kalıbı YOK.
  */
-function countVerifiedDigestItems(emailContent) {
+export function countVerifiedDigestItems(emailContent) {
   const bannedPatterns = [
     /ortalama duygu/i,
     /baseline\s*~?\s*[\d.,]+\s*\/?\s*(?:sa|saat)/i,

@@ -73,6 +73,36 @@ const freshAlerts = [
   },
 ];
 
+// Test data with tomorrow's items for "Yarın ve Yaklaşanlar" section
+const tomorrow = new Date(NOW);
+tomorrow.setDate(tomorrow.getDate() + 1);
+tomorrow.setHours(10, 0, 0, 0);
+
+const freshMonitorDataWithTomorrow = [
+  ...freshMonitorData,
+  {
+    source: "news-scrape",
+    district_name: "Fethiye",
+    content: "Yarın Fethiye'de planlı su kesintisi yapılacak.",
+    category: "cevre",
+    sentiment: "neutral",
+    created_at: tomorrow.toISOString(),
+  },
+];
+
+const freshAlertsWithTomorrow = [
+  ...freshAlerts,
+  {
+    title: "Yarın Marmaris'te fırtına uyarısı",
+    description: "Yarın Marmaris kıyılarında fırtına etkili olacak.",
+    severity: "high",
+    district_name: "Marmaris",
+    source: "MGM",
+    metadata: { source_url: "https://mgm.gov.tr/marmaris-yarin", source_name: "MGM" },
+    published_at: tomorrow.toISOString(),
+  },
+];
+
 describe("Editorial Quality Constitution — Fallback Rendering (§4)", () => {
   it("Telegram: when alerts empty, uses ai_summaries for Bugün Sokağa Çıkmadan", () => {
     const html = buildDailyDigestHtml({
@@ -390,8 +420,8 @@ describe("Editorial Quality Constitution — Dün·Bugün·Yarın Structure (§2
   it("Telegram renders all three sections when data exists", () => {
     const html = buildDailyDigestHtml({
       now: NOW,
-      monitorData: freshMonitorData,
-      alerts: freshAlerts,
+      monitorData: freshMonitorDataWithTomorrow,
+      alerts: freshAlertsWithTomorrow,
       protocolMembers: [],
       protocolChanges: [],
       aiSummaries: freshAiSummaries,
@@ -420,8 +450,8 @@ describe("Editorial Quality Constitution — Dün·Bugün·Yarın Structure (§2
   it("Email renders all three sections when data exists", () => {
     const result = buildNewsletterEmailContent({
       now: NOW,
-      monitorData: freshMonitorData,
-      alerts: freshAlerts,
+      monitorData: freshMonitorDataWithTomorrow,
+      alerts: freshAlertsWithTomorrow,
       protocolMembers: [],
       protocolChanges: [],
       aiSummaries: freshAiSummaries,
