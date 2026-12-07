@@ -720,36 +720,30 @@ export async function fetchMuttasTransitOverrides(fetchImpl = globalThis.fetch, 
   for (const { source, text, error } of results) {
     if (error || !text) continue;
 
-    const sentences = text.split(/[.!?]\s+/).filter((s) => s.length >= 20);
+    const sentences = text.split(/[.!?]\\s+/).filter((s) => s.length >= 20);
     for (const sentence of sentences) {
-      const lower = sentence.toLocaleLowerCase("tr-TR");
-      if (!TRANSIT_NOTICE_RE.test(lower)) continue;
-
-      const isCancel = FERRY_CANCEL_RE.test(lower);
-      const isFare = FARE_NOTICE_RE.test(lower);
-      if (!isCancel && !isFare) continue;
-
-      let edgeId = null;
+      const low = sentence.toLocaleLowerCase("tr-TR");
+      if (!TRANSIT_NOTICE_RE.test(low)) continue;
       for (const matcher of FERRY_EDGE_MATCHERS) {
-        if (matcher.keywords.some((kw) => lower.includes(kw))) {
-          edgeId = matcher.edgeId;
-          break;
-        }
+        if (!matcher.keywords.some((k) => low.includes(k))) continue;
+        const cancelled = FERRY_CANCEL_RE.test(low);
+        const isFareNotice = FARE_NOTICE_RE.test(low);
+        if (!cancelled && !isFareNotice) continue;
+        const id = "muttas-ferry-" + matcher.edgeId + "-" + deterministicUuid("muttas", sentence).slice(0, 8);
+        if (seen.has(id)) continue;
+        seen.add(id);
+        overrides.push({
+          id,
+          kind: "ferry",
+          edgeIds: [matcher.edgeId],
+          cancelled,
+          penaltyMin: cancelled ? 0 : 10,
+          message: sentence.slice(0, 220).trim(),
+          source: source.label,
+          sourceUrl: source.url,
+          updatedAt: nowIso,
+        });
       }
-      if (!edgeId) continue;
-
-      const dedupeKey = `${edgeId}|${isCancel ? "cancel" : "fare"}`;
-      if (seen.has(dedupeKey)) continue;
-      seen.add(dedupeKey);
-
-      overrides.push({
-        edgeId,
-        type: isCancel ? "cancel" : "fare_notice",
-        summary: sentence.trim().slice(0, 300),
-        source: source.label,
-        sourceUrl: source.url,
-        detectedAt: nowIso,
-      });
     }
   }
 

@@ -38,7 +38,7 @@ import {
   sendDailyNewsletterDigestFromAgent,
 } from "./agent-dispatch.mjs";
 
-import { getIstanbulDateKey } from "../api/_lib/telegramDigestFormatter.mjs";
+import { getIstanbulDateKey, getFreshnessCutoffIso } from "../api/_lib/telegramDigestFormatter.mjs";
 
 // ──────────────────────────────────────────────────────────────────────────────
 // Ana ajan orkestrasyonu
