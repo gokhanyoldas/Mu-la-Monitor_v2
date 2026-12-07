@@ -19,6 +19,7 @@ import {
   MONITOR_DATA_SOURCE,
   DEFAULT_PROVINCIAL_DISTRICT_NAME,
   DEFAULT_PROVINCE_FALLBACK_NAME,
+  SUMMARY_VISIBLE_ALERT_LIMIT,
   clampVarchar20,
   resolveValidDistrictName,
   normalizeTextForMatch,
@@ -34,7 +35,6 @@ import {
   sortRowsByRecency,
   filterRowsByFreshness,
   ALERT_RECENCY_FIELDS,
-  SUMMARY_VISIBLE_ALERT_LIMIT,
   truncateAtBoundary,
   extractAlertDistrict,
 } from "../api/_lib/telegramDigestFormatter.mjs";
