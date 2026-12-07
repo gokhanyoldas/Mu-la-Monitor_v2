@@ -401,6 +401,9 @@ describe("Newsletter daily delivery — subscriber schema compatibility, safe no
     const createTransport = vi.fn().mockReturnValue({ sendMail, close });
     const upsertMock = vi.fn().mockResolvedValue({ error: null });
 
+    const FIXED_DATE_ISO = FIXED_DATE.toISOString();
+    const yesterdayISO = new Date(FIXED_DATE.getTime() - 24 * 60 * 60 * 1000).toISOString();
+
     const supabaseMock = {
       select: vi.fn(async (table: string) => {
         if (table === "live_data_cache") return { data: [] };
@@ -416,6 +419,56 @@ describe("Newsletter daily delivery — subscriber schema compatibility, safe no
             ],
           };
         }
+        if (table === "monitor_data") {
+          return {
+            data: [
+              {
+                source: "news-scrape",
+                district_name: "Bodrum",
+                content: "Bodrum'da akşam saatlerinde kuvvetli rüzgar ve fırtına bekleniyor, deniz seferleri etkilenebilir.",
+                category: "cevre",
+                sentiment: "neutral",
+                created_at: FIXED_DATE_ISO,
+              },
+              {
+                source: "executive-report",
+                district_name: "Marmaris",
+                content: "Marmaris İçmeler kavşağında asfalt yenileme çalışması gün boyu sürecek, tek akışlı trafik.",
+                category: "ulasim",
+                sentiment: "neutral",
+                created_at: FIXED_DATE_ISO,
+              },
+            ],
+          };
+        }
+        if (table === "alert_events") {
+          return {
+            data: [
+              {
+                title: "Bodrum kıyılarında kuvvetli fırtına uyarısı",
+                description: "Meteoroloji akşam saatlerinde kuvvetli rüzgar ve fırtına bekliyor, deniz seferleri etkilenebilir.",
+                severity: "high",
+                district_name: "Bodrum",
+                source: "MGM",
+                metadata: { source_url: "https://mgm.gov.tr/bodrum-firtina", source_name: "MGM" },
+                published_at: FIXED_DATE_ISO,
+              },
+            ],
+          };
+        }
+        if (table === "ai_summaries") {
+          return {
+            data: [
+              {
+                type: "daily",
+                summary: "## Günlük Özet\n\n### Genel\n- **Bodrum** kıyılarında kuvvetli fırtına uyarısı etkili.\n- Marmaris İçmeler kavşağında asfalt yenileme çalışması devam ediyor.",
+                generated_at: FIXED_DATE_ISO,
+              },
+            ],
+          };
+        }
+        if (table === "protocol_members") return { data: [] };
+        if (table === "protocol_changes") return { data: [] };
         return { data: [] };
       }),
       upsert: upsertMock,
@@ -430,7 +483,6 @@ describe("Newsletter daily delivery — subscriber schema compatibility, safe no
       },
       createTransport,
       now: FIXED_DATE,
-      fallbackAiSummaries: [{ type: "daily_brief", content: "## Özet\nMuğla genelinde durum normal." }],
     });
 
     expect(first.ok).toBe(true);
@@ -481,6 +533,8 @@ describe("Newsletter daily delivery — subscriber schema compatibility, safe no
     ).toBe(true);
 
     // End-to-end API helper check with Resend
+    const FIXED_DATE_ISO2 = FIXED_DATE.toISOString();
+
     const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input);
       if (url.includes("/rest/v1/live_data_cache") && !url.includes("on_conflict")) {
@@ -499,6 +553,63 @@ describe("Newsletter daily delivery — subscriber schema compatibility, safe no
             },
           ],
         } as Response;
+      }
+      if (url.includes("/rest/v1/monitor_data")) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => [
+            {
+              source: "news-scrape",
+              district_name: "Bodrum",
+              content: "Bodrum'da akşam saatlerinde kuvvetli rüzgar ve fırtına bekleniyor, deniz seferleri etkilenebilir.",
+              category: "cevre",
+              sentiment: "neutral",
+              created_at: FIXED_DATE_ISO2,
+            },
+            {
+              source: "executive-report",
+              district_name: "Marmaris",
+              content: "Marmaris İçmeler kavşağında asfalt yenileme çalışması gün boyu sürecek, tek akışlı trafik.",
+              category: "ulasim",
+              sentiment: "neutral",
+              created_at: FIXED_DATE_ISO2,
+            },
+          ],
+        } as Response;
+      }
+      if (url.includes("/rest/v1/alert_events")) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => [
+            {
+              title: "Bodrum kıyılarında kuvvetli fırtına uyarısı",
+              description: "Meteoroloji akşam saatlerinde kuvvetli rüzgar ve fırtına bekliyor, deniz seferleri etkilenebilir.",
+              severity: "high",
+              district_name: "Bodrum",
+              source: "MGM",
+              metadata: { source_url: "https://mgm.gov.tr/bodrum-firtina", source_name: "MGM" },
+              published_at: FIXED_DATE_ISO2,
+            },
+          ],
+        } as Response;
+      }
+      if (url.includes("/rest/v1/ai_summaries")) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => [
+            {
+              type: "daily",
+              summary: "## Günlük Özet\n\n### Genel\n- **Bodrum** kıyılarında kuvvetli fırtına uyarısı etkili.\n- Marmaris İçmeler kavşağında asfalt yenileme çalışması devam ediyor.",
+              generated_at: FIXED_DATE_ISO2,
+            },
+          ],
+        } as Response;
+      }
+      if (url.includes("/rest/v1/protocol_members") || url.includes("/rest/v1/protocol_changes")) {
+        return { ok: true, status: 200, json: async () => [] } as Response;
       }
       if (url.startsWith("https://api.resend.com/emails")) {
         return { ok: true, status: 200, json: async () => ({ id: "re_ok_1" }) } as Response;

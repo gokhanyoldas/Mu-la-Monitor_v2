@@ -243,11 +243,84 @@ function buildDunMuğlaEmailHtml(items) {
 }
 
 function buildBugunSokagaCikamadanEmailHtml(items) {
-  return buildSectionEmailHtml("Bugün Sokağa Çıkmadan", "🚰", items);
+  return buildSectionEmailHtml("Bugün Sokağa Çıkmadan", "📍", items);
 }
 
 function buildYarinVeYaklasanlarEmailHtml(items) {
   return buildSectionEmailHtml("Yarın ve Yaklaşanlar", "🔮", items);
+}
+
+/**
+ * Bülten içeriğindeki (html + text) doğrulanmış, anlamlı öğe sayısını sayar.
+ * Quality gate için kullanılır (taste.md §3).
+ * Kriter: öğe metni ≥15 karakter VE (sourceUrl varsa geçerli http/https) VE yasaklı telemetri kalıbı YOK.
+ */
+export function countVerifiedDigestItems(emailContent) {
+  const bannedPatterns = [
+    /ortalama duygu/i,
+    /baseline\s*~?\s*[\d.,]+\s*\/?\s*(?:sa|saat)/i,
+    /[×x]\s*[\d.,]+\s*art[iı][şs]/i,
+    /\bspike[ _-]?scan(?:ner)?\b/i,
+    /\bşehir\s+nabz[ıi]\b/i,
+    /\bani\s+yo[ğg]unluk\s+s[ıi][çc]ramas[ıi]/i,
+    /\bprotocol\s+change:/i,
+    /\bprotokol\s+değişikliği\b/i,
+    /\bDEMO\b/i,
+    /\bgenel\b(?=\s*:)/i, // "Genel:" gibi ham kategori etiketi
+    /\b\d+\s+(?:kayıt|sinyal|gönderi|gelişme|başlık)\s+(?:işlendi|incelendi|analiz\s+edildi)/i,
+    /\bolumlu\s+\d+\s*\/\s*olumsuz\s+\d+\s*\/\s*n[oö]tr\s+\d+/i,
+  ];
+
+  function isBanned(text) {
+    return bannedPatterns.some((re) => re.test(text));
+  }
+
+  function hasValidSourceUrl(text) {
+    // sourceUrl varsa (Kaynak ↗ linki) geçerli mi kontrol et
+    const urlMatch = text.match(/href=["'](https?:\/\/[^"']+)["']/i);
+    if (!urlMatch) return false;
+    try {
+      const u = new URL(urlMatch[1]);
+      return u.protocol === "http:" || u.protocol === "https:";
+    } catch {
+      return false;
+    }
+  }
+
+  // Hem HTML hem text versiyonundan öğe metinlerini çıkar
+  const combinedText = (emailContent.html || "") + "\n" + (emailContent.text || "");
+  let count = 0;
+
+  // Bullet maddelerini ara (• veya - ile başlayan satırlar)
+  const bulletLines = combinedText.split("\n").filter((line) => {
+    const trimmed = line.trim();
+    return /^[•\-\*]/.test(trimmed) || /^<li[^>]*>/.test(trimmed) || /^•\s/.test(trimmed);
+  });
+
+  for (const line of bulletLines) {
+    // HTML etiketlerini temizle
+    const cleanText = line.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
+    if (cleanText.length < 15) continue;
+    if (isBanned(cleanText)) continue;
+    // Source URL kontrolü: ya link varsa geçerli olmalı, yoksa da say (RSS fallback olabilir)
+    const hasSource = /Kaynak\s*↗|href=["']https?:\/\//i.test(line);
+    if (hasSource && !hasValidSourceUrl(line)) continue;
+    count += 1;
+  }
+
+  // Ayrıca Günün Özeti bölümündeki anlamlı paragrafları da say (bullet yoksa)
+  if (count === 0) {
+    const summarySection = combinedText.split(/Günün Özeti|GÜNÜN ÖZETİ/i)[1];
+    if (summarySection) {
+      const paras = summarySection
+        .split(/<\/p>|\n\n|\.\s+/)
+        .map((p) => p.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim())
+        .filter((p) => p.length >= 20 && !isBanned(p));
+      count = Math.min(paras.length, 3);
+    }
+  }
+
+  return count;
 }
 
 /**
@@ -313,7 +386,7 @@ export function buildNewsletterEmailContent({
   // sharedTitles iki bölümde de aynı haberin tekrarlanmasını engeller
   const sharedTitles = new Set();
   const dunItems = buildDunMuğlaItems(freshMonitorData, freshAlerts, now, sharedTitles);
-  const bugunItems = buildBugunSokagaCikamadanItems(freshAlerts, protocolMembers, protocolChanges, now, sharedTitles);
+  const bugunItems = buildBugunSokagaCikamadanItems(freshAlerts, protocolMembers, protocolChanges, freshAiSummaries, freshMonitorData, now, sharedTitles);
   const varinItems = buildYarinVeYaklasanlarItems(freshAlerts, freshMonitorData, now);
 
   const scopeLabel = hasSelectedDistricts
@@ -944,6 +1017,38 @@ export async function dispatchDailyNewsletterDigest({
       : env?.VERCEL_URL
         ? `https://${String(env.VERCEL_URL).replace(/^https?:\/\//i, "")}`
         : undefined;
+
+    // QUALITY GATE: Önce genel bir bülten içeriği oluşturup doğrulanmış öğe sayısını kontrol et
+    // (abone spesifik kişiselleştirme öncesi). Eğer < 2 gerçek öğe varsa gönderimi iptal et.
+    const qualityCheckContent = buildNewsletterEmailContent({
+      now,
+      monitorData,
+      alerts,
+      protocolMembers,
+      protocolChanges,
+      aiSummaries,
+      subscriberDistricts: [], // genel kontrol için boş
+      unsubscribeToken: "",
+      siteUrl: resolvedSiteUrl,
+    });
+    const verifiedItemCount = countVerifiedDigestItems(qualityCheckContent);
+    if (verifiedItemCount < 2) {
+      const warnMsg = `Quality gate failed: only ${verifiedItemCount} verified item(s) in digest; aborting dispatch.`;
+      logger?.warn?.(`[Bülten] ${warnMsg}`);
+      recordWarning("E-posta günlük bülten quality gate", warnMsg);
+      return {
+        ok: true,
+        attempted: true,
+        skipped: true,
+        reason: "quality_gate_failed",
+        provider: providerConfig.provider,
+        date: todayKey,
+        totalSubscribers: subResult.subscribers.length,
+        sent: 0,
+        failed: 0,
+        verifiedItems: verifiedItemCount,
+      };
+    }
 
     // SMTP kullanılıyorsa tek bağlantıyı tüm aboneler için paylaş
     let sharedSmtpTransporter = null;

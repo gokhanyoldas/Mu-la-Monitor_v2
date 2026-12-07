@@ -324,6 +324,10 @@ const TELEMETRY_LABEL_RULES = [
     "",
   ],
   [/\bolumlu\s+\d+\s*\/\s*olumsuz\s+\d+\s*\/\s*n[oö]tr\s+\d+\b/gi, ""],
+   // taste.md §1.1: Yasaklı telemetri kalıpları - tamamen silinmeli
+   [/\bprotocol\s+change:?/gi, ""],
+   [/\bprotokol\s+değişikliği\b/gi, ""],
+   [/\bDEMO\b/gi, ""],
 ];
 
 // Vatandaşa ASLA gösterilmemesi gereken dahili tarayıcı (spike-scanner) telemetri uyarıları.
@@ -2269,11 +2273,15 @@ export function buildDunMuğlaItems(monitorData, alerts, now, seenTitles = new S
 /**
  * "Bugün Sokağa Çıkmadan" bölümü için aktif kesintiler, hava/rüzgar/deniz,
  * yol çalışması/kapanışı ve resmi görev (sadece gerçek protokol değişikliği) öğeleri seçer.
+ * Alert_events boşsa (örn. Gemini 429 fallback), taze ai_summaries ve RSS başlıkları
+ * (monitor_data kaynak: news-scrape, executive-report, reference-data) fallback olarak kullanılır.
  *
  * @param seenTitles - buildDunMuğlaItems ile paylaşılan başlık dedup kümesi (title + district)
  * @param protocolChanges - Gerçek protocol_changes kayıtları (boşsa protokol öğesi eklenmez)
+ * @param aiSummaries - Taze AI özetleri (fallback için)
+ * @param monitorData - Taze monitor_data (RSS başlıkları fallback için)
  */
-export function buildBugunSokagaCikamadanItems(alerts, protocolMembers = [], protocolChanges = [], now = new Date(), seenTitles = new Set()) {
+export function buildBugunSokagaCikamadanItems(alerts, protocolMembers = [], protocolChanges = [], aiSummaries = [], monitorData = [], now = new Date(), seenTitles = new Set()) {
   const items = [];
 
   // 1) Kritik/yüksek uyarılar (kesinti, hava uyarısı, yol kapanışı vb.)
@@ -2313,7 +2321,54 @@ export function buildBugunSokagaCikamadanItems(alerts, protocolMembers = [], pro
     });
   }
 
-  return items;
+  // 3) FALLBACK: Eğer alert_events boşsa (veya hiç öğe yoksa), taze ai_summaries ve RSS başlıklarını kullan
+  // Bu, Gemini 429/rate-limit durumunda boş/tek-satır bülten önler (taste.md §4).
+  // Fallback öğeleri "Bugün" bölümüne düştüğü için seenTitles deduplikasyonunu ATLAYIZ;
+  // seenTitles sadece "Dün" ve "Bugün" ikisinde de alert varsa tekrarlama önlemek içindir.
+  if (items.length === 0) {
+    // 3a) ai_summaries'ten günlük/executive özeti çıkar -> maddelere böl
+    const primarySummary = selectPrimaryAiSummary(aiSummaries);
+    if (primarySummary) {
+      const summaryHtml = formatMarkdownToTelegramHtml(primarySummary, 600);
+      if (summaryHtml) {
+        const summaryLines = summaryHtml.split("\n").filter(l => l.trim());
+        for (const line of summaryLines) {
+          if (items.length >= 3) break;
+          // Başlık satırlarını (kalın) ve madde satırlarını (bullet) işle
+          const cleanLine = line.replace(/^<b>(.+)<\/b>$/, "$1").replace(/^•\s*/, "").trim();
+          if (cleanLine && cleanLine.length >= 15) {
+            // Fallback: seenTitles kontrolü YOK - "Bugün" bölümüne düştüğü için
+            items.push({ text: cleanLine, sourceUrl: "" });
+          }
+        }
+      }
+    }
+
+    // 3b) monitor_data'dan (news-scrape, executive-report, reference-data) taze RSS başlıkları
+    if (items.length < 3) {
+      const rssSources = new Set(["news-scrape", "executive-report", "reference-data", "city-briefing", "data-scrape"]);
+      for (const row of Array.isArray(monitorData) ? monitorData : []) {
+        if (items.length >= 3) break;
+        const source = String(row?.source || "").trim().toLowerCase();
+        if (!rssSources.has(source)) continue;
+        const catKey = String(row?.category || "").trim().toLowerCase();
+        if (catKey === "protokol" || catKey === "diyagram" || catKey === "ilceler") continue;
+        const content = summarizeMonitorRowForCitizen(row);
+        if (!content || content.length < 15) continue;
+        const ts = row?.created_at || row?.updated_at;
+        const cutoff = now instanceof Date ? now.getTime() - 48 * 3600 * 1000 : Date.now() - 48 * 3600 * 1000;
+        if (ts && Number.isFinite(Date.parse(String(ts))) && Date.parse(String(ts)) < cutoff) continue;
+        const district = typeof row?.district_name === "string" && row.district_name.trim()
+          ? row.district_name.trim()
+          : "";
+        // Fallback: seenTitles kontrolü YOK - "Bugün" bölümüne düştüğü için
+        const districtTag = district ? ` [${escapeTelegramHtml(district)}]` : "";
+        items.push({ text: `${escapeTelegramHtml(content)}${districtTag}`, sourceUrl: "" });
+      }
+    }
+  }
+
+  return items.slice(0, 3);
 }
 
 /**
@@ -2475,9 +2530,9 @@ export function buildDailyDigestHtml({
   }
 
   // --- Bugün Sokağa Çıkmadan: aktif kesintiler, hava/rüzgar/deniz, yol çalışması/kapanışı, resmi görevler ---
-  const bugunItems = buildBugunSokagaCikamadanItems(freshAlerts, protocolMembers, protocolChanges, resolvedNow, sharedTitles);
+  const bugunItems = buildBugunSokagaCikamadanItems(freshAlerts, protocolMembers, protocolChanges, freshAiSummaries, freshMonitorData, resolvedNow, sharedTitles);
   if (bugunItems.length > 0) {
-    lines.push(`<b>🚰 Bugün Sokağa Çıkmadan</b>`);
+    lines.push(`<b>📍 Bugün Sokağa Çıkmadan</b>`);
     for (const item of bugunItems) {
       lines.push(`• ${item.text}${renderSourceLink(item.sourceUrl)}`);
     }
@@ -2496,4 +2551,71 @@ export function buildDailyDigestHtml({
 
   const footerLine = `<b>${escapeTelegramHtml(DIGEST_COMMUNITY_FOOTER)}</b>\n🔗 <a href="${escapeTelegramHtml(safeSiteUrl)}">Muğla Monitör Canlı Panel</a>`;
   return clampTelegramHtmlSafely(lines, footerLine, TELEGRAM_MAX_MESSAGE_LENGTH);
+}
+
+/**
+ * Telegram bülteni HTML'indeki doğrulanmış, anlamlı öğe sayısını sayar.
+ * Quality gate için kullanılır (taste.md §3).
+ * Kriter: öğe metni ≥15 karakter VE (sourceUrl varsa geçerli http/https) VE yasaklı telemetri kalıbı YOK.
+ */
+export function countVerifiedDigestItemsTelegram(htmlText) {
+  const bannedPatterns = [
+    /ortalama duygu/i,
+    /baseline\s*~?\s*[\d.,]+\s*\/?\s*(?:sa|saat)/i,
+    /[×x]\s*[\d.,]+\s*art[iı][şs]/i,
+    /\bspike[ _-]?scan(?:ner)?\b/i,
+    /\bşehir\s+nabz[ıi]\b/i,
+    /\bani\s+yo[ğg]unluk\s+s[ıi][çc]ramas[ıi]/i,
+    /\bprotocol\s+change:/i,
+    /\bprotokol\s+değişikliği\b/i,
+    /\bDEMO\b/i,
+    /\bgenel\b(?=\s*:)/i, // "Genel:" gibi ham kategori etiketi
+    /\b\d+\s+(?:kayıt|sinyal|gönderi|gelişme|başlık)\s+(?:işlendi|incelendi|analiz\s+edildi)/i,
+    /\bolumlu\s+\d+\s*\/\s*olumsuz\s+\d+\s*\/\s*n[oö]tr\s+\d+/i,
+  ];
+
+  function isBanned(text) {
+    return bannedPatterns.some((re) => re.test(text));
+  }
+
+  function hasValidSourceUrl(text) {
+    const urlMatch = text.match(/href=["'](https?:\/\/[^"']+)["']/i);
+    if (!urlMatch) return false;
+    try {
+      const u = new URL(urlMatch[1]);
+      return u.protocol === "http:" || u.protocol === "https:";
+    } catch {
+      return false;
+    }
+  }
+
+  // Bullet maddelerini ara (• ile başlayan satırlar)
+  const bulletLines = htmlText.split("\n").filter((line) => {
+    const trimmed = line.trim();
+    return /^[•]/.test(trimmed) || trimmed.startsWith("•");
+  });
+
+  let count = 0;
+  for (const line of bulletLines) {
+    const cleanText = line.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
+    if (cleanText.length < 15) continue;
+    if (isBanned(cleanText)) continue;
+    const hasSource = /Kaynak\s*↗|href=["']https?:\/\//i.test(line);
+    if (hasSource && !hasValidSourceUrl(line)) continue;
+    count += 1;
+  }
+
+  // Ayrıca Günün Özeti bölümündeki anlamlı paragrafları da say (bullet yoksa)
+  if (count === 0) {
+    const summarySection = htmlText.split(/Günün Özeti/i)[1];
+    if (summarySection) {
+      const paras = summarySection
+        .split(/<\/p>|\n\n|\.\s+/)
+        .map((p) => p.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim())
+        .filter((p) => p.length >= 20 && !isBanned(p));
+      count = Math.min(paras.length, 3);
+    }
+  }
+
+  return count;
 }
