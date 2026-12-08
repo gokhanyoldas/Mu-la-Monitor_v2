@@ -30,6 +30,22 @@ import {
 
 import { parseFeed } from "feedsmith";
 
+/**
+ * Basit XML well-formedness kontrolü: kök elementin (rss/feed) doğru kapandığını doğrular.
+ * feedsmith çok toleranslıdır ve bozuk XML'leri de parse edebilir; bu fonksiyon
+ * eksik kapanış etiketlerini tespit edip uyarı loglamak için kullanılır.
+ */
+function isXmlWellFormed(xml) {
+  const trimmed = xml.trim();
+  if (trimmed.startsWith("<rss") || trimmed.includes("<rss ")) {
+    return trimmed.endsWith("</rss>");
+  }
+  if (trimmed.startsWith("<feed") || trimmed.includes("<feed ")) {
+    return trimmed.endsWith("</feed>");
+  }
+  return true; // Bilinmeyen format, risk almayalım
+}
+
 // ──────────────────────────────────────────────────────────────────────────────
 // HTTP / geri çekilme yardımcıları (bu modüle özeldir, dışa aktarılmayabilir)
 // ──────────────────────────────────────────────────────────────────────────────
@@ -579,33 +595,73 @@ export async function fetchOpenSourceRssFallback(group, fetchImpl = globalThis.f
       continue;
     }
 
+    // XML well-formedness kontrolü: feedsmith bozuk XML'leri de parse edebilir,
+    // ama eksik kapanış etiketleri veri kaybına yol açabilir.
+    if (!isXmlWellFormed(xml)) {
+      console.warn(`[1. Ajan] [RSS ${source.label}] Parse hatası (bozuk XML: eksik kapanış etiketleri), kaynak atlanıyor`);
+      continue;
+    }
+
     // Parse with feedsmith (handles RSS 2.0, Atom 1.0, JSON Feed)
-    let feed;
+    // Returns { format: 'rss'|'atom'|'json', feed: FeedObject }
+    let result;
     try {
-      feed = parseFeed(xml, { url: source.url });
+      result = parseFeed(xml, { url: source.url });
     } catch (parseErr) {
       console.warn(`[1. Ajan] [RSS ${source.label}] Parse hatası, kaynak atlanıyor: ${parseErr?.message || parseErr}`);
       continue;
     }
 
-    if (!feed?.items || !Array.isArray(feed.items)) continue;
+    // feedsmith returns { format, feed } where feed.items (RSS) or feed.entries (Atom)
+    const feed = result?.feed;
+    if (!feed) {
+      console.warn(`[1. Ajan] [RSS ${source.label}] Parse sonucu boş, kaynak atlanıyor`);
+      continue;
+    }
 
-    for (const item of feed.items) {
+    // Get items array - RSS uses feed.items, Atom uses feed.entries
+    const items = feed.items ?? feed.entries ?? [];
+    if (!Array.isArray(items) || items.length === 0) continue;
+
+    for (const item of items) {
       if (allItems.length >= 20) break;
 
-      const rawTitle = (item.title || "").trim();
+      // Handle different title structures: RSS=string, Atom={value: string}
+      const rawTitle = (typeof item.title === "string" ? item.title : item.title?.value || "").trim();
       if (!rawTitle) continue;
 
-      // feedsmith normalizes link to item.link (RSS) or item.links[0] (Atom/JSON)
+      // Handle different link structures: RSS=string, Atom=links[].href
       const rawLink = (item.link || (Array.isArray(item.links) && item.links[0]?.href) || "").trim();
-      // feedsmith provides author via item.author?.name or source title
-      const rawSource = (item.author?.name || feed.title || "Yerel Basın RSS").trim();
-      // feedsmith normalizes pubDate to item.published (Date) or item.updated (Date)
-      const rawPubDate = item.published ?? item.updated ?? item.pubDate ?? item.date ?? null;
 
-      // HTML-stripped description / contentSnippet for real-world impact summarization
-      // feedsmith provides content (HTML) and summary (plain text)
-      const rawContent = (item.content || item.summary || "").toString();
+      // Handle different author structures: RSS=source.title, Atom=authors[].name
+      const rawSource = (
+        item.source?.title ||
+        (Array.isArray(item.authors) && item.authors[0]?.name) ||
+        feed.title?.value ||  // Atom feed title
+        feed.title ||         // RSS feed title
+        "Yerel Basın RSS"
+      ).trim();
+
+      // Handle different date structures: RSS=pubDate, Atom=published/updated
+      const rawPubDate = item.pubDate ?? item.published ?? item.updated ?? item.date ?? null;
+
+      // Handle different content structures:
+      // RSS: item.content.encoded (string) or item.description (string)
+      // Atom: item.content.value (string) or item.summary.value (string)
+      let rawContent = "";
+      if (typeof item.content === "string") {
+        rawContent = item.content;
+      } else if (item.content?.value) {
+        rawContent = item.content.value;
+      } else if (typeof item.description === "string") {
+        rawContent = item.description;
+      } else if (item.summary?.value) {
+        rawContent = item.summary.value;
+      } else if (typeof item.summary === "string") {
+        rawContent = item.summary;
+      } else if (item.content?.encoded) {
+        rawContent = item.content.encoded;
+      }
       const description = rawContent
         .replace(/<[^>]+>/g, " ")
         .replace(/&amp;/g, "&")
