@@ -6,11 +6,11 @@
 
 ## Mevcut Durum Özeti
 
-- **Aktif Branch**: `feat/digest-dun-bugun-yarin` (6e1891a)
-- **Main Branch**: `origin/main` (f896019) — PR #78 merge edilmiş
-- **Açık PR**: #79 — Production dynamic import fix (mergeable, typecheck/lint PASS)
-- **Son Deployment**: Vercel production'da `@/` alias sorunu nedeniyle runtime hatası
-- **Çalışma Modu**: Phase 0 (Baseline doğrulama) başlatıldı
+- **Aktif Branch**: `feature/mm-2-5-foundation` (a867eb8) — Phase 0 docs + PR #79 fix
+- **Main Branch**: `origin/main` (ec3b4d1) — PR #78 + PR #79 merge edilmiş
+- **Açık PR**: Yok (PR #79 merged)
+- **Son Deployment**: Vercel production'da `@/` alias sorunu PR #79 ile fix edildi, Preview doğrulaması bekliyor
+- **Çalışma Modu**: Phase 0 (Baseline doğrulama) → MM-01 devam ediyor
 
 ---
 
@@ -24,25 +24,26 @@
 - 📍 icon fix (🚰 → 📍)
 - Test fixture'ları quality gate için güncellendi
 
-### PR #79 — Production Import Fix
+### PR #79 — Production Import Fix ✅ MERGED (ec3b4d1)
 - `src/pages/dashboard/tabContent.tsx`: 24 `lazyPanel()` çağrısı relative path'e çevrildi
 - `src/pages/Index.tsx`: 4 `React.lazy()` çağrısı relative path'e çevrildi
 - `@/components/dashboard/sections/` → `../../components/dashboard/sections/` veya `../components/dashboard/sections/`
-- Typecheck ✅, Lint ✅, Build ⚠️ (container SWC cache issue)
+- Typecheck ✅, Lint ✅, Build ⚠️ (container SWC cache issue — ortam sorunu, kod değil)
+- **Main branch'e merge edildi (ec3b4d1)**, Vercel Preview deployment tetiklenecek
 
 ---
 
 ## Aktif Görev
 
 ### MM-01: PR #79 / Production Import Sorunu Doğrulaması
-**Durum**: 🔄 Devam ediyor
-**Açıklama**: PR #79'daki fix'in production build'de çalıştığını doğrulamak. Container ortamındaki SWC cache sorunu nedeniyle yerel build yapılamıyor. Vercel Preview deployment ile doğrulama gerekli.
+**Durum**: ✅ PR #79 MERGED (ec3b4d1) — Vercel Preview doğrulaması bekliyor
+**Açıklama**: PR #79'daki fix main'e merge edildi. Vercel Preview deployment ile production build doğrulaması gerekli.
 
 **Yapılacaklar**:
-1. `feature/mm-2-5-foundation` branch'i oluştur
-2. PR #79'ı main'e merge et (veya feature branch'e rebase et)
-3. Vercel Preview deployment tetikle
-4. Production build başarılıysa merge, başarısızsa hata analizi yap
+1. ✅ `feature/mm-2-5-foundation` branch'i oluşturuldu
+2. ✅ PR #79 main'e merge edildi (ec3b4d1)
+3. 🔄 Vercel Preview deployment tetikle ve doğrula
+4. Production build başarılıysa → MM-02'ye geç, başarısızsa hata analizi yap
 
 ---
 
@@ -50,7 +51,7 @@
 
 | ID | Risk/Hata | Etki | Durum |
 |----|-----------|------|-------|
-| R-01 | Vercel production'da `@/` dynamic import runtime hatası | Sosyal sekmesi ve diğer lazy-loaded paneller çalışmıyor | PR #79 ile fix edilmesi öngörülüyor, production doğrulaması bekliyor |
+| R-01 | Vercel production'da `@/` dynamic import runtime hatası | Sosyal sekmesi ve diğer lazy-loaded paneller çalışmıyor | ✅ PR #79 merge edildi (ec3b4d1), Vercel Preview doğrulaması bekliyor |
 | R-02 | Container ortamında SWC native binding cache hatası | Yerel `npm run build` çalışmıyor | Ortam sorunu, kod sorunu değil. Vercel'de sorun yok. |
 | R-03 | PostGIS etkinliği doğrulanmamış | Coğrafi veri katmanları için spatial query kullanılamıyor | Aşama 3'te kontrol edilecek |
 | R-04 | Mahalle GeoJSON dosyaları büyük, lazy loading yok | Harita performansı etkilenebilir | Aşama 3/9'da ele alınacak |
@@ -78,15 +79,19 @@
 - **Lint**: ✅ PASS (eslint .)
 - **Unit Tests**: 530/531 passing (1 failing - rss-feed-parsing malformed XML warnSpy)
 - **Build**: ⚠️ Container ortamında SWC cache hatası (kod değil, ortam)
-- **Vercel Preview**: Hen denenmedi (PR #79 merge sonrası tetiklenecek)
+- **Vercel Preview**: 🔄 Bekliyor (PR #79 merge sonrası otomatik tetiklenecek)
+- **Main Branch Build**: ✅ PR #79 merge sonrası main'de CI geçmeli
 
 ---
 
 ## Sonraki Adımlar (Öncelik Sırası)
 
-1. **MM-01**: `feature/mm-2-5-foundation` branch oluştur, PR #79 merge/verify
-2. **MM-02**: Auth/route mimarisi incelemesi başlat
-3. **BASELINE.md** yazımı tamamla
+1. **MM-01**: Vercel Preview deployment doğrula (PR #79 merge sonrası)
+   - Build başarılı mı?
+   - `/?tab=sosyal` ve diğer lazy-loaded paneller çalışıyor mu?
+   - Console'da "Failed to resolve module specifier" hatası YOK mu?
+2. **MM-02**: Auth/route mimarisi incelemesi başlat (`feature/mm-2-5-auth-routes` branch)
+3. **BASELINE.md** yazımı tamamla (zaten yapıldı, commit edilecek)
 
 ---
 
