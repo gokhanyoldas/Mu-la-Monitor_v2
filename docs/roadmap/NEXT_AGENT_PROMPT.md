@@ -23,12 +23,12 @@
 
 | Alan | Değer |
 |------|-------|
-| **Aktif Branch** | `feat/digest-dun-bugun-yarin` (commit: `6e1891a`) |
-| **Main Branch** | `origin/main` (commit: `f896019`) |
-| **Açık PR** | #79 — Dynamic import fix (mergeable, typecheck/lint ✅) |
-| **Son Yapılan** | PR #79 fix'i commit edildi; Vercel Preview doğrulaması bekliyor |
-| **Aktif Aşama** | **Phase 0** — Baseline doğrulama (MM-01) |
-| **Sonraki Görev** | **MM-01** tamamla → **MM-02** başlat |
+| **Aktif Branch** | `feature/mm-2-5-foundation` (commit: `a15435c`) |
+| **Main Branch** | `origin/main` (commit: `ec3b4d1`) — PR #78 + PR #79 merged |
+| **Açık PR** | Yok |
+| **Son Yapılan** | PR #79 production doğrulandı; Phase 0 tamamlandı; MM-01 ✅ |
+| **Aktif Aşama** | **Phase 1** — Auth/Route mimarisi (MM-02) başlatılacak |
+| **Sonraki Görev** | **MM-02** başlat → `feature/mm-2-5-auth-routes` branch oluştur |
 
 ---
 
@@ -40,35 +40,26 @@
    - `PROJECT_STATE.md` — Mevcut durum, açık riskler, test durumu
    - `DECISIONS.md` — 12 mimari karar kaydı (DEC-001..DEC-012)
    - `KNOWN_ISSUES.md` — 15 bilinen hata/risk (ISSUE-001..015)
-3. **Phase 0 başlangıcı yapıldı**
+   - `ACCEPTANCE_CHECKLIST.md` — Aşama kabul kriterleri (7 aşama + final)
+   - `BASELINE.md` — Baseline raporu (metrikler, riskler, açık sorunlar)
+   - `CHANGELOG_AI.md` — AI araçları değişiklik log şablonu + geçmiş
+   - `NEXT_AGENT_PROMPT.md` — Sonraki ajana yönelik prompt
+3. **Phase 0 tamamlandı**:
+   - PR #79 main'e merge edildi (ec3b4d1)
+   - Vercel production deployment başarılı: `https://muglamonitor.vercel.app/`
+   - `/?tab=sosyal` ve diğer lazy-loaded paneller çalışıyor
+   - "Failed to resolve module specifier" hatası çözüldü
+   - Phase 0 kabul listesi onaylandı
 
 ---
 
-## 🔄 Aktif Görev: MM-01 — PR #79 Production Import Fix Doğrulaması
+## ✅ Tamamlanan Görev: MM-01 — PR #79 Production Import Fix Doğrulaması
 
-### Ne Yapılacak
-PR #79'daki `@/` dynamic import fix'inin production build'de çalıştığını doğrulamak.
-
-### Adımlar
-1. `feature/mm-2-5-foundation` branch'i oluştur (main'den)
-2. PR #79'ı main'e merge et **VEYA** mevcut branch'i main'e rebase edip force push yap
-3. Vercel Preview deployment tetikle (GitHub PR merge veya manual deploy)
-4. Build loglarını kontrol et: `npm run build` başarılı mı?
-5. Preview URL'de `/?tab=sosyal` ve diğer lazy-loaded panelleri test et
-6. Başarılıysa → PR merge, main'i güncelle, Phase 1'e geç
-7. Başarısızsa → Hata analizi yap, fix commit et, tekrar dene
-
-### Kod Değişiklikleri (PR #79'da zaten commit edilmiş)
-- `src/pages/dashboard/tabContent.tsx`: 24 `lazyPanel()` çağrısı relative path'e çevrildi
-- `src/pages/Index.tsx`: 4 `React.lazy()` çağrısı relative path'e çevrildi
-- `@/components/dashboard/sections/` → `../../components/dashboard/sections/` veya `../components/dashboard/sections/`
-
-### Doğrulama Kriterleri
-- ✅ Vercel build başarılı (exit code 0)
-- ✅ Preview deployment erişilebilir
-- ✅ `/?tab=sosyal` sayfası yükleniyor (CultureAgriSection, SocialIntelSection vb.)
-- ✅ Console'da "Failed to resolve module specifier" hatası YOK
-- ✅ Diğer lazy-loaded sekmeler (ekonomi, çevre, turizm, ulaşım, güvenlik, enerji) çalışıyor
+**Sonuç**: Başarılı — Production'da doğrulandı
+- Vercel build başarılı (exit code 0)
+- `muglamonitor.vercel.app/?tab=sosyal` yükleniyor
+- Console'da "Failed to resolve module specifier" hatası YOK
+- Diğer lazy-loaded sekmeler (ekonomi, çevre, turizm, ulaşım, güvenlik, enerji) çalışıyor
 
 ---
 

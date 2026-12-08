@@ -103,7 +103,7 @@ Muğla Monitor 2.5, hem vatandaşlara hem de kamu kurumlarına hizmet veren, gü
 
 | ID | Görev | Aşama | Durum |
 |----|-------|-------|-------|
-| MM-01 | PR #79 / production import sorunu doğrulaması | 0 | 🔄 Devam ediyor |
+| MM-01 | PR #79 / production import sorunu doğrulaması | 0 | ✅ Tamamlandı |
 | MM-02 | Auth ve route mimarisi netleştirme | 1 | ⏳ Bekliyor |
 | MM-03 | Citizen/analyst/admin rol modeli | 1 | ⏳ Bekliyor |
 | MM-04 | RLS ve Edge Function güvenlik denetimi | 1 | ⏳ Bekliyor |

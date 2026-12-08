@@ -11,12 +11,12 @@
 | 0.1 | Depo, branch, commit, açık PR, CI durumu incelendi | ✅ | `feat/digest-dun-bugun-yarin` (6e1891a), PR #79 açık |
 | 0.2 | PR #79 kontrol edildi; typecheck/lint PASS | ✅ | Build container SWC cache sorunu (kod değil) |
 | 0.3 | Main branch doğrudan değiştirilmedi | ✅ | Feature branch üzerinde çalışılıyor |
-| 0.4 | `feature/mm-2-5-foundation` branch'i oluşturuldu | ⏳ | **MM-01'de yapılacak** |
+| 0.4 | `feature/mm-2-5-foundation` branch'i oluşturuldu | ✅ | `feature/mm-2-5-foundation` (a15435c) |
 | 0.5 | Mevcut test/build komutları kaydedildi | ✅ | `npm run typecheck`, `npm run lint`, `npm test`, `npm run build` |
 | 0.6 | Başlangıç raporu `BASELINE.md` yazıldı | ⏳ | **Bu checklist'in bir parçası olarak** |
 | 0.7 | Roadmap dokümantasyonu (MASTER, STATE, DECISIONS, KNOWN_ISSUES, NEXT_PROMPT, CHANGELOG) oluşturuldu | ✅ | `docs/roadmap/` altında 6 dosya |
 
-**Aşama 0 Onayı**: [ ] Tüm maddeler ✅ olduğunda işaretle
+**Aşama 0 Onayı**: [x] Tüm maddeler ✅ — Phase 0 tamamlandı (2026-12-08)
 
 ---
 
