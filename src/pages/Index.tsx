@@ -3,14 +3,16 @@ import { Send } from "lucide-react";
 import { useTranslation } from "@/hooks/useTranslation";
 import { DashboardHeader, resolveTelegramChannelUrl, type DashboardTab } from "@/components/dashboard/DashboardHeader";
 import { useMonitorUrlState } from "@/hooks/useMonitorUrlState";
+const SECTIONS = "../components/dashboard/sections";
+
 const TourismMovementPanel = React.lazy(
-  () => import("@/components/dashboard/sections/TourismSection").then((m) => ({ default: m.TourismMovementPanel }))
+  () => import(`${SECTIONS}/TourismSection`).then((m) => ({ default: m.TourismMovementPanel }))
 );
 const TrafficSummaryPanel = React.lazy(
-  () => import("@/components/dashboard/sections/TransportSection").then((m) => ({ default: m.TrafficSummaryPanel }))
+  () => import(`${SECTIONS}/TransportSection`).then((m) => ({ default: m.TrafficSummaryPanel }))
 );
 const ProtocolSection = React.lazy(
-  () => import("@/components/dashboard/sections/ProtocolSection").then((m) => ({ default: m.ProtocolSection }))
+  () => import(`${SECTIONS}/ProtocolSection`).then((m) => ({ default: m.ProtocolSection }))
 );
 import { useLiveData } from "@/hooks/useLiveData";
 import { SmartCard } from "@/components/intelligence/SmartCard";
@@ -22,7 +24,7 @@ import { NewsletterSignupWidget } from "@/components/dashboard/NewsletterSignupW
 import { InvestigationHub } from "@/components/investigation/InvestigationHub";
 
 const EconomyOverviewPanel = React.lazy(
-  () => import("@/components/dashboard/sections/EconomySection").then((m) => ({ default: m.EconomyOverviewPanel }))
+  () => import(`${SECTIONS}/EconomySection`).then((m) => ({ default: m.EconomyOverviewPanel }))
 );
 import {
   useDamIntelligence,

@@ -19,145 +19,149 @@ const lazyPanel = (modulePath: string, exportName: string) => {
   );
 };
 
+// Relative path from /src/pages/dashboard/ to /src/components/dashboard/sections/
+const SECTIONS = "../../components/dashboard/sections";
+const COMPONENTS = "../../components";
+
 // ── Economy ────────────────────────────────────────────────────────────────
 const EconomyOverviewPanel = lazyPanel(
-  "@/components/dashboard/sections/EconomySection",
+  `${SECTIONS}/EconomySection`,
   "EconomyOverviewPanel"
 );
 const RealEstatePanel = lazyPanel(
-  "@/components/dashboard/sections/EconomySection",
+  `${SECTIONS}/EconomySection`,
   "RealEstatePanel"
 );
 const LocalGovBudgetSection = lazyPanel(
-  "@/components/dashboard/sections/LocalGovBudgetSection",
+  `${SECTIONS}/LocalGovBudgetSection`,
   "LocalGovBudgetSection"
 );
 const AgriculturePanel = lazyPanel(
-  "@/components/dashboard/sections/CultureAgriSection",
+  `${SECTIONS}/CultureAgriSection`,
   "AgriculturePanel"
 );
 
 // ── Environment ────────────────────────────────────────────────────────────
 const WeatherClimatePanel = lazyPanel(
-  "@/components/dashboard/sections/EnvironmentSection",
+  `${SECTIONS}/EnvironmentSection`,
   "WeatherClimatePanel"
 );
 const AirQualityPanel = lazyPanel(
-  "@/components/dashboard/sections/EnvironmentSection",
+  `${SECTIONS}/EnvironmentSection`,
   "AirQualityPanel"
 );
 const WaterDamsPanel = lazyPanel(
-  "@/components/dashboard/sections/EnvironmentSection",
+  `${SECTIONS}/EnvironmentSection`,
   "WaterDamsPanel"
 );
 const FireRiskIndicator = lazyPanel(
-  "@/components/FireRiskIndicator",
+  `${COMPONENTS}/FireRiskIndicator`,
   "FireRiskIndicator"
 );
 
 // ── Tourism ────────────────────────────────────────────────────────────────
 const TourismMovementPanel = lazyPanel(
-  "@/components/dashboard/sections/TourismSection",
+  `${SECTIONS}/TourismSection`,
   "TourismMovementPanel"
 );
 const AccommodationPanel = lazyPanel(
-  "@/components/dashboard/sections/TourismSection",
+  `${SECTIONS}/TourismSection`,
   "AccommodationPanel"
 );
 const VisitorProfilePanel = lazyPanel(
-  "@/components/dashboard/sections/TourismSection",
+  `${SECTIONS}/TourismSection`,
   "VisitorProfilePanel"
 );
 const TourismForecastPanel = lazyPanel(
-  "@/components/TourismForecastPanel",
+  `${COMPONENTS}/TourismForecastPanel`,
   "TourismForecastPanel"
 );
 const GastronomySection = lazyPanel(
-  "@/components/dashboard/sections/GastronomySection",
+  `${SECTIONS}/GastronomySection`,
   "GastronomySection"
 );
 const CulturalHeritagePanel = lazyPanel(
-  "@/components/dashboard/sections/CultureAgriSection",
+  `${SECTIONS}/CultureAgriSection`,
   "CulturalHeritagePanel"
 );
 
 // ── Transport (Ulaşım) ─────────────────────────────────────────────────────
 const MultimodalRoutePlanner = lazyPanel(
-  "@/components/dashboard/sections/MultimodalRoutePlanner",
+  `${SECTIONS}/MultimodalRoutePlanner`,
   "MultimodalRoutePlanner"
 );
 const TrafficDensityMap = lazyPanel(
-  "@/components/dashboard/sections/TrafficDensityMap",
+  `${SECTIONS}/TrafficDensityMap`,
   "TrafficDensityMap"
 );
 const InfrastructureProjectsPanel = lazyPanel(
-  "@/components/dashboard/sections/TransportSection",
+  `${SECTIONS}/TransportSection`,
   "InfrastructureProjectsPanel"
 );
 const FlightTrackerSection = lazyPanel(
-  "@/components/dashboard/sections/FlightTrackerSection",
+  `${SECTIONS}/FlightTrackerSection`,
   "FlightTrackerSection"
 );
 const BusScheduleSection = lazyPanel(
-  "@/components/dashboard/sections/BusScheduleSection",
+  `${SECTIONS}/BusScheduleSection`,
   "BusScheduleSection"
 );
 
 // ── Social (Sosyal) ────────────────────────────────────────────────────────
 const SocialIntelSection = lazyPanel(
-  "@/components/dashboard/sections/SocialIntelSection",
+  `${SECTIONS}/SocialIntelSection`,
   "SocialIntelSection"
 );
 const TrendTopicsSection = lazyPanel(
-  "@/components/dashboard/sections/TrendTopicsSection",
+  `${SECTIONS}/TrendTopicsSection`,
   "TrendTopicsSection"
 );
 const DemographicsPanel = lazyPanel(
-  "@/components/dashboard/sections/SocialSection",
+  `${SECTIONS}/SocialSection`,
   "DemographicsPanel"
 );
 const EducationPanel = lazyPanel(
-  "@/components/dashboard/sections/SocialSection",
+  `${SECTIONS}/SocialSection`,
   "EducationPanel"
 );
 const HealthPanel = lazyPanel(
-  "@/components/dashboard/sections/SocialSection",
+  `${SECTIONS}/SocialSection`,
   "HealthPanel"
 );
 const LifeQualityPanel = lazyPanel(
-  "@/components/dashboard/sections/SocialSection",
+  `${SECTIONS}/SocialSection`,
   "LifeQualityPanel"
 );
 const CultureEventsPanel = lazyPanel(
-  "@/components/dashboard/sections/CultureAgriSection",
+  `${SECTIONS}/CultureAgriSection`,
   "CultureEventsPanel"
 );
 
 // ── Security (Güvenlik) ────────────────────────────────────────────────────
 const SecurityOverviewPanel = lazyPanel(
-  "@/components/dashboard/sections/SecuritySection",
+  `${SECTIONS}/SecuritySection`,
   "SecurityOverviewPanel"
 );
 const EmergencyPanel = lazyPanel(
-  "@/components/dashboard/sections/SecuritySection",
+  `${SECTIONS}/SecuritySection`,
   "EmergencyPanel"
 );
 const RadarTrafficMapPanel = lazyPanel(
-  "@/components/dashboard/sections/SecuritySection",
+  `${SECTIONS}/SecuritySection`,
   "RadarTrafficMapPanel"
 );
 
 // ── Energy (Enerji) ────────────────────────────────────────────────────────
 const EnergyConsumptionPanel = lazyPanel(
-  "@/components/dashboard/sections/EnergySection",
+  `${SECTIONS}/EnergySection`,
   "EnergyConsumptionPanel"
 );
 const RenewableEnergyPanel = lazyPanel(
-  "@/components/dashboard/sections/EnergySection",
+  `${SECTIONS}/EnergySection`,
   "RenewableEnergyPanel"
 );
 const SustainabilityPanel = lazyPanel(
-  "@/components/dashboard/sections/EnergySection",
+  `${SECTIONS}/EnergySection`,
   "SustainabilityPanel"
 );
 
