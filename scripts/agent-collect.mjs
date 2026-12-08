@@ -646,21 +646,24 @@ export async function fetchOpenSourceRssFallback(group, fetchImpl = globalThis.f
       const rawPubDate = item.pubDate ?? item.published ?? item.updated ?? item.date ?? null;
 
       // Handle different content structures:
-      // RSS: item.content.encoded (string) or item.description (string)
-      // Atom: item.content.value (string) or item.summary.value (string)
+      // RSS: prefer content:encoded (fuller) over description; Atom: content.value/summary.value
       let rawContent = "";
-      if (typeof item.content === "string") {
+      if (item.content?.encoded) {
+        // RSS <content:encoded> - fullest content
+        rawContent = item.content.encoded;
+      } else if (typeof item.content === "string") {
         rawContent = item.content;
       } else if (item.content?.value) {
+        // Atom <content>
         rawContent = item.content.value;
-      } else if (typeof item.description === "string") {
-        rawContent = item.description;
       } else if (item.summary?.value) {
+        // Atom <summary>
         rawContent = item.summary.value;
       } else if (typeof item.summary === "string") {
         rawContent = item.summary;
-      } else if (item.content?.encoded) {
-        rawContent = item.content.encoded;
+      } else if (typeof item.description === "string") {
+        // RSS <description> - fallback
+        rawContent = item.description;
       }
       const description = rawContent
         .replace(/<[^>]+>/g, " ")
