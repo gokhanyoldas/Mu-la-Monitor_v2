@@ -10,6 +10,16 @@ const OSINTDashboard = lazy(() => import("./pages/OSINTDashboard"));
 const DistrictPage   = lazy(() => import("./pages/DistrictPage"));
 const NotFound       = lazy(() => import("./pages/NotFound"));
 
+// Institutional (analyst/admin) pages - lazy loaded
+const AdminDashboard = lazy(() => import("./pages/admin/AdminDashboard"));
+const DataQualityPage = lazy(() => import("./pages/admin/DataQualityPage"));
+const InstitutionalMap = lazy(() => import("./pages/admin/InstitutionalMap"));
+
+// Citizen protected pages
+const ProfilePage = lazy(() => import("./pages/citizen/ProfilePage"));
+const NotificationsPage = lazy(() => import("./pages/citizen/NotificationsPage"));
+const SavedPlacesPage = lazy(() => import("./pages/citizen/SavedPlacesPage"));
+
 const PageLoader = () => (
   <div className="min-h-screen bg-background flex items-center justify-center">
     <div className="text-center">
@@ -20,6 +30,7 @@ const PageLoader = () => (
     </div>
   </div>
 );
+
 import { intelligenceHub } from "@/lib/intelligence-hub";
 import { DataQualityDashboard } from "@/components/DataQualityDashboard";
 import { RealtimeAlertBanner } from "@/components/RealtimeAlertBanner";
@@ -31,6 +42,7 @@ import { UnifiedIntelligenceProvider } from "@/contexts/UnifiedIntelligenceConte
 import { LivingLexiconDrawer } from "@/components/social/LivingLexiconDrawer";
 import { NewsletterActionBanner } from "@/components/dashboard/NewsletterActionBanner";
 import { useSupabaseRealtimeSync } from "@/hooks/useSupabaseRealtimeSync";
+import { ProtectedRoute, CitizenRoute, InstitutionalRoute, PublicRoute } from "@/components/auth/RouteGuards";
 
 function AppContent() {
   const {
@@ -78,11 +90,35 @@ function AppContent() {
       <NewsletterActionBanner />
       <Suspense fallback={<PageLoader />}>
       <Routes>
-        <Route path="/" element={<Index />} />
-        <Route path="/sosyal-istihbarat" element={<SocialIntel />} />
-        <Route path="/social-intel" element={<SocialIntel />} />
-        <Route path="/osint" element={<OSINTDashboard />} />
-        <Route path="/ilce/:ilceId" element={<DistrictPage />} />
+        {/* Public routes - accessible to everyone (guest, citizen, analyst, admin) */}
+        <Route element={<PublicRoute />}>
+          <Route path="/" element={<Index />} />
+          <Route path="/ilce/:ilceId" element={<DistrictPage />} />
+          {/* Critical public alerts - accessible without login */}
+          <Route path="/uyari/*" element={<Index />} />
+        </Route>
+
+        {/* Protected routes - requires citizen, analyst, or admin (authenticated) */}
+        <Route element={<CitizenRoute />}>
+          <Route path="/profil" element={<ProfilePage />} />
+          <Route path="/bildirimler" element={<NotificationsPage />} />
+          <Route path="/kayitli-yerler" element={<SavedPlacesPage />} />
+        </Route>
+
+        {/* Institutional routes - requires analyst or admin */}
+        <Route element={<InstitutionalRoute />}>
+          <Route path="/yonetim" element={<AdminDashboard />} />
+          <Route path="/yonetim/harita" element={<InstitutionalMap />} />
+          <Route path="/yonetim/veri-kalitesi" element={<DataQualityPage />} />
+        </Route>
+
+        {/* Legacy social/OSINT routes - keep accessible but under citizen route for personalization */}
+        <Route element={<CitizenRoute />}>
+          <Route path="/sosyal-istihbarat" element={<SocialIntel />} />
+          <Route path="/social-intel" element={<SocialIntel />} />
+          <Route path="/osint" element={<OSINTDashboard />} />
+        </Route>
+
         <Route path="*" element={<NotFound />} />
       </Routes>
       </Suspense>

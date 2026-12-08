@@ -2,7 +2,7 @@ import { useState, useEffect, createContext, useContext } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { User, Session } from "@supabase/supabase-js";
 
-export type UserRole = "admin" | "analyst" | "user" | "guest";
+export type UserRole = "admin" | "analyst" | "citizen" | "guest";
 
 interface AuthContextType {
   user: User | null;
@@ -13,6 +13,8 @@ interface AuthContextType {
   hasDashboardAccess: boolean;
   role: UserRole;
   isAdmin: boolean;
+  isAnalyst: boolean;
+  isCitizen: boolean;
   canManageData: boolean;
   canGenerateAI: boolean;
   canGenerateExecutiveReport: boolean;
@@ -34,6 +36,8 @@ const AuthContext = createContext<AuthContextType>({
   hasDashboardAccess: false,
   role: "guest",
   isAdmin: false,
+  isAnalyst: false,
+  isCitizen: false,
   canManageData: false,
   canGenerateAI: false,
   canGenerateExecutiveReport: false,
@@ -52,12 +56,14 @@ export const useAuth = () => useContext(AuthContext);
 
 function resolveUserRole(session: Session | null, user: User | null): UserRole {
   if (!session || !user) return "guest";
-  const rawRole = (session.user?.app_metadata?.role ?? user.app_metadata?.role ?? "user")
+  const rawRole = (session.user?.app_metadata?.role ?? user.app_metadata?.role ?? "citizen")
     .toString()
     .toLowerCase();
   if (rawRole === "admin") return "admin";
   if (rawRole === "analyst") return "analyst";
-  return "user";
+  // Legacy "user" role maps to "citizen" for backward compatibility
+  if (rawRole === "user") return "citizen";
+  return "citizen";
 }
 
 export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
@@ -154,6 +160,8 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
   const hasDashboardAccess = isAuthenticated || isGuest;
   const role = resolveUserRole(session, user);
   const isAdmin = isAuthenticated && role === "admin";
+  const isAnalyst = isAuthenticated && role === "analyst";
+  const isCitizen = isAuthenticated && role === "citizen";
   const canManageData = isAuthenticated && (role === "admin" || role === "analyst");
   const canGenerateAI = isAuthenticated;
   const canGenerateExecutiveReport = canManageData;
@@ -170,6 +178,8 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
         hasDashboardAccess,
         role,
         isAdmin,
+        isAnalyst,
+        isCitizen,
         canManageData,
         canGenerateAI,
         canGenerateExecutiveReport,
