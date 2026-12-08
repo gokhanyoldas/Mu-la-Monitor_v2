@@ -25,6 +25,28 @@ import {
 } from "../api/_lib/telegramDigestFormatter.mjs";
 
 // ──────────────────────────────────────────────────────────────────────────────
+// feedsmith v3.x — RFC-compliant RSS/Atom/JSON Feed parsing
+// ──────────────────────────────────────────────────────────────────────────────
+
+import { parseFeed } from "feedsmith";
+
+/**
+ * Basit XML well-formedness kontrolü: kök elementin (rss/feed) doğru kapandığını doğrular.
+ * feedsmith çok toleranslıdır ve bozuk XML'leri de parse edebilir; bu fonksiyon
+ * eksik kapanış etiketlerini tespit edip uyarı loglamak için kullanılır.
+ */
+function isXmlWellFormed(xml) {
+  const trimmed = xml.trim();
+  if (trimmed.startsWith("<rss") || trimmed.includes("<rss ")) {
+    return trimmed.endsWith("</rss>");
+  }
+  if (trimmed.startsWith("<feed") || trimmed.includes("<feed ")) {
+    return trimmed.endsWith("</feed>");
+  }
+  return true; // Bilinmeyen format, risk almayalım
+}
+
+// ──────────────────────────────────────────────────────────────────────────────
 // HTTP / geri çekilme yardımcıları (bu modüle özeldir, dışa aktarılmayabilir)
 // ──────────────────────────────────────────────────────────────────────────────
 
@@ -513,14 +535,15 @@ export function buildGroundingPrompt(group, now = new Date()) {
 // ──────────────────────────────────────────────────────────────────────────────
 
 /**
- * Google News RSS yedeği: Gemini kota tükenmesi durumunda Muğla başlıklarını
+ * Google News RSS/Atom yedeği: Gemini kota tükenmesi durumunda Muğla başlıklarını
  * ücretsiz açık kaynaklardan sentezler.
+ * feedsmith v3.x kullanarak RSS 2.0, Atom 1.0 ve JSON Feed'i standartlaştırır.
  */
 export async function fetchOpenSourceRssFallback(group, fetchImpl = globalThis.fetch, now = new Date()) {
   if (typeof fetchImpl !== "function") return [];
   const districts = Array.isArray(group?.districts) ? group.districts : ["Muğla"];
 
-  // Multiple RSS sources for better coverage (Google News + optional local sources)
+  // Multiple RSS/Atom sources for better coverage (Google News + optional local sources)
   const rssSources = [
     {
       label: "Google News (Muğla Genel)",
@@ -544,7 +567,7 @@ export async function fetchOpenSourceRssFallback(group, fetchImpl = globalThis.f
             {
               method: "GET",
               headers: {
-                Accept: "application/rss+xml, application/xml, text/xml;q=0.9, */*;q=0.8",
+                Accept: "application/rss+xml, application/atom+xml, application/xml, text/xml;q=0.9, */*;q=0.8",
                 "User-Agent": "MuglaMonitor-RSS/2.0",
               },
             },
@@ -565,51 +588,108 @@ export async function fetchOpenSourceRssFallback(group, fetchImpl = globalThis.f
   const rssCutoffMs = Date.parse(getFreshnessCutoffIso(now));
 
   for (const { source, xml, error } of results) {
-    if (error || !xml || typeof xml !== "string") continue;
+    if (error || !xml || typeof xml !== "string") {
+      if (error) {
+        console.warn(`[1. Ajan] [RSS ${source.label}] Atlandı: ${error}`);
+      }
+      continue;
+    }
 
-    const itemRe = /<item>([\s\S]*?)<\/item>/gi;
-    let match;
-    while ((match = itemRe.exec(xml)) !== null && allItems.length < 20) {
-      const block = match[1];
-      const rawTitle = (block.match(/<title>(?:<!\[CDATA\[)?([\s\S]*?)(?:\]\]>)?<\/title>/i)?.[1] || "")
-        .replace(/<[^>]+>/g, "")
-        .replace(/&amp;/g, "&")
-        .replace(/&quot;/g, '"')
-        .replace(/&#39;/g, "'")
-        .trim();
-      const rawLink = (block.match(/<link>([\s\S]*?)<\/link>/i)?.[1] || "").trim();
-      const rawSource = (block.match(/<source[^>]*>(?:<!\[CDATA\[)?([\s\S]*?)(?:\]\]>)?<\/source>/i)?.[1] || "Yerel Basın RSS").trim();
-      const rawPubDate = (block.match(/<pubDate>([\s\S]*?)<\/pubDate>/i)?.[1] || "").trim();
-      // HTML-stripped description / contentSnippet for real-world impact summarization
-      const rawDescription = (block.match(/<description>(?:<!\[CDATA\[)?([\s\S]*?)(?:\]\]>)?<\/description>/i)?.[1] || "")
-        .replace(/<[^>]+>/g, " ")
-        .replace(/&amp;/g, "&")
-        .replace(/&quot;/g, '"')
-        .replace(/&#39;/g, "'")
-        .replace(/&nbsp;/g, " ")
-        .replace(/\s+/g, " ")
-        .trim();
-      const rawContentEncoded = (block.match(/<content:encoded>(?:<!\[CDATA\[)?([\s\S]*?)(?:\]\]>)?<\/content:encoded>/i)?.[1] || "")
-        .replace(/<[^>]+>/g, " ")
-        .replace(/&amp;/g, "&")
-        .replace(/&quot;/g, '"')
-        .replace(/&#39;/g, "'")
-        .replace(/&nbsp;/g, " ")
-        .replace(/\s+/g, " ")
-        .trim();
-      const description = rawContentEncoded || rawDescription || "";
+    // XML well-formedness kontrolü: feedsmith bozuk XML'leri de parse edebilir,
+    // ama eksik kapanış etiketleri veri kaybına yol açabilir.
+    if (!isXmlWellFormed(xml)) {
+      console.warn(`[1. Ajan] [RSS ${source.label}] Parse hatası (bozuk XML: eksik kapanış etiketleri), kaynak atlanıyor`);
+      continue;
+    }
+
+    // Parse with feedsmith (handles RSS 2.0, Atom 1.0, JSON Feed)
+    // Returns { format: 'rss'|'atom'|'json', feed: FeedObject }
+    let result;
+    try {
+      result = parseFeed(xml, { url: source.url });
+    } catch (parseErr) {
+      console.warn(`[1. Ajan] [RSS ${source.label}] Parse hatası, kaynak atlanıyor: ${parseErr?.message || parseErr}`);
+      continue;
+    }
+
+    // feedsmith returns { format, feed } where feed.items (RSS) or feed.entries (Atom)
+    const feed = result?.feed;
+    if (!feed) {
+      console.warn(`[1. Ajan] [RSS ${source.label}] Parse sonucu boş, kaynak atlanıyor`);
+      continue;
+    }
+
+    // Get items array - RSS uses feed.items, Atom uses feed.entries
+    const items = feed.items ?? feed.entries ?? [];
+    if (!Array.isArray(items) || items.length === 0) continue;
+
+    for (const item of items) {
+      if (allItems.length >= 20) break;
+
+      // Handle different title structures: RSS=string, Atom={value: string}
+      const rawTitle = (typeof item.title === "string" ? item.title : item.title?.value || "").trim();
       if (!rawTitle) continue;
 
-      // Deduplicate by title across sources
+      // Handle different link structures: RSS=string, Atom=links[].href
+      const rawLink = (item.link || (Array.isArray(item.links) && item.links[0]?.href) || "").trim();
+
+      // Handle different author structures: RSS=source.title, Atom=authors[].name
+      const rawSource = (
+        item.source?.title ||
+        (Array.isArray(item.authors) && item.authors[0]?.name) ||
+        feed.title?.value ||  // Atom feed title
+        feed.title ||         // RSS feed title
+        "Yerel Basın RSS"
+      ).trim();
+
+      // Handle different date structures: RSS=pubDate, Atom=published/updated
+      const rawPubDate = item.pubDate ?? item.published ?? item.updated ?? item.date ?? null;
+
+      // Handle different content structures:
+      // RSS: prefer content:encoded (fuller) over description; Atom: content.value/summary.value
+      let rawContent = "";
+      if (item.content?.encoded) {
+        // RSS <content:encoded> - fullest content
+        rawContent = item.content.encoded;
+      } else if (typeof item.content === "string") {
+        rawContent = item.content;
+      } else if (item.content?.value) {
+        // Atom <content>
+        rawContent = item.content.value;
+      } else if (item.summary?.value) {
+        // Atom <summary>
+        rawContent = item.summary.value;
+      } else if (typeof item.summary === "string") {
+        rawContent = item.summary;
+      } else if (typeof item.description === "string") {
+        // RSS <description> - fallback
+        rawContent = item.description;
+      }
+      const description = rawContent
+        .replace(/<[^>]+>/g, " ")
+        .replace(/&amp;/g, "&")
+        .replace(/&quot;/g, '"')
+        .replace(/&#39;/g, "'")
+        .replace(/&nbsp;/g, " ")
+        .replace(/\s+/g, " ")
+        .trim();
+
+      // Deduplicate by title across sources (Turkish locale)
       const titleKey = rawTitle.toLocaleLowerCase("tr-TR");
       if (seenTitles.has(titleKey)) continue;
       seenTitles.add(titleKey);
 
-      const parsedDate = rawPubDate && !Number.isNaN(Date.parse(rawPubDate))
-        ? new Date(rawPubDate).toISOString()
-        : now.toISOString();
-      // Veri tazeliği: 48 saatten eski RSS öğelerini (örn. aylar önceki yangın haberi) ele
-      if (Number.isFinite(Date.parse(parsedDate)) && Date.parse(parsedDate) < rssCutoffMs) continue;
+      // Normalize published date to ISO string
+      let parsedDate = now.toISOString();
+      if (rawPubDate) {
+        const d = rawPubDate instanceof Date ? rawPubDate : new Date(rawPubDate);
+        if (!Number.isNaN(d.getTime())) {
+          parsedDate = d.toISOString();
+        }
+      }
+
+      // Veri tazeliği: 48 saatten eski öğeleri ele
+      if (Date.parse(parsedDate) < rssCutoffMs) continue;
 
       allItems.push({
         id: `rss-${deterministicUuid("rss_item", rawTitle).slice(0, 12)}`,
