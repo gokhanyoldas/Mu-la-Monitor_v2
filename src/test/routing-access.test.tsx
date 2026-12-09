@@ -37,16 +37,21 @@ vi.mock("@/hooks/useLiveData", () => ({
   useLiveData: () => ({ data: null }),
 }));
 
-vi.mock("@/hooks/useTranslation", () => ({
-  useTranslation: () => ({
-    lang: "tr",
-    t: (key: string) => key,
-    translate: (key: string) => key,
-  }),
-  I18nProvider: ({ children }: { children: React.ReactNode }) => <>{children}</>,
-}));
+// Fix 1: Use importOriginal to preserve all real exports (translateText, I18nProvider, etc.)
+vi.mock("@/hooks/useTranslation", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/hooks/useTranslation")>();
+  return {
+    ...actual,
+    useTranslation: () => ({
+      lang: "tr" as const,
+      t: (key: string) => key,
+      translate: (text: any) => (typeof text === "string" ? text : String(text ?? "")),
+    }),
+    I18nProvider: ({ children }: { children: React.ReactNode }) => <>{children}</>,
+  };
+});
 
-// Fix 1: Properly mock useMonitorStore - call selector with full state object
+// Fix: Properly mock useMonitorStore - call selector with full state object
 vi.mock("@/store/useMonitorStore", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/store/useMonitorStore")>();
   const initialState = actual.useMonitorStore.getState();
@@ -115,12 +120,9 @@ const renderWithProviders = (ui: React.ReactNode, route = "/") => {
   );
 };
 
-// Fix 2: Use waitFor with UI-based assertion instead of checking capturedAuth.isLoading
-// The useAuth hook returns isLoading: true initially, then false after session check
+// Helper to wait for auth loading to complete (UI-based)
 const waitForAuthSettled = async () => {
   await waitFor(() => {
-    // The auth loading completes when the page renders without loading spinner
-    // We can check for a known element that appears after loading
     expect(screen.queryByText(/Yetki kontrol ediliyor/i)).not.toBeInTheDocument();
   }, { timeout: 5000 });
 };
@@ -212,6 +214,12 @@ describe("Routing Access Control — Dual Layer Architecture", () => {
 
       await waitForAuthSettled();
 
+      // Wait for auth state to settle and role to be resolved
+      await waitFor(() => {
+        expect(capturedAuth.current?.role).toBe("guest");
+        expect(capturedAuth.current?.isGuest).toBe(true);
+      });
+
       // Should show access denied notice for guest
       expect(screen.getByText(/Bu Alan Yetkili Kullanıcılara Açık/i)).toBeInTheDocument();
       // Fix: Use getByRole for buttons to avoid collision with paragraph text
@@ -248,8 +256,11 @@ describe("Routing Access Control — Dual Layer Architecture", () => {
 
       await waitForAuthSettled();
 
-      expect(capturedAuth.current?.role).toBe("user");
-      expect(capturedAuth.current?.isAuthenticated).toBe(true);
+      // Fix 2: Wait for auth state to settle with role="user"
+      await waitFor(() => {
+        expect(capturedAuth.current?.role).toBe("user");
+        expect(capturedAuth.current?.isAuthenticated).toBe(true);
+      });
 
       // Should show access denied notice for authenticated non-authorized user
       expect(screen.getByText(/Yetkisiz Erişim/i)).toBeInTheDocument();
@@ -286,9 +297,12 @@ describe("Routing Access Control — Dual Layer Architecture", () => {
 
       await waitForAuthSettled();
 
-      expect(capturedAuth.current?.role).toBe("admin");
-      expect(capturedAuth.current?.isAdmin).toBe(true);
-      expect(capturedAuth.current?.canManageData).toBe(true);
+      // Fix 2: Wait for auth state to settle with role="admin"
+      await waitFor(() => {
+        expect(capturedAuth.current?.role).toBe("admin");
+        expect(capturedAuth.current?.isAdmin).toBe(true);
+        expect(capturedAuth.current?.canManageData).toBe(true);
+      });
 
       // Should render the protected content
       expect(screen.getByTestId("admin-content")).toBeInTheDocument();
@@ -322,9 +336,12 @@ describe("Routing Access Control — Dual Layer Architecture", () => {
 
       await waitForAuthSettled();
 
-      expect(capturedAuth.current?.role).toBe("analyst");
-      expect(capturedAuth.current?.canManageData).toBe(true);
-      expect(capturedAuth.current?.isAdmin).toBe(false);
+      // Fix 2: Wait for auth state to settle with role="analyst"
+      await waitFor(() => {
+        expect(capturedAuth.current?.role).toBe("analyst");
+        expect(capturedAuth.current?.canManageData).toBe(true);
+        expect(capturedAuth.current?.isAdmin).toBe(false);
+      });
 
       // Should render the protected content
       expect(screen.getByTestId("analyst-content")).toBeInTheDocument();
