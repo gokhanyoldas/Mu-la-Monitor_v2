@@ -150,7 +150,7 @@ describe("Routing Access Control — Dual Layer Architecture", () => {
       await waitForAuthSettled();
 
       // Index page should render (check for a known element)
-      expect(screen.getByText(/Muğla Monitör|Bölgesel İstihbarat/i)).toBeInTheDocument();
+      expect(screen.getAllByText(/Muğla Monitör|Bölgesel İstihbarat/i).length).toBeGreaterThan(0);
     });
 
     it("shows DashboardHeader with tab navigation for guests", async () => {
