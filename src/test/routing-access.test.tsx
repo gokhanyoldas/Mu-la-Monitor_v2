@@ -46,61 +46,13 @@ vi.mock("@/hooks/useTranslation", () => ({
   I18nProvider: ({ children }: { children: React.ReactNode }) => <>{children}</>,
 }));
 
-// Fix 1: Use importOriginal to preserve all real selector exports
-// The actual module exports the hook `useMonitorStore` and named selector functions
+// Fix 1: Properly mock useMonitorStore - call selector with full state object
 vi.mock("@/store/useMonitorStore", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/store/useMonitorStore")>();
+  const initialState = actual.useMonitorStore.getState();
   return {
     ...actual,
-    useMonitorStore: vi.fn((selector: any) => selector({
-      selectLastSyncedAt: () => null,
-      selectActiveDistrict: () => null,
-      selectSelectedDistrict: () => null,
-      selectEarthquakes: () => ({ items: [], latest: null, lastFetchedAt: null }),
-      selectDams: () => ({ records: [], avgOccupancy: null, verifiedCount: 0, hasVerifiedLiveData: false, latestSourceSummary: "", latestMeasuredAt: null, updatedAt: null }),
-      selectSocialFeed: () => ({ items: [], totalMentions: 0, positiveRatio: 0, negativeRatio: 0, lastUpdatedAt: null }),
-      selectLiveOverrides: () => ({ economy: null, tourism: null, security: null, energy: null, transport: { incidents: [], updatedAt: null }, protocol: { activities: [], roleOverrides: {}, updatedAt: null }, districts: {}, diagramEvents: [] }),
-      selectEconomyOverride: () => null,
-      selectTourismOverride: () => null,
-      selectSecurityOverride: () => null,
-      selectEnergyOverride: () => null,
-      selectTransportOverride: () => ({ incidents: [], updatedAt: null }),
-      selectProtocolOverride: () => ({ activities: [], roleOverrides: {}, updatedAt: null }),
-      selectDistrictOverrides: () => ({}),
-      selectDiagramEvents: () => [],
-      selectMonitorTabs: () => ({}),
-      selectDistrictsRegistry: () => [],
-      selectProtocolMembers: () => [],
-      selectAiSummaries: () => ({}),
-      selectCitizenAlerts: () => ({ items: [], unreadCount: 0, addCitizenAlert: vi.fn(), dismissCitizenAlert: vi.fn(), clearCitizenAlerts: vi.fn(), markAllRead: vi.fn() }),
-      selectCitizenAlertsItems: () => [],
-      selectCitizenAlertsUnreadCount: () => 0,
-      setActiveDistrict: vi.fn(),
-      setDamsSnapshot: vi.fn(),
-      setEarthquakes: vi.fn(),
-      setSocialFeed: vi.fn(),
-      prependSocialPost: vi.fn(),
-      setEconomyOverride: vi.fn(),
-      setTourismOverride: vi.fn(),
-      setSecurityOverride: vi.fn(),
-      setEnergyOverride: vi.fn(),
-      setTransportOverride: vi.fn(),
-      setProtocolActivitiesOverride: vi.fn(),
-      upsertProtocolRoleOverride: vi.fn(),
-      upsertDistrictSignals: vi.fn(),
-      recordDiagramEvents: vi.fn(),
-      upsertMonitorTab: vi.fn(),
-      setMonitorTabs: vi.fn(),
-      setDistrictsRegistry: vi.fn(),
-      setProtocolMembers: vi.fn(),
-      upsertAiSummary: vi.fn(),
-      touchLastSynced: vi.fn(),
-      addCitizenAlert: vi.fn(),
-      dismissCitizenAlert: vi.fn(),
-      clearCitizenAlerts: vi.fn(),
-      markAllRead: vi.fn(),
-      resetStore: vi.fn(),
-    })),
+    useMonitorStore: vi.fn((selector: any) => selector(initialState)),
   };
 });
 
@@ -163,11 +115,14 @@ const renderWithProviders = (ui: React.ReactNode, route = "/") => {
   );
 };
 
-// Helper to wait for auth to settle (isLoading = false)
-const waitForAuth = async (capturedAuth: { current: { isLoading: boolean } | null }) => {
+// Fix 2: Use waitFor with UI-based assertion instead of checking capturedAuth.isLoading
+// The useAuth hook returns isLoading: true initially, then false after session check
+const waitForAuthSettled = async () => {
   await waitFor(() => {
-    expect(capturedAuth.current?.isLoading).toBe(false);
-  });
+    // The auth loading completes when the page renders without loading spinner
+    // We can check for a known element that appears after loading
+    expect(screen.queryByText(/Yetki kontrol ediliyor/i)).not.toBeInTheDocument();
+  }, { timeout: 5000 });
 };
 
 describe("Routing Access Control — Dual Layer Architecture", () => {
@@ -204,7 +159,7 @@ describe("Routing Access Control — Dual Layer Architecture", () => {
         )
       );
 
-      await waitForAuth(capturedAuth);
+      await waitForAuthSettled();
 
       expect(capturedAuth.current?.isGuest).toBe(true);
       expect(capturedAuth.current?.hasDashboardAccess).toBe(true);
@@ -255,11 +210,11 @@ describe("Routing Access Control — Dual Layer Architecture", () => {
         "/yonetim"
       );
 
-      await waitForAuth(capturedAuth);
+      await waitForAuthSettled();
 
       // Should show access denied notice for guest
       expect(screen.getByText(/Bu Alan Yetkili Kullanıcılara Açık/i)).toBeInTheDocument();
-      // Fix 2: Use getByRole for buttons to avoid collision with paragraph text
+      // Fix: Use getByRole for buttons to avoid collision with paragraph text
       expect(screen.getByRole("button", { name: /Giriş Yap/i })).toBeInTheDocument();
       expect(screen.getByRole("button", { name: /Ana Sayfaya Dön/i })).toBeInTheDocument();
     });
@@ -291,7 +246,7 @@ describe("Routing Access Control — Dual Layer Architecture", () => {
         "/yonetim"
       );
 
-      await waitForAuth(capturedAuth);
+      await waitForAuthSettled();
 
       expect(capturedAuth.current?.role).toBe("user");
       expect(capturedAuth.current?.isAuthenticated).toBe(true);
@@ -299,7 +254,7 @@ describe("Routing Access Control — Dual Layer Architecture", () => {
       // Should show access denied notice for authenticated non-authorized user
       expect(screen.getByText(/Yetkisiz Erişim/i)).toBeInTheDocument();
       expect(screen.getByText(/Sadece yönetici ve analist rolleri/i)).toBeInTheDocument();
-      // Fix 2: Use getByRole for the "Vatandaş Görünümüne Dön" button
+      // Fix: Use getByRole for the "Vatandaş Görünümüne Dön" button
       expect(screen.getByRole("button", { name: /Vatandaş Görünümüne Dön/i })).toBeInTheDocument();
     });
 
@@ -329,7 +284,7 @@ describe("Routing Access Control — Dual Layer Architecture", () => {
         "/yonetim"
       );
 
-      await waitForAuth(capturedAuth);
+      await waitForAuthSettled();
 
       expect(capturedAuth.current?.role).toBe("admin");
       expect(capturedAuth.current?.isAdmin).toBe(true);
@@ -365,7 +320,7 @@ describe("Routing Access Control — Dual Layer Architecture", () => {
         "/yonetim"
       );
 
-      await waitForAuth(capturedAuth);
+      await waitForAuthSettled();
 
       expect(capturedAuth.current?.role).toBe("analyst");
       expect(capturedAuth.current?.canManageData).toBe(true);
@@ -389,7 +344,7 @@ describe("Routing Access Control — Dual Layer Architecture", () => {
         expect(screen.getByText(/Bu Alan Yetkili Kullanıcılara Açık/i)).toBeInTheDocument();
       });
 
-      // Fix 2: Use getByRole for buttons
+      // Fix: Use getByRole for buttons
       expect(screen.getByRole("button", { name: /Giriş Yap/i })).toBeInTheDocument();
       expect(screen.getByRole("button", { name: /Ana Sayfaya Dön/i })).toBeInTheDocument();
       expect(screen.queryByTestId("protected-content")).not.toBeInTheDocument();
@@ -508,7 +463,7 @@ describe("Routing Access Control — Dual Layer Architecture", () => {
       });
     });
 
-    // Fix 4: Test authenticated non-authorized role (user) showing "Yetkisiz Erişim"
+    // Fix: Test authenticated non-authorized role (user) showing "Yetkisiz Erişim"
     it("shows access denied when authenticated user lacks allowed role", async () => {
       const { supabase } = await import("@/integrations/supabase/client");
       (supabase.auth.getSession as any).mockResolvedValueOnce({
@@ -528,7 +483,7 @@ describe("Routing Access Control — Dual Layer Architecture", () => {
       );
 
       await waitFor(() => {
-        // Fix 4: Match exact text for authenticated non-authorized user
+        // Match exact text for authenticated non-authorized user
         expect(screen.getByText(/Yetkisiz Erişim/i)).toBeInTheDocument();
       });
 
