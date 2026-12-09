@@ -24,6 +24,7 @@ import {
   selectEconomyOverride,
 } from "@/store/useMonitorStore";
 import { DataOriginBadge } from "../DataOriginBadge";
+import { DataFreshnessBadge } from "@/components/common/DataFreshnessBadge";
 
 const radarPoints = [
   { name: "Bodrum - Milas Arası", lat: 37.28, lng: 27.67, type: "radar" },
@@ -224,6 +225,13 @@ export const SecurityOverviewPanel = () => {
       count={publicOrderEvents.length > 0 ? publicOrderEvents.length : undefined}
     >
       <DataOriginBadge origin={hasVerifiedLiveData ? "live" : "reference"} className="mb-2" />
+        <div className="flex items-center justify-end mb-2">
+          <DataFreshnessBadge
+            source="AFAD / USGS"
+            lastUpdated={latestQuake?.occurredAt ?? null}
+            mode={hasVerifiedLiveData ? "Canlı" : "Önbellek"}
+          />
+        </div>
       {isLoading && !hasVerifiedLiveData && (
         <Loader2 size={10} className="animate-spin text-muted-foreground mb-1" />
       )}
@@ -352,6 +360,13 @@ export const EmergencyPanel = () => {
       badgeVariant={panelVariant}
     >
       <DataOriginBadge origin={hasVerifiedLiveData || Boolean(latestFlood) ? "live" : "pending"} className="mb-2" />
+        <div className="flex items-center justify-end mb-2">
+          <DataFreshnessBadge
+            source="Muğla Monitör"
+            lastUpdated={latestFire?.publishedAt ?? null}
+            mode={hasVerifiedLiveData ? "Canlı" : "Önbellek"}
+          />
+        </div>
       <StatusList
         items={[
           {

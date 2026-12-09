@@ -38,6 +38,7 @@ function PublicRoutes() {
   return (
     <Routes>
       <Route path="/" element={<Index />} />
+      <Route path="/vatandas" element={<Index />} />
       <Route path="/sosyal-istihbarat" element={<SocialIntel />} />
       <Route path="/social-intel" element={<SocialIntel />} />
       <Route path="/osint" element={<OSINTDashboard />} />
