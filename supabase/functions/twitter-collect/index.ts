@@ -1,6 +1,6 @@
-// twitter-collect — FREE-TIER modunda lokal sosyal feed üreticisine yönlenir.
+// twitter-collect — FREE-TIER modunda Twitter API kullanılmaz.
 // X (Twitter) API v2 yalnızca TWITTER_LIVE_ENABLED="1" secret'ı varsa çağrılır;
-// aksi halde (varsayılan) gerçekçi demo sosyal sinyal mock-data-injector'den gelir.
+// aksi halde (varsayılan) işlem atlanır — sahte veri enjekte edilmez.
 // Canlı modda: OAuth 2.0 token yenileme + 429 rate-limit backoff koruması aktif.
 
 import { handleCorsPreflight } from "../_shared/cors.ts";
@@ -110,27 +110,12 @@ Deno.serve(async (req) => {
     ...(internalSecret ? { "x-internal-secret": internalSecret } : {}),
   };
 
-  // FREE-TIER (varsayılan): canlı X API çağrısı keskülde; yerel feed üret (yalnızca ALLOW_MOCK_IN_PROD=true ise)
+  // FREE-TIER (varsayılan): TWITTER_LIVE_ENABLED=1 olmadığında hiçbir veri enjekte etme
   if (Deno.env.get("TWITTER_LIVE_ENABLED") !== "1") {
-    if (Deno.env.get("ENVIRONMENT") === "production" && Deno.env.get("ALLOW_MOCK_IN_PROD") !== "true") {
-      return new Response(
-        JSON.stringify({ ok: true, mode: "disabled-in-production", skipped: "TWITTER_LIVE_ENABLED!=1" }),
-        { headers: { "Content-Type": "application/json" } },
-      );
-    }
-    try {
-      const resp = await fetch(`${base}/functions/v1/mock-data-injector`, {
-        method: "POST",
-        headers: internalHeaders,
-        body: JSON.stringify({ perDistrict: 4, hours: 6 }),
-      });
-      const out = await resp.json().catch(() => ({}));
-      return new Response(JSON.stringify({ ok: true, mode: "local-feed", ...out }),
-        { headers: { "Content-Type": "application/json" } });
-    } catch (err) {
-      return new Response(JSON.stringify({ ok: true, mode: "local-feed", error: String(err) }),
-        { headers: { "Content-Type": "application/json" } });
-    }
+    return new Response(
+      JSON.stringify({ ok: true, mode: "disabled", skipped: "TWITTER_LIVE_ENABLED!=1 (set to 1 to enable live Twitter collection)" }),
+      { headers: { "Content-Type": "application/json" } },
+    );
   }
 
   // CANLI MOD (TWITTER_LIVE_ENABLED=1)
@@ -139,15 +124,6 @@ Deno.serve(async (req) => {
 
   // API anahtarı yoksa sessizce başarılı dön — production'da sahte veri enjekte etme
   if (!sb || !token) {
-    if (Deno.env.get("ENVIRONMENT") !== "production" || Deno.env.get("ALLOW_MOCK_IN_PROD") === "true") {
-      try {
-        await fetch(`${base}/functions/v1/mock-data-injector`, {
-          method: "POST",
-          headers: internalHeaders,
-          body: JSON.stringify({ perDistrict: 4, hours: 6 }),
-        });
-      } catch { /* sessizce geç */ }
-    }
     return new Response(JSON.stringify({ ok: true, mode: "skipped", skipped: "twitter credentials not configured" }),
       { headers: { "Content-Type": "application/json" } });
   }

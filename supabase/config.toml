@@ -45,10 +45,6 @@ verify_jwt = true
 [functions.protocol-scrape]
 verify_jwt = false
 
-# ── Yönetici / Geliştirme Ortamı Endpoint'leri ────────────────────────────────
-[functions.mock-data-injector]
-verify_jwt = false
-
 # ── İç Servis / Cron / Worker Endpoint'leri (Tarayıcıya Kapalı) ────────────────
 [functions.job-worker]
 verify_jwt = false

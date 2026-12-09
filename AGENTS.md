@@ -17,7 +17,7 @@
 - **Access token:** `SUPABASE_ACCESS_TOKEN` env var (gokhanyoldas hesabı)
 
 ## 📦 Deploy Edilen Edge Functions
-`twitter-collect` · `news-scrape` · `job-worker` · `spike-scan` · `executive-report` · `mock-data-injector` · `protocol-scrape` · `data-scrape` · `reference-data` · `city-briefing` · `tourism-data-checker` · `transport-scrape`
+`twitter-collect` · `news-scrape` · `job-worker` · `spike-scan` · `executive-report` · `protocol-scrape` · `data-scrape` · `reference-data` · `city-briefing` · `tourism-data-checker` · `transport-scrape`
 
 ## 🗄️ Önemli Tablolar
 `social_posts` (ilçe/kategori/sentiment/lat/lon) · `alert_events` (uyarılar) · `ai_summaries` (AI raporları, günlük cache) · `live_data_cache` (canlı veri snapshot) · `protocol_members` + `protocol_changes` (protokol izleme) · `district_pulse` (ilçe nabzı view) · `retention_log` (retention temizleme çalıştırma kayıtları)
@@ -61,7 +61,7 @@
 - `npm run dev` — Vite dev (port 8080)
 - `npm run build` — production build
 - `npm test` — vitest (12 test)
-- `npm run seed:live` — ilk veri dolumu (news-scrape → mock-data-injector → executive-report)
+- `npm run seed:live` — ilk veri dolumu (news-scrape → executive-report)
 - `npx supabase functions deploy <name> --project-ref ntheudveohozxdjgcvif`
 - `npx supabase db push` — migrasyonları uygula
 

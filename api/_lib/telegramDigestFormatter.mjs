@@ -76,7 +76,6 @@ const INTERNAL_SOURCE_LABELS = {
   "data-scrape": "Muğla Monitör",
   "reference-data": "Resmî Veri",
   "protocol-scrape": "Muğla Valiliği",
-  "mock-data-injector": "Muğla Monitör",
   tomtom: "TomTom Canlı Akış",
   afad: "AFAD",
   kandilli: "Kandilli",
