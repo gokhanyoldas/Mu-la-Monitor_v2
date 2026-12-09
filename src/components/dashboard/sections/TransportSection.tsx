@@ -19,6 +19,7 @@ import {
   useTrafficAlertsQuery,
 } from "@/queries/dashboardQueries";
 import { toIstanbul } from "@/lib/istanbulTime";
+import { DataFreshnessBadge } from "@/components/common/DataFreshnessBadge";
 
 type RoadWorksProject = {
   name: string;
@@ -138,6 +139,13 @@ export const TrafficSummaryPanel = () => {
           : (isEn ? "Refresh verified sources" : "Doğrulanmış kaynakları yenile")}
       </button>
       {(tLoading || rLoading) && <Loader2 size={10} className="animate-spin text-muted-foreground mb-1" />}
+        <div className="flex items-center justify-end mb-2">
+          <DataFreshnessBadge
+            source="TomTom"
+            lastUpdated={fetchedAt ?? null}
+            mode={trafficStatus === "live" ? "Canlı" : trafficStatus === "cached" ? "Önbellek" : "Tahmini"}
+          />
+        </div>
       <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 mb-3">
         <StatCard
           label="Ort. Trafik Yoğunluğu"

@@ -2,6 +2,7 @@ import { DashboardPanel } from "../DashboardPanel";
 import { StatCard } from "../StatCard";
 import { Gauge } from "../Gauge";
 import { DataFreshnessIndicator } from "@/components/DataFreshnessIndicator";
+import { DataFreshnessBadge } from "@/components/common/DataFreshnessBadge";
 import { Droplets, Wind, Loader as Loader2 } from "lucide-react";
 import { useLiveData } from "@/hooks/useLiveData";
 import { useTranslation } from "@/hooks/useTranslation";
@@ -54,6 +55,13 @@ export const WeatherClimatePanel = () => {
       >
         <div className="absolute top-2 right-12 opacity-75">
           <DataFreshnessIndicator category="weather" size="sm" />
+        </div>
+        <div className="flex items-center justify-end mb-2">
+          <DataFreshnessBadge
+            source="Meteoroloji"
+            lastUpdated={weatherData?.updated_at ?? weatherData?.fetched_at ?? null}
+            mode={isLiveWeather ? "Canlı" : "Önbellek"}
+          />
         </div>
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 mb-3">
           <StatCard
@@ -184,6 +192,17 @@ export const WaterDamsPanel = () => {
         badgeVariant={hasVerifiedLiveData ? "active" : "info"}
       >
         <DataOriginBadge origin={hasVerifiedLiveData ? "live" : "reference"} className="mb-2" />
+        <div className="flex items-center justify-end mb-2">
+          <DataFreshnessBadge
+            source="ADM / MUSKİ"
+            lastUpdated={
+              dams.length > 0
+                ? Math.max(...dams.map((d) => new Date(d.measuredAt).getTime()))
+                : null
+            }
+            mode={hasVerifiedLiveData ? "Canlı" : "Önbellek"}
+          />
+        </div>
         {isLoading && !hasVerifiedLiveData && (
           <Loader2 size={10} className="animate-spin text-muted-foreground mb-1" />
         )}

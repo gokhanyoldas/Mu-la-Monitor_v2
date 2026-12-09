@@ -219,7 +219,7 @@ describe("Runtime icon & Supabase schema resilience", () => {
     );
 
     expect(screen.getByText("Muğla geneli canlı özet doğrulandı.")).toBeInTheDocument();
-    expect(screen.getByText("CANLI")).toBeInTheDocument();
+    expect(screen.getAllByText("CANLI").length).toBeGreaterThan(0);
     expect(screen.getByText("ÖNBELLEK")).toBeInTheDocument();
   });
 

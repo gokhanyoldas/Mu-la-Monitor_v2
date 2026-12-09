@@ -1,10 +1,10 @@
-import { RefreshCw, Brain, AlertTriangle, CloudSun, MessageSquare, TrendingUp, Activity } from "lucide-react";
+import { RefreshCw, Brain, AlertTriangle, CloudSun, MessageSquare, Activity } from "lucide-react";
 import { useAISummary, type SummaryType } from "@/hooks/useAISummary";
 import { useAuth } from "@/hooks/useAuth";
 import { useTranslation } from "@/hooks/useTranslation";
 import { PanelHelpTooltip } from "@/components/dashboard/PanelHelpTooltip";
 import { cn } from "@/lib/utils";
-import { formatRelativeTime } from "@/lib/time-utils";
+import { DataFreshnessBadge } from "@/components/common/DataFreshnessBadge";
 
 const TYPE_CONFIG: Record<SummaryType, {
   icon: React.ComponentType<{ className?: string }>;
@@ -29,8 +29,6 @@ export function AISummaryCard({ type = "daily", className }: AISummaryCardProps)
   const { data, isLoading, error, refresh } = useAISummary(safeType);
   const { lang, t, translate } = useTranslation();
   const Icon = config?.icon ?? Brain;
-
-  const dateLocale = lang === "en" ? "en-US" : lang === "de" ? "de-DE" : "tr-TR";
 
   return (
     <div className={cn("relative rounded-xl border border-border/50 p-4 overflow-visible bg-gradient-to-br from-background to-card", className)}>
@@ -77,15 +75,11 @@ export function AISummaryCard({ type = "daily", className }: AISummaryCardProps)
       </div>
       {data && (
         <div className="tech-meta-only relative mt-3 flex items-center gap-1 text-[10px] font-mono text-muted-foreground">
-          <TrendingUp className="h-3 w-3" aria-hidden="true" />
-          <span>{t(data.sourceLabel || "Canlı Şehir Nabzı")}</span>
-          <span className="mx-1 opacity-40">·</span>
-          <span
-            data-testid="ai-summary-relative-time"
-            title={new Date(data.generated_at).toLocaleString(dateLocale, { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" })}
-          >
-            {formatRelativeTime(data.generated_at, lang)}
-          </span>
+          <DataFreshnessBadge
+            source={data.sourceLabel || "Muğla Monitör"}
+            lastUpdated={data.generated_at ?? null}
+            mode="Canlı"
+          />
         </div>
       )}
     </div>
