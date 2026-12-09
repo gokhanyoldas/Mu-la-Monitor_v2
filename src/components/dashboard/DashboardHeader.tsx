@@ -1,13 +1,14 @@
 import { useState, useEffect, useRef } from "react";
 import { useNavigate } from "react-router-dom";
 import { DISTRICTS, getDistrictBySlug } from "@/data/districts";
-import { MapPin, ChevronDown, Send } from "lucide-react";
+import { MapPin, ChevronDown, Send, Settings, Shield } from "lucide-react";
 import { AlertPanel } from "./AlertPanel";
 import { AccessibilityToolbar } from "./AccessibilityToolbar";
 import { AccountMenu } from "./AccountMenu";
 import { LanguageSwitcher } from "@/components/LanguageSwitcher";
 import { NotificationBell } from "@/components/NotificationBell";
 import { useTranslation } from "@/hooks/useTranslation";
+import { useAuth } from "@/hooks/useAuth";
 import { useMonitorStore, selectLastSyncedAt, selectActiveDistrict } from "@/store/useMonitorStore";
 import { formatRelativeTime } from "@/lib/time-utils";
 import { toIstanbul } from "@/lib/istanbulTime";
@@ -57,6 +58,7 @@ export const DashboardHeader = ({
   onDistrictChange,
 }: DashboardHeaderProps) => {
   const { lang, t } = useTranslation();
+  const { canManageData, canRunAdminActions } = useAuth();
   const storeDistrict = useMonitorStore(selectActiveDistrict);
   const lastSyncedAt = useMonitorStore(selectLastSyncedAt);
   const activeDistrict = activeDistrictProp !== undefined ? activeDistrictProp : storeDistrict;
@@ -68,6 +70,8 @@ export const DashboardHeader = ({
   const dropdownRef = useRef<HTMLDivElement>(null);
   const districtBtnRef = useRef<HTMLButtonElement>(null);
   const navigate = useNavigate();
+
+  const showManagementLink = canManageData || canRunAdminActions;
 
   useEffect(() => {
     const handleClick = (e: MouseEvent) => {
@@ -186,6 +190,20 @@ export const DashboardHeader = ({
 
           {/* Şehir bildirim merkezi */}
           <AlertPanel />
+
+          {/* Yönetim Paneli bağlantısı — yalnızca yönetici/analist */}
+          {showManagementLink && (
+            <a
+              href="/yonetim"
+              data-testid="header-management-link"
+              aria-label={t("Yönetim Paneli")}
+              title={t("Kurumsal yönetim paneline git")}
+              className="inline-flex items-center gap-1.5 px-2 py-1.5 rounded-md border border-destructive/30 bg-destructive/10 text-destructive hover:bg-destructive/20 hover:border-destructive/50 text-[10px] font-mono transition-colors whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-destructive"
+            >
+              <Shield className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+              <span className="hidden lg:inline">{t("Yönetim Paneli")}</span>
+            </a>
+          )}
 
           <div className="hidden md:block text-right pl-1 border-l border-border/40">
             <div className="text-[11px] sm:text-xs font-mono tabular-nums-stat text-foreground font-medium whitespace-nowrap">
