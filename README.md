@@ -39,7 +39,7 @@ Muğla'nın 13 ilçesi için gerçek zamanlı kentsel izleme, çevre/afet sensö
 1. **Edge Function Yetkilendirmesi (`supabase/config.toml` & `_shared/auth.ts`):**
    - Yalnızca salt-okunur public endpoint'lerde (`public-api`, `municipality-feed`, `venue-occupancy`) `verify_jwt = false` açıktır (yalnızca `GET`/`OPTIONS` kabul ederler).
    - Cron/worker ve yazma işlevleri (`job-worker`, `news-scrape`, `twitter-collect`, `spike-scan`, `anomaly-scan`, `tourism-data-checker`, `email-alerts-ingest`, `social-cron`) yalnızca iç servis yetkisiyle (`x-internal-secret` veya `service_role` / Supabase secret key) çalışır; tarayıcı CORS'u kapalıdır.
-   - Kullanıcı/analist/yönetici endpoint'leri (`ai-summary`, `executive-report`, `city-briefing`, `mock-data-injector`, `social-collect`, `social-analyze`, `osint-lookup`, `protocol-scrape`, `data-scrape`, `reference-data`, `transport-scrape`, `traffic-teyit`) geçerli kullanıcı JWT'si + rol kontrolü + rate limit uygular ve izinli origin listesi (`ALLOWED_ORIGINS`) ile sınırlı CORS döndürür.
+   - Kullanıcı/analist/yönetici endpoint'leri (`ai-summary`, `executive-report`, `city-briefing`, `social-collect`, `social-analyze`, `osint-lookup`, `protocol-scrape`, `data-scrape`, `reference-data`, `transport-scrape`, `traffic-teyit`) geçerli kullanıcı JWT'si + rol kontrolü + rate limit uygular ve izinli origin listesi (`ALLOWED_ORIGINS`) ile sınırlı CORS döndürür.
 
 2. **RLS & SQL Sertleştirme (`supabase/migrations/20261116000001_security_rls_and_functions_hardening.sql`):**
    - Açık yazma (`WITH CHECK (true)` / `FOR ALL USING (true)`) ve hatalı `auth.role() = 'service_role'` politikaları kaldırılmıştır.

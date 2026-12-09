@@ -3,9 +3,8 @@
  *
  * Deploy edilen Supabase projesindeki free-tier edge function'larını sırayla
  * tetikleyerek UI'ı anında gerçek içerikle doldurur:
- *   1. news-scrape        → 13 ilçe RSS + belediye/AFAD duyuruları
- *   2. mock-data-injector → koordinatlı sosyal sinyal + kritik demo uyarıları
- *   3. executive-report   → ilk yönetici özeti (Gemini yoksa şablon fallback)
+ *   1. news-scrape      → 13 ilçe RSS + belediye/AFAD duyuruları
+ *   2. executive-report → ilk yönetici özeti (Gemini yoksa şablon fallback)
  *
  * Kullanım:
  *   SUPABASE_URL=https://xxx.supabase.co SUPABASE_ANON_KEY=eyJ... npx tsx scripts/seed-live-feeds.ts
@@ -69,10 +68,7 @@ const results: Record<string, unknown> = {};
 // 1) Gerçek RSS/haber akışı
 results.news = await invoke("news-scrape");
 
-// 2) Koordinatlı sosyal sinyal + kritik demo uyarıları (13 ilçe)
-results.mock = await invoke("mock-data-injector", { perDistrict: 12, hours: 24 });
-
-// 3) İlk yönetici özeti (Gemini varsa AI, yoksa şablon)
+// 2) İlk yönetici özeti (Gemini varsa AI, yoksa şablon)
 results.report = await invoke("executive-report", { period: "daily" });
 
 console.log("\n═══ Seed Sonucu ═══");
