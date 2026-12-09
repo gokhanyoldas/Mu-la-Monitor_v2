@@ -51,15 +51,8 @@ vi.mock("@/hooks/useTranslation", async (importOriginal) => {
   };
 });
 
-// Fix: Properly mock useMonitorStore - call selector with full state object
-vi.mock("@/store/useMonitorStore", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("@/store/useMonitorStore")>();
-  const initialState = actual.useMonitorStore.getState();
-  return {
-    ...actual,
-    useMonitorStore: vi.fn((selector: any) => selector(initialState)),
-  };
-});
+// Fix: Don't mock useMonitorStore - use the real Zustand store (it works in tests)
+// The store's initial state provides all required slices (earthquakes, dams, socialFeed, etc.)
 
 vi.mock("@/lib/time-utils", () => ({
   formatRelativeTime: () => "az önce",
@@ -197,34 +190,21 @@ describe("Routing Access Control — Dual Layer Architecture", () => {
     it("blocks guest users from accessing /yonetim", async () => {
       localStorage.setItem("mugla-guest", "true");
 
-      const { useAuth: useTestAuth } = await import("@/hooks/useAuth");
-
-      const capturedAuth: { current: ReturnType<typeof useTestAuth> | null } = { current: null };
-      function AuthProbe() {
-        capturedAuth.current = useTestAuth();
-        return null;
-      }
-
       renderWithProviders(
         <ProtectedRoute allowedRoles={["admin", "analyst"]}>
-          <AuthProbe />
+          <div data-testid="should-not-render">Should not render</div>
         </ProtectedRoute>,
         "/yonetim"
       );
 
       await waitForAuthSettled();
 
-      // Wait for auth state to settle and role to be resolved
-      await waitFor(() => {
-        expect(capturedAuth.current?.role).toBe("guest");
-        expect(capturedAuth.current?.isGuest).toBe(true);
-      });
-
       // Should show access denied notice for guest
       expect(screen.getByText(/Bu Alan Yetkili Kullanıcılara Açık/i)).toBeInTheDocument();
       // Fix: Use getByRole for buttons to avoid collision with paragraph text
       expect(screen.getByRole("button", { name: /Giriş Yap/i })).toBeInTheDocument();
       expect(screen.getByRole("button", { name: /Ana Sayfaya Dön/i })).toBeInTheDocument();
+      expect(screen.queryByTestId("should-not-render")).not.toBeInTheDocument();
     });
 
     it("blocks regular authenticated users (role: user) from /yonetim", async () => {
@@ -239,34 +219,21 @@ describe("Routing Access Control — Dual Layer Architecture", () => {
         },
       });
 
-      const { useAuth: useTestAuth } = await import("@/hooks/useAuth");
-
-      const capturedAuth: { current: ReturnType<typeof useTestAuth> | null } = { current: null };
-      function AuthProbe() {
-        capturedAuth.current = useTestAuth();
-        return null;
-      }
-
       renderWithProviders(
         <ProtectedRoute allowedRoles={["admin", "analyst"]}>
-          <AuthProbe />
+          <div data-testid="should-not-render">Should not render</div>
         </ProtectedRoute>,
         "/yonetim"
       );
 
       await waitForAuthSettled();
 
-      // Fix 2: Wait for auth state to settle with role="user"
-      await waitFor(() => {
-        expect(capturedAuth.current?.role).toBe("user");
-        expect(capturedAuth.current?.isAuthenticated).toBe(true);
-      });
-
       // Should show access denied notice for authenticated non-authorized user
       expect(screen.getByText(/Yetkisiz Erişim/i)).toBeInTheDocument();
       expect(screen.getByText(/Sadece yönetici ve analist rolleri/i)).toBeInTheDocument();
       // Fix: Use getByRole for the "Vatandaş Görünümüne Dön" button
       expect(screen.getByRole("button", { name: /Vatandaş Görünümüne Dön/i })).toBeInTheDocument();
+      expect(screen.queryByTestId("should-not-render")).not.toBeInTheDocument();
     });
 
     it("allows admin users to access /yonetim", async () => {
@@ -297,7 +264,7 @@ describe("Routing Access Control — Dual Layer Architecture", () => {
 
       await waitForAuthSettled();
 
-      // Fix 2: Wait for auth state to settle with role="admin"
+      // Wait for auth state to settle with role="admin" (children render, so probe captures auth)
       await waitFor(() => {
         expect(capturedAuth.current?.role).toBe("admin");
         expect(capturedAuth.current?.isAdmin).toBe(true);
@@ -336,7 +303,7 @@ describe("Routing Access Control — Dual Layer Architecture", () => {
 
       await waitForAuthSettled();
 
-      // Fix 2: Wait for auth state to settle with role="analyst"
+      // Wait for auth state to settle with role="analyst" (children render, so probe captures auth)
       await waitFor(() => {
         expect(capturedAuth.current?.role).toBe("analyst");
         expect(capturedAuth.current?.canManageData).toBe(true);
@@ -480,7 +447,7 @@ describe("Routing Access Control — Dual Layer Architecture", () => {
       });
     });
 
-    // Fix: Test authenticated non-authorized role (user) showing "Yetkisiz Erişim"
+    // Test authenticated non-authorized role (user) showing "Yetkisiz Erişim"
     it("shows access denied when authenticated user lacks allowed role", async () => {
       const { supabase } = await import("@/integrations/supabase/client");
       (supabase.auth.getSession as any).mockResolvedValueOnce({
@@ -507,7 +474,7 @@ describe("Routing Access Control — Dual Layer Architecture", () => {
       expect(screen.queryByTestId("guarded-content")).not.toBeInTheDocument();
     });
 
-    // Additional test: guest shows "Bu Alan Yetkili Kullanıcılara Açık"
+    // Test guest shows "Bu Alan Yetkili Kullanıcılara Açık"
     it("shows guest notice when guest user lacks allowed role", async () => {
       localStorage.setItem("mugla-guest", "true");
 
