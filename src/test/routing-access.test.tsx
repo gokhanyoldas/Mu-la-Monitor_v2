@@ -46,12 +46,63 @@ vi.mock("@/hooks/useTranslation", () => ({
   I18nProvider: ({ children }: { children: React.ReactNode }) => <>{children}</>,
 }));
 
-vi.mock("@/store/useMonitorStore", () => ({
-  useMonitorStore: (selector: any) => selector({
-    selectLastSyncedAt: () => null,
-    selectActiveDistrict: () => null,
-  }),
-}));
+// Fix 1: Use importOriginal to preserve all real selector exports
+// The actual module exports the hook `useMonitorStore` and named selector functions
+vi.mock("@/store/useMonitorStore", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/store/useMonitorStore")>();
+  return {
+    ...actual,
+    useMonitorStore: vi.fn((selector: any) => selector({
+      selectLastSyncedAt: () => null,
+      selectActiveDistrict: () => null,
+      selectSelectedDistrict: () => null,
+      selectEarthquakes: () => ({ items: [], latest: null, lastFetchedAt: null }),
+      selectDams: () => ({ records: [], avgOccupancy: null, verifiedCount: 0, hasVerifiedLiveData: false, latestSourceSummary: "", latestMeasuredAt: null, updatedAt: null }),
+      selectSocialFeed: () => ({ items: [], totalMentions: 0, positiveRatio: 0, negativeRatio: 0, lastUpdatedAt: null }),
+      selectLiveOverrides: () => ({ economy: null, tourism: null, security: null, energy: null, transport: { incidents: [], updatedAt: null }, protocol: { activities: [], roleOverrides: {}, updatedAt: null }, districts: {}, diagramEvents: [] }),
+      selectEconomyOverride: () => null,
+      selectTourismOverride: () => null,
+      selectSecurityOverride: () => null,
+      selectEnergyOverride: () => null,
+      selectTransportOverride: () => ({ incidents: [], updatedAt: null }),
+      selectProtocolOverride: () => ({ activities: [], roleOverrides: {}, updatedAt: null }),
+      selectDistrictOverrides: () => ({}),
+      selectDiagramEvents: () => [],
+      selectMonitorTabs: () => ({}),
+      selectDistrictsRegistry: () => [],
+      selectProtocolMembers: () => [],
+      selectAiSummaries: () => ({}),
+      selectCitizenAlerts: () => ({ items: [], unreadCount: 0, addCitizenAlert: vi.fn(), dismissCitizenAlert: vi.fn(), clearCitizenAlerts: vi.fn(), markAllRead: vi.fn() }),
+      selectCitizenAlertsItems: () => [],
+      selectCitizenAlertsUnreadCount: () => 0,
+      setActiveDistrict: vi.fn(),
+      setDamsSnapshot: vi.fn(),
+      setEarthquakes: vi.fn(),
+      setSocialFeed: vi.fn(),
+      prependSocialPost: vi.fn(),
+      setEconomyOverride: vi.fn(),
+      setTourismOverride: vi.fn(),
+      setSecurityOverride: vi.fn(),
+      setEnergyOverride: vi.fn(),
+      setTransportOverride: vi.fn(),
+      setProtocolActivitiesOverride: vi.fn(),
+      upsertProtocolRoleOverride: vi.fn(),
+      upsertDistrictSignals: vi.fn(),
+      recordDiagramEvents: vi.fn(),
+      upsertMonitorTab: vi.fn(),
+      setMonitorTabs: vi.fn(),
+      setDistrictsRegistry: vi.fn(),
+      setProtocolMembers: vi.fn(),
+      upsertAiSummary: vi.fn(),
+      touchLastSynced: vi.fn(),
+      addCitizenAlert: vi.fn(),
+      dismissCitizenAlert: vi.fn(),
+      clearCitizenAlerts: vi.fn(),
+      markAllRead: vi.fn(),
+      resetStore: vi.fn(),
+    })),
+  };
+});
 
 vi.mock("@/lib/time-utils", () => ({
   formatRelativeTime: () => "az önce",
@@ -112,6 +163,13 @@ const renderWithProviders = (ui: React.ReactNode, route = "/") => {
   );
 };
 
+// Helper to wait for auth to settle (isLoading = false)
+const waitForAuth = async (capturedAuth: { current: { isLoading: boolean } | null }) => {
+  await waitFor(() => {
+    expect(capturedAuth.current?.isLoading).toBe(false);
+  });
+};
+
 describe("Routing Access Control — Dual Layer Architecture", () => {
   beforeEach(() => {
     vi.resetModules();
@@ -131,9 +189,9 @@ describe("Routing Access Control — Dual Layer Architecture", () => {
       const { useAuth: useTestAuth } = await import("@/hooks/useAuth");
       const Index = (await import("@/pages/Index")).default;
 
-      let capturedAuth: ReturnType<typeof useTestAuth> | null = null;
+      const capturedAuth: { current: ReturnType<typeof useTestAuth> | null } = { current: null };
       function AuthProbe() {
-        capturedAuth = useTestAuth();
+        capturedAuth.current = useTestAuth();
         return null;
       }
 
@@ -146,14 +204,12 @@ describe("Routing Access Control — Dual Layer Architecture", () => {
         )
       );
 
-      await waitFor(() => {
-        expect(capturedAuth?.isLoading).toBe(false);
-      });
+      await waitForAuth(capturedAuth);
 
-      expect(capturedAuth?.isGuest).toBe(true);
-      expect(capturedAuth?.hasDashboardAccess).toBe(true);
-      expect(capturedAuth?.isAuthenticated).toBe(false);
-      expect(capturedAuth?.role).toBe("guest");
+      expect(capturedAuth.current?.isGuest).toBe(true);
+      expect(capturedAuth.current?.hasDashboardAccess).toBe(true);
+      expect(capturedAuth.current?.isAuthenticated).toBe(false);
+      expect(capturedAuth.current?.role).toBe("guest");
 
       // Index page should render (check for a known element)
       expect(screen.queryByText(/Muğla Monitör|Bölgesel İstihbarat/i)).toBeInTheDocument();
@@ -186,13 +242,12 @@ describe("Routing Access Control — Dual Layer Architecture", () => {
 
       const { useAuth: useTestAuth } = await import("@/hooks/useAuth");
 
-      let capturedAuth: ReturnType<typeof useTestAuth> | null = null;
+      const capturedAuth: { current: ReturnType<typeof useTestAuth> | null } = { current: null };
       function AuthProbe() {
-        capturedAuth = useTestAuth();
+        capturedAuth.current = useTestAuth();
         return null;
       }
 
-      // Test ProtectedRoute directly with guest
       renderWithProviders(
         <ProtectedRoute allowedRoles={["admin", "analyst"]}>
           <AuthProbe />
@@ -200,14 +255,13 @@ describe("Routing Access Control — Dual Layer Architecture", () => {
         "/yonetim"
       );
 
-      await waitFor(() => {
-        expect(capturedAuth?.isLoading).toBe(false);
-      });
+      await waitForAuth(capturedAuth);
 
       // Should show access denied notice for guest
-      expect(screen.getByText(/Bu Alan Yetkili Kullanıcılara Açık|Yetkisiz Erişim/i)).toBeInTheDocument();
-      expect(screen.getByText(/Giriş Yap/i)).toBeInTheDocument();
-      expect(screen.getByText(/Ana Sayfaya Dön|Vatandaş Görünümüne Dön/i)).toBeInTheDocument();
+      expect(screen.getByText(/Bu Alan Yetkili Kullanıcılara Açık/i)).toBeInTheDocument();
+      // Fix 2: Use getByRole for buttons to avoid collision with paragraph text
+      expect(screen.getByRole("button", { name: /Giriş Yap/i })).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: /Ana Sayfaya Dön/i })).toBeInTheDocument();
     });
 
     it("blocks regular authenticated users (role: user) from /yonetim", async () => {
@@ -224,9 +278,9 @@ describe("Routing Access Control — Dual Layer Architecture", () => {
 
       const { useAuth: useTestAuth } = await import("@/hooks/useAuth");
 
-      let capturedAuth: ReturnType<typeof useTestAuth> | null = null;
+      const capturedAuth: { current: ReturnType<typeof useTestAuth> | null } = { current: null };
       function AuthProbe() {
-        capturedAuth = useTestAuth();
+        capturedAuth.current = useTestAuth();
         return null;
       }
 
@@ -237,16 +291,16 @@ describe("Routing Access Control — Dual Layer Architecture", () => {
         "/yonetim"
       );
 
-      await waitFor(() => {
-        expect(capturedAuth?.isLoading).toBe(false);
-      });
+      await waitForAuth(capturedAuth);
 
-      expect(capturedAuth?.role).toBe("user");
-      expect(capturedAuth?.isAuthenticated).toBe(true);
+      expect(capturedAuth.current?.role).toBe("user");
+      expect(capturedAuth.current?.isAuthenticated).toBe(true);
 
-      // Should show access denied notice
+      // Should show access denied notice for authenticated non-authorized user
       expect(screen.getByText(/Yetkisiz Erişim/i)).toBeInTheDocument();
       expect(screen.getByText(/Sadece yönetici ve analist rolleri/i)).toBeInTheDocument();
+      // Fix 2: Use getByRole for the "Vatandaş Görünümüne Dön" button
+      expect(screen.getByRole("button", { name: /Vatandaş Görünümüne Dön/i })).toBeInTheDocument();
     });
 
     it("allows admin users to access /yonetim", async () => {
@@ -262,9 +316,9 @@ describe("Routing Access Control — Dual Layer Architecture", () => {
 
       const { useAuth: useTestAuth } = await import("@/hooks/useAuth");
 
-      let capturedAuth: ReturnType<typeof useTestAuth> | null = null;
+      const capturedAuth: { current: ReturnType<typeof useTestAuth> | null } = { current: null };
       function AuthProbe() {
-        capturedAuth = useTestAuth();
+        capturedAuth.current = useTestAuth();
         return <div data-testid="admin-content">Admin Panel Content</div>;
       }
 
@@ -275,13 +329,11 @@ describe("Routing Access Control — Dual Layer Architecture", () => {
         "/yonetim"
       );
 
-      await waitFor(() => {
-        expect(capturedAuth?.isLoading).toBe(false);
-      });
+      await waitForAuth(capturedAuth);
 
-      expect(capturedAuth?.role).toBe("admin");
-      expect(capturedAuth?.isAdmin).toBe(true);
-      expect(capturedAuth?.canManageData).toBe(true);
+      expect(capturedAuth.current?.role).toBe("admin");
+      expect(capturedAuth.current?.isAdmin).toBe(true);
+      expect(capturedAuth.current?.canManageData).toBe(true);
 
       // Should render the protected content
       expect(screen.getByTestId("admin-content")).toBeInTheDocument();
@@ -300,9 +352,9 @@ describe("Routing Access Control — Dual Layer Architecture", () => {
 
       const { useAuth: useTestAuth } = await import("@/hooks/useAuth");
 
-      let capturedAuth: ReturnType<typeof useTestAuth> | null = null;
+      const capturedAuth: { current: ReturnType<typeof useTestAuth> | null } = { current: null };
       function AuthProbe() {
-        capturedAuth = useTestAuth();
+        capturedAuth.current = useTestAuth();
         return <div data-testid="analyst-content">Analyst Panel Content</div>;
       }
 
@@ -313,13 +365,11 @@ describe("Routing Access Control — Dual Layer Architecture", () => {
         "/yonetim"
       );
 
-      await waitFor(() => {
-        expect(capturedAuth?.isLoading).toBe(false);
-      });
+      await waitForAuth(capturedAuth);
 
-      expect(capturedAuth?.role).toBe("analyst");
-      expect(capturedAuth?.canManageData).toBe(true);
-      expect(capturedAuth?.isAdmin).toBe(false);
+      expect(capturedAuth.current?.role).toBe("analyst");
+      expect(capturedAuth.current?.canManageData).toBe(true);
+      expect(capturedAuth.current?.isAdmin).toBe(false);
 
       // Should render the protected content
       expect(screen.getByTestId("analyst-content")).toBeInTheDocument();
@@ -339,8 +389,9 @@ describe("Routing Access Control — Dual Layer Architecture", () => {
         expect(screen.getByText(/Bu Alan Yetkili Kullanıcılara Açık/i)).toBeInTheDocument();
       });
 
-      expect(screen.getByText(/Giriş Yap/i)).toBeInTheDocument();
-      expect(screen.getByText(/Ana Sayfaya Dön/i)).toBeInTheDocument();
+      // Fix 2: Use getByRole for buttons
+      expect(screen.getByRole("button", { name: /Giriş Yap/i })).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: /Ana Sayfaya Dön/i })).toBeInTheDocument();
       expect(screen.queryByTestId("protected-content")).not.toBeInTheDocument();
     });
   });
@@ -457,7 +508,35 @@ describe("Routing Access Control — Dual Layer Architecture", () => {
       });
     });
 
-    it("shows access denied when user lacks allowed role", async () => {
+    // Fix 4: Test authenticated non-authorized role (user) showing "Yetkisiz Erişim"
+    it("shows access denied when authenticated user lacks allowed role", async () => {
+      const { supabase } = await import("@/integrations/supabase/client");
+      (supabase.auth.getSession as any).mockResolvedValueOnce({
+        data: {
+          session: {
+            user: { id: "test-user", app_metadata: { role: "user" } },
+            access_token: "mock-token",
+          },
+        },
+      });
+
+      renderWithProviders(
+        <ProtectedRoute allowedRoles={["admin", "analyst"]}>
+          <div data-testid="guarded-content">Guarded Content</div>
+        </ProtectedRoute>,
+        "/yonetim"
+      );
+
+      await waitFor(() => {
+        // Fix 4: Match exact text for authenticated non-authorized user
+        expect(screen.getByText(/Yetkisiz Erişim/i)).toBeInTheDocument();
+      });
+
+      expect(screen.queryByTestId("guarded-content")).not.toBeInTheDocument();
+    });
+
+    // Additional test: guest shows "Bu Alan Yetkili Kullanıcılara Açık"
+    it("shows guest notice when guest user lacks allowed role", async () => {
       localStorage.setItem("mugla-guest", "true");
 
       renderWithProviders(
