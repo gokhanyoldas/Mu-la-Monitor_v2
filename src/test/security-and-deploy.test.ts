@@ -174,7 +174,6 @@ describe("2. Guest Access Model & Privileged UI Guards", () => {
     }));
 
     const { AuthProvider, useAuth } = await import("@/hooks/useAuth");
-    const { DemoDataButton } = await import("@/components/intelligence/DemoDataButton");
     const { ExecutiveReportPanel } = await import("@/components/intelligence/ExecutiveReportPanel");
     const { AISummaryCard } = await import("@/components/AISummaryCard");
     const { I18nProvider } = await import("@/hooks/useTranslation");
@@ -200,7 +199,6 @@ describe("2. Guest Access Model & Privileged UI Guards", () => {
             AuthProvider,
             null,
             React.createElement(AuthProbe),
-            React.createElement(DemoDataButton),
             React.createElement(ExecutiveReportPanel),
             React.createElement(AISummaryCard, { type: "daily" })
           )
@@ -273,7 +271,6 @@ describe("3. Supabase Edge Functions Auth, CORS & Secret Hygiene", () => {
       "email-alerts-ingest",
       "executive-report",
       "job-worker",
-      "mock-data-injector",
       "municipality-feed",
       "news-scrape",
       "protocol-scrape",
@@ -294,7 +291,6 @@ describe("3. Supabase Edge Functions Auth, CORS & Secret Hygiene", () => {
   it("Protected Edge Functions call authorizeRequest and Edge Functions contain zero hardcoded API keys or wildcard CORS", () => {
     const mustAuthorize = [
       "job-worker",
-      "mock-data-injector",
       "executive-report",
       "city-briefing",
       "ai-summary",
