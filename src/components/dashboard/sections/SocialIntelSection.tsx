@@ -15,7 +15,6 @@ import {
 import { useUnifiedIntelligence } from "@/contexts/UnifiedIntelligenceContext";
 import { useTranslation } from "@/hooks/useTranslation";
 import { formatRelativeTime } from "@/lib/time-utils";
-import { toIstanbul } from "@/lib/istanbulTime";
 import {
   useMonitorStore,
   selectSocialFeed,
@@ -42,26 +41,6 @@ export const SocialIntelSection = () => {
     negativeRatio: 0,
     isLiveDb: false,
   });
-
-  useEffect(() => {
-    let isMounted = true;
-    socialIntelService.getLiveTrends().then((res) => {
-      if (isMounted) {
-        setDbData(res);
-        if (res.isLiveDb || res.totalMentions > 0) {
-          useMonitorStore.getState().setSocialFeed({
-            totalMentions: res.totalMentions,
-            positiveRatio: res.positiveRatio,
-            negativeRatio: res.negativeRatio,
-            lastUpdatedAt: toIstanbul(new Date()).toISOString(),
-          });
-        }
-      }
-    });
-    return () => {
-      isMounted = false;
-    };
-  }, []);
 
   // Store'daki gerçek social_posts kayıtlarından anlık hesaplama (getLiveTrends ile çelişkiyi tamamen önler)
   const storeComputed = useMemo(

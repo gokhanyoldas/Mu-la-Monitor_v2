@@ -300,7 +300,8 @@ export const AirportsSummaryPanel = () => {
     refetch: refetchFlights,
   } = useFlightsQuery();
 
-  const flightStats = flightsData?.summary ?? { dlm: 118, bjv: 104, isLive: false };
+  const flightStats = flightsData?.summary ?? null;
+  const hasFlightData = flightStats !== null;
   const fetchFlights = () => {
     void refetchFlights();
   };
@@ -309,16 +310,18 @@ export const AirportsSummaryPanel = () => {
     <DashboardPanel
       title="Havalimanları"
       icon={<PlaneTakeoff size={14} />}
-      badge={flightStats.isLive ? "CANLI" : "REFERANS VERİ"}
-      badgeVariant={flightStats.isLive ? "live" : "info"}
+      badge={hasFlightData && flightStats.isLive ? "CANLI" : "VERİ YOK"}
+      badgeVariant={hasFlightData && flightStats.isLive ? "live" : "info"}
       count={2}
     >
       {flightLoading && <Loader2 size={10} className="animate-spin text-muted-foreground mb-1" />}
       <div className="grid grid-cols-2 gap-2 mb-3">
-        <StatCard
-          label="DLM Havalimanı"
-          value={String(flightStats.dlm)}
-          unit={
+        {hasFlightData ? (
+          <>
+            <StatCard
+              label="DLM Havalimanı"
+              value={String(flightStats.dlm)}
+              unit={
             flightStats.isLive
               ? isEn
                 ? "aircraft (live)"
@@ -361,6 +364,48 @@ export const AirportsSummaryPanel = () => {
               : "DHMİ Milas-Bodrum Havalimanı günlük ortalama sefer referansı"
           }
         />
+            <StatCard
+              label="BJV Havalimanı"
+              value={String(flightStats.bjv)}
+              unit={
+                flightStats.isLive
+                  ? isEn
+                    ? "aircraft (live)"
+                    : "uçak (şu an)"
+                  : isEn
+                    ? "flights/day (ref)"
+                    : "sefer/gün (ref)"
+              }
+              variant="accent"
+              info={
+                flightStats.isLive
+                  ? isEn
+                    ? "Live ADS-B: aircraft currently detected within 40 NM of BJV"
+                    : "Canlı ADS-B: BJV 40 NM yarıçapında tespit edilen uçaklar"
+                  : isEn
+                    ? "DHMİ daily average flight traffic reference for Milas-Bodrum Airport"
+                    : "DHMİ Milas-Bodrum Havalimanı günlük ortalama sefer referansı"
+              }
+            />
+          </>
+        ) : (
+          <>
+            <StatCard
+              label="DLM Havalimanı"
+              value="—"
+              unit={isEn ? "flights/day" : "sefer/gün"}
+              variant="accent"
+              info={isEn ? "Flight data not available" : "Uçuş verisi mevcut değil"}
+            />
+            <StatCard
+              label="BJV Havalimanı"
+              value="—"
+              unit={isEn ? "flights/day" : "sefer/gün"}
+              variant="accent"
+              info={isEn ? "Flight data not available" : "Uçuş verisi mevcut değil"}
+            />
+          </>
+        )}
       </div>
       <div className="flex justify-end">
         <button

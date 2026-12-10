@@ -257,10 +257,13 @@ export function useAlertSystem() {
     setLastCheck(Date.now());
   }, [rules, addCitizenAlert, humanizeEarthquakeMessage]);
 
-  // Auto-check every 5 minutes
+  // Auto-check every 15 minutes, skip when tab is hidden (quota protection)
   useEffect(() => {
     checkAlerts();
-    const interval = setInterval(checkAlerts, 5 * 60 * 1000);
+    const interval = setInterval(() => {
+      if (document.hidden) return;
+      void checkAlerts();
+    }, 15 * 60 * 1000);
     return () => clearInterval(interval);
   }, [checkAlerts]);
 

@@ -16,7 +16,6 @@ import {
 } from "@/services/topicGroundingService";
 import { formatQuakeLocation } from "@/hooks/useAISummary";
 import { formatRelativeTime } from "@/lib/time-utils";
-import { toIstanbul } from "@/lib/istanbulTime";
 import {
   useMonitorStore,
   selectEarthquakes,
@@ -141,16 +140,6 @@ const defaultRoadWorks = [
   { road: "Milas Çevreyolu Kavşak", status: "KAPALI", detail: "Kavşak düzenleme — Alternatif güzergah: D525", type: "closed" as const },
   { road: "Ortaca-Dalyan Köprü", status: "NORMAL", detail: "Bakım tamamlandı — Trafiğe açıldı", type: "open" as const },
   { road: "Yatağan-Muğla Arası (Km 8)", status: "TEK ŞERİT", detail: "Boru hattı döşeme — 08:00-18:00 arası kontrollü", type: "partial" as const },
-];
-
-const defaultNews = [
-  { time: "14:32", text: "Bodrum'da yeni marina projesi onaylandı", type: "info" as const, reads: "12.4K", shares: 842, trend: 18 },
-  { time: "13:50", text: "Muğla'da sıcaklık mevsim normallerinin üstünde", type: "info" as const, reads: "8.7K", shares: 324, trend: 5 },
-  { time: "12:15", text: "Marmaris'te orman yangını riski düşük seviyede", type: "ok" as const, reads: "15.2K", shares: 1240, trend: 32 },
-  { time: "11:40", text: "Datça'da yeni arkeolojik keşif yapıldı", type: "info" as const, reads: "6.1K", shares: 512, trend: 24 },
-  { time: "10:45", text: "Fethiye belediyesi bisiklet yolu ihalesini açıkladı", type: "info" as const, reads: "4.8K", shares: 215, trend: -3 },
-  { time: "09:20", text: "Dalaman Havalimanı sezon hazırlıkları tamamlandı", type: "ok" as const, reads: "9.3K", shares: 678, trend: 12 },
-  { time: "08:00", text: "Muğla'da hava kalitesi 'İYİ' seviyesinde", type: "ok" as const, reads: "3.2K", shares: 145, trend: 0 },
 ];
 
 const getSecurityCategoryLabel = (
@@ -550,7 +539,6 @@ export const LocalGovQuickPanel = () => {
 
 export const SecuritySection = () => {
   const { lang, t, translate } = useTranslation();
-  const dateLocale = lang === "en" ? "en-US" : lang === "de" ? "de-DE" : "tr-TR";
   const [keywords, setKeywords] = useState<string[]>(() => {
     const saved = localStorage.getItem("social-intel-keywords");
     return saved ? JSON.parse(saved) : ["Muğla", "Bodrum", "Fethiye", "Marmaris"];
@@ -577,7 +565,9 @@ export const SecuritySection = () => {
   const newsItems =
     liveNews && liveNews.length > 0
       ? liveNews.map((n: any) => ({
-          time: toIstanbul(new Date()).toLocaleTimeString(dateLocale, { hour: "2-digit", minute: "2-digit", hour12: false }),
+          time: n.published_at
+            ? formatRelativeTime(n.published_at, lang)
+            : null,
           text: n.title || n.description || "",
           type: "info" as const,
           reads: "",
@@ -586,7 +576,7 @@ export const SecuritySection = () => {
           source: n.source || "",
           url: n.url || "",
         }))
-      : defaultNews;
+      : [];
 
   const roadWorkItems =
     liveRoadWorks && liveRoadWorks.length > 0
@@ -643,29 +633,37 @@ export const SecuritySection = () => {
 
       <EmergencyPanel />
 
-      <DashboardPanel title="Haber Akışı" icon={<Newspaper size={14} />} badge="CANLI" badgeVariant="live">
+      <DashboardPanel title="Haber Akışı" icon={<Newspaper size={14} />} badge={liveNews && liveNews.length > 0 ? "CANLI" : "VERİ YOK"} badgeVariant={liveNews && liveNews.length > 0 ? "live" : "info"}>
         {newsLoading && <Loader2 size={12} className="animate-spin text-muted-foreground mb-2" />}
-        <div className="space-y-2">
-          {newsItems.map((news, i) => (
-            <div key={i} className="flex items-start gap-2 py-1.5 px-2 rounded bg-muted/20 hover:bg-muted/40 transition-colors">
-              <span className="text-[10px] font-mono text-muted-foreground shrink-0 mt-0.5">{news.time}</span>
-              <span className={`w-1.5 h-1.5 rounded-full mt-1.5 shrink-0 ${news.type === "ok" ? "bg-success" : "bg-accent"}`} />
-              <div className="flex-1 min-w-0">
-                <span className="text-xs text-foreground/80 block">{translate(news.text)}</span>
-                <div className="flex items-center gap-3 mt-0.5">
-                  {news.source && <span className="text-[9px] font-mono text-primary">{news.source}</span>}
-                  {news.reads && <span className="text-[9px] font-mono text-muted-foreground">👁 {news.reads}</span>}
-                  {news.shares > 0 && <span className="text-[9px] font-mono text-muted-foreground">↗ {news.shares}</span>}
-                  {news.trend !== 0 && (
-                    <span className={`text-[9px] font-mono font-bold ${news.trend > 0 ? "text-success" : "text-destructive"}`}>
-                      {news.trend > 0 ? "▲" : "▼"} {Math.abs(news.trend)}%
-                    </span>
-                  )}
+        {!liveNews || liveNews.length === 0 ? (
+          <div className="flex items-center justify-center py-4 text-[10px] font-mono text-muted-foreground/70">
+            Güncel canlı haber akışı bekleniyor
+          </div>
+        ) : (
+          <div className="space-y-2">
+            {newsItems.map((news, i) => (
+              <div key={i} className="flex items-start gap-2 py-1.5 px-2 rounded bg-muted/20 hover:bg-muted/40 transition-colors">
+                {news.time && (
+                  <span className="text-[10px] font-mono text-muted-foreground shrink-0 mt-0.5">{news.time}</span>
+                )}
+                <span className="w-1.5 h-1.5 rounded-full mt-1.5 shrink-0 bg-accent" />
+                <div className="flex-1 min-w-0">
+                  <span className="text-xs text-foreground/80 block">{translate(news.text)}</span>
+                  <div className="flex items-center gap-3 mt-0.5">
+                    {news.source && <span className="text-[9px] font-mono text-primary">{news.source}</span>}
+                    {news.reads && <span className="text-[9px] font-mono text-muted-foreground">👁 {news.reads}</span>}
+                    {news.shares > 0 && <span className="text-[9px] font-mono text-muted-foreground">↗ {news.shares}</span>}
+                    {news.trend !== 0 && (
+                      <span className={`text-[9px] font-mono font-bold ${news.trend > 0 ? "text-success" : "text-destructive"}`}>
+                        {news.trend > 0 ? "▲" : "▼"} {Math.abs(news.trend)}%
+                      </span>
+                    )}
+                  </div>
                 </div>
               </div>
-            </div>
-          ))}
-        </div>
+            ))}
+          </div>
+        )}
       </DashboardPanel>
     </div>
   );
