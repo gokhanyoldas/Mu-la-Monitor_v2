@@ -145,6 +145,7 @@ export const NewsSourceManager = ({ onSourcesChange }: NewsSourceManagerProps) =
         <div className="flex gap-1 items-center">
           <button
             onClick={fetchSources}
+            aria-label="Kaynakları yenile"
             className="text-[9px] font-mono text-muted-foreground hover:text-foreground flex items-center gap-1"
             title="Yenile"
           >
@@ -153,6 +154,7 @@ export const NewsSourceManager = ({ onSourcesChange }: NewsSourceManagerProps) =
           {canManageData && (
             <button
               onClick={() => setShowForm(!showForm)}
+              aria-label={showForm ? "Kaynak ekleme formunu kapat" : "Kaynak ekle"}
               className="text-[9px] font-mono px-2 py-0.5 rounded bg-primary/20 text-primary border border-primary/30 hover:bg-primary/30 flex items-center gap-1"
             >
               <Plus size={8} />
@@ -166,39 +168,49 @@ export const NewsSourceManager = ({ onSourcesChange }: NewsSourceManagerProps) =
       {canManageData && showForm && (
         <div className="p-3 rounded-lg bg-muted/20 border border-border/40 space-y-2">
           <div className="grid grid-cols-2 gap-2">
+            <label className="text-[9px] font-mono text-muted-foreground">Kaynak adı</label>
             <input
               type="text"
               placeholder="Kaynak adı (örn: Muğla Gazetesi)"
               value={form.name}
               onChange={e => setForm({ ...form, name: e.target.value })}
+              aria-label="Kaynak adı"
               className="col-span-2 text-[10px] font-mono px-2 py-1.5 rounded bg-muted/30 border border-border/50 focus:outline-none focus:border-primary/50 placeholder:text-muted-foreground/40"
             />
+            <label className="text-[9px] font-mono text-muted-foreground">Ana URL</label>
             <input
               type="url"
               placeholder="Ana URL (https://...)"
               value={form.url}
               onChange={e => setForm({ ...form, url: e.target.value })}
+              aria-label="Ana URL"
               className="text-[10px] font-mono px-2 py-1.5 rounded bg-muted/30 border border-border/50 focus:outline-none focus:border-primary/50 placeholder:text-muted-foreground/40"
             />
+            <label className="text-[9px] font-mono text-muted-foreground">RSS URL</label>
             <input
               type="url"
               placeholder="RSS URL (opsiyonel)"
               value={form.rss_url}
               onChange={e => setForm({ ...form, rss_url: e.target.value })}
+              aria-label="RSS URL"
               className="text-[10px] font-mono px-2 py-1.5 rounded bg-muted/30 border border-border/50 focus:outline-none focus:border-primary/50 placeholder:text-muted-foreground/40"
             />
+            <label className="text-[9px] font-mono text-muted-foreground">Kategori</label>
             <select
               value={form.category}
               onChange={e => setForm({ ...form, category: e.target.value })}
+              aria-label="Kategori"
               className="text-[10px] font-mono px-2 py-1.5 rounded bg-muted/30 border border-border/50 text-foreground"
             >
               {categories.map(c => <option key={c.value} value={c.value}>{c.icon} {c.label}</option>)}
             </select>
+            <label className="text-[9px] font-mono text-muted-foreground">Bölge</label>
             <input
               type="text"
               placeholder="Bölge (opsiyonel, örn: Bodrum)"
               value={form.region}
               onChange={e => setForm({ ...form, region: e.target.value })}
+              aria-label="Bölge"
               className="text-[10px] font-mono px-2 py-1.5 rounded bg-muted/30 border border-border/50 focus:outline-none focus:border-primary/50 placeholder:text-muted-foreground/40"
             />
           </div>
@@ -235,7 +247,11 @@ export const NewsSourceManager = ({ onSourcesChange }: NewsSourceManagerProps) =
           >
             {/* Status indicator */}
             {canManageData ? (
-              <button onClick={() => toggleSource(src.id, src.is_active)} title={src.is_active ? "Devre dışı bırak" : "Aktif et"}>
+              <button
+                onClick={() => toggleSource(src.id, src.is_active)}
+                aria-label={src.is_active ? "Kaynağı devre dışı bırak" : "Kaynağı etkinleştir"}
+                title={src.is_active ? "Devre dışı bırak" : "Aktif et"}
+              >
                 {src.is_active
                   ? <CheckCircle size={10} className="text-emerald-400 shrink-0" />
                   : <XCircle size={10} className="text-muted-foreground/40 shrink-0" />
@@ -280,6 +296,7 @@ export const NewsSourceManager = ({ onSourcesChange }: NewsSourceManagerProps) =
             {canManageData && src.created_by === "user" && (
               <button
                 onClick={() => deleteSource(src.id, src.name, src.created_by)}
+                aria-label={`"${src.name}" kaynağını sil`}
                 className="text-muted-foreground/40 hover:text-destructive shrink-0"
               >
                 <X size={9} />

@@ -48,13 +48,12 @@ export default function OSINTDashboard() {
 
     // Update stats
     updateStats();
-    const interval = setInterval(updateStats, 5000);
 
     return () => {
       unsubscribe();
-      clearInterval(interval);
       dataSyncService.stopSync();
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const updateStats = () => {
@@ -62,14 +61,25 @@ export default function OSINTDashboard() {
     const critical = osintDataManager.getCriticalItems();
     const sources = osintDataManager.getSources();
 
-    setStats({
-      totalItems: feed.length,
-      criticalItems: critical.length,
-      sourceCount: sources.length,
-      lastUpdate: Date.now(),
-    });
+    const nextTotal = feed.length;
+    const nextCritical = critical.length;
+    const nextSourceCount = sources.length;
 
-    setCategoryStats(getCategoryStats(feed));
+    // Only mutate state (and refresh lastUpdate) when underlying data actually changed.
+    // Avoids needlessly bumping lastUpdate on every poll/refresh when nothing changed.
+    if (
+      nextTotal !== stats.totalItems ||
+      nextCritical !== stats.criticalItems ||
+      nextSourceCount !== stats.sourceCount
+    ) {
+      setStats({
+        totalItems: nextTotal,
+        criticalItems: nextCritical,
+        sourceCount: nextSourceCount,
+        lastUpdate: Date.now(),
+      });
+      setCategoryStats(getCategoryStats(feed));
+    }
   };
 
   const handleManualRefresh = async () => {

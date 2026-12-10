@@ -264,6 +264,9 @@ export const MultimodalRoutePlanner = () => {
   const [loading, setLoading] = useState(false);
   const [geoNotice, setGeoNotice] = useState<string | null>(null);
   const hasPlannedRef = useRef(false);
+  const planSeqRef = useRef(0);
+  const abortRef = useRef<AbortController | null>(null);
+  const replanDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const mapElRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<L.Map | null>(null);
@@ -274,6 +277,12 @@ export const MultimodalRoutePlanner = () => {
   const heatmapPoints = useMuglaHeatmapPoints({ enabled: true });
 
   const tr = useCallback((en: string, trText: string) => (lang === "en" ? en : trText), [lang]);
+
+  // Abort any in-flight plan request so a newer invocation always wins.
+  const abortCurrent = useCallback(() => {
+    abortRef.current?.abort();
+    abortRef.current = null;
+  }, []);
 
   // Leaflet haritası (yalnızca bir kez)
   useEffect(() => {
@@ -396,12 +405,22 @@ export const MultimodalRoutePlanner = () => {
   const executePlan = useCallback(
     async (origin: GeoPlace, dest: GeoPlace, mode: TravelMode) => {
       if (!origin || !dest || origin.id === dest.id) return;
+
+      // Cancel any in-flight request from a previous, now-stale plan invocation.
+      abortCurrent();
+      const seq = ++planSeqRef.current;
+      const controller = new AbortController();
+      abortRef.current = controller;
+
       hasPlannedRef.current = true;
       setLoading(true);
       setGeoNotice(null);
       setStays([]);
+
       try {
         const disruptions = await fetchTransitDisruptions();
+        if (seq !== planSeqRef.current) return;
+
         const result = planPlaceRoute({
           fromPlace: origin,
           toPlace: dest,
@@ -409,9 +428,14 @@ export const MultimodalRoutePlanner = () => {
           disruptions,
           travelMode: mode,
         });
+        if (seq !== planSeqRef.current) return;
+
         setPlan(result);
+        if (seq !== planSeqRef.current) return;
+
         if (result.found) {
           await drawRoute(result);
+          if (seq !== planSeqRef.current) return;
 
           // Gece beklemesi >3 saat ise Overpass API'den 5 km konaklama alternatiflerini çek
           if (result.isOvernightWait) {
@@ -420,18 +444,32 @@ export const MultimodalRoutePlanner = () => {
             const stayLon = hubNode?.lon ?? origin.lon;
             setStaysLoading(true);
             try {
-              const foundStays = await fetchNearbyAccommodations(stayLat, stayLon, hubNode?.id);
+              const foundStays = await fetchNearbyAccommodations(
+                stayLat,
+                stayLon,
+                hubNode?.id,
+                (url, opts) => globalThis.fetch(url, { ...opts, signal: controller.signal })
+              );
+              if (seq !== planSeqRef.current) return;
               setStays(foundStays);
             } finally {
               setStaysLoading(false);
             }
           }
         }
-      } finally {
-        setLoading(false);
+      } catch {
+        // Aborted or failed — do not clobber newer state.
+        if (seq === planSeqRef.current) {
+          abortRef.current = null;
+          setLoading(false);
+        }
+        return;
       }
+
+      abortRef.current = null;
+      setLoading(false);
     },
-    [drawRoute, resolveDepartDate]
+    [abortCurrent, drawRoute, resolveDepartDate]
   );
 
   const handlePlan = useCallback(() => {
@@ -439,11 +477,28 @@ export const MultimodalRoutePlanner = () => {
   }, [executePlan, fromPlace, toPlace, travelMode]);
 
   // Konum veya mod değiştiğinde daha önce planlama yapıldıysa haritayı ve rotayı anında güncelle
+  // (hafif debounce ile hızlı ardışık girişlerde çakışan istekleri engeller)
   useEffect(() => {
     if (!hasPlannedRef.current) return;
     if (fromPlace.id === toPlace.id) return;
-    void executePlan(fromPlace, toPlace, travelMode);
+
+    if (replanDebounceRef.current) clearTimeout(replanDebounceRef.current);
+    replanDebounceRef.current = setTimeout(() => {
+      void executePlan(fromPlace, toPlace, travelMode);
+    }, 300);
+
+    return () => {
+      if (replanDebounceRef.current) clearTimeout(replanDebounceRef.current);
+    };
   }, [fromPlace, toPlace, travelMode, executePlan]);
+
+  // Temizleme: bekleyen debounce'ı iptal et ve uçta kalan istekleri iptal et
+  useEffect(() => {
+    return () => {
+      if (replanDebounceRef.current) clearTimeout(replanDebounceRef.current);
+      abortCurrent();
+    };
+  }, [abortCurrent]);
 
   const handleSwap = useCallback(() => {
     setFromPlace(toPlace);
