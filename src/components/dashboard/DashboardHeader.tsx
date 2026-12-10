@@ -38,7 +38,7 @@ interface DashboardHeaderProps {
   onDistrictChange?: (districtSlug: string | null) => void;
 }
 
-const tabs: { label: string; value: DashboardTab }[] = [
+const allTabs: { label: string; value: DashboardTab }[] = [
   { label: "Genel Bakış", value: "genel" },
   { label: "Diyagram", value: "diyagram" },
   { label: "Ekonomi", value: "ekonomi" },
@@ -50,6 +50,11 @@ const tabs: { label: string; value: DashboardTab }[] = [
   { label: "Enerji", value: "enerji" },
   { label: "Muğla Protokol", value: "protokol" },
 ];
+
+// "Diyagram" (InvestigationHub) and "Muğla Protokol" (ProtocolSection) are
+// internal, staff-only panels. They are hidden from guests and regular
+// citizens on the public view (/ and /vatandas).
+const INTERNAL_TABS: DashboardTab[] = ["diyagram", "protokol"];
 
 export const DashboardHeader = ({
   activeTab = "genel",
@@ -72,6 +77,11 @@ export const DashboardHeader = ({
   const navigate = useNavigate();
 
   const showManagementLink = canManageData || canRunAdminActions;
+
+  // Public citizens see only citizen-facing tabs; internal panels are staff-only.
+  const tabs = showManagementLink
+    ? allTabs
+    : allTabs.filter((tab) => !INTERNAL_TABS.includes(tab.value));
 
   useEffect(() => {
     const handleClick = (e: MouseEvent) => {
