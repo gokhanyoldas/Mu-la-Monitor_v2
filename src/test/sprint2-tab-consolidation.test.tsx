@@ -7,6 +7,7 @@ import { MemoryRouter } from "react-router-dom";
 import { DashboardHeader } from "@/components/dashboard/DashboardHeader";
 import { InvestigationHub } from "@/components/investigation/InvestigationHub";
 import Index, { DEFAULT_COLUMNS } from "@/pages/Index";
+import { supabase } from "@/integrations/supabase/client";
 import { UnifiedIntelligenceProvider } from "@/contexts/UnifiedIntelligenceContext";
 import { I18nProvider } from "@/hooks/useTranslation";
 import { AuthProvider } from "@/hooks/useAuth";
@@ -27,7 +28,7 @@ if (typeof globalThis.ResizeObserver === "undefined") {
 vi.mock("@/integrations/supabase/client", () => ({
   supabase: {
     auth: {
-      getSession: async () => ({ data: { session: null }, error: null }),
+      getSession: vi.fn().mockResolvedValue({ data: { session: null }, error: null }),
       onAuthStateChange: () => ({ data: { subscription: { unsubscribe: () => {} } } }),
     },
     from: () => {
@@ -71,16 +72,28 @@ describe("Sprint 2 — Tekilleştirme ve Sekme Mimarisi", () => {
   beforeEach(() => {
     window.localStorage.clear();
     document.documentElement.removeAttribute("data-view-mode");
+    // Default: guest (no session) so internal panels stay hidden for public view.
+    (supabase.auth.getSession as any).mockResolvedValue({ data: { session: null }, error: null });
   });
 
-  it("üst navigasyon çubuğunda (Test) etiketi ve ayrı Protokol ve Veri Ağı sekmesi bulunmaz", () => {
+  it("üst navigasyon çubuğunda (Test) etiketi ve ayrı Protokol ve Veri Ağı sekmesi bulunmaz", async () => {
+    // Diyagram / Muğla Protokol are staff-only; render as admin so they appear.
+    (supabase.auth.getSession as any).mockResolvedValueOnce({
+      data: { session: { user: { id: "admin", app_metadata: { role: "admin" } }, access_token: "t" } },
+      error: null,
+    });
+
     renderWithProviders(<DashboardHeader activeTab="genel" />);
 
     expect(screen.queryByText(/\(Test\)/i)).toBeNull();
     expect(screen.queryByText(/Protokol ve Veri Ağı/i)).toBeNull();
     expect(screen.getByRole("button", { name: "Genel Bakış" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Diyagram" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Muğla Protokol" })).toBeTruthy();
+
+    // Diyagram / Muğla Protokol appear only after the admin session loads.
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: "Diyagram" })).toBeTruthy();
+      expect(screen.getByRole("button", { name: "Muğla Protokol" })).toBeTruthy();
+    });
 
     // Sade Modda erişilebilir sade sekme adları görünür.
     fireEvent.click(screen.getByTestId("view-mode-toggle"));
@@ -176,6 +189,12 @@ describe("Sprint 2 — Tekilleştirme ve Sekme Mimarisi", () => {
   });
 
   it("eski /?tab=ag_grafigi URL bağlantısı geriye dönük uyumlu olarak Diyagram > 13 İlçe Bağlantı Haritası görünümünü açar", async () => {
+    // ag_grafigi maps to the staff-only Diyagram panel; render as admin.
+    (supabase.auth.getSession as any).mockResolvedValueOnce({
+      data: { session: { user: { id: "admin", app_metadata: { role: "admin" } }, access_token: "t" } },
+      error: null,
+    });
+
     renderWithProviders(<Index />, ["/?tab=ag_grafigi"]);
 
     await waitFor(() => {

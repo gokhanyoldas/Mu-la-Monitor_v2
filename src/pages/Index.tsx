@@ -3,6 +3,7 @@ import { Send } from "lucide-react";
 import { useTranslation } from "@/hooks/useTranslation";
 import { DashboardHeader, resolveTelegramChannelUrl, type DashboardTab } from "@/components/dashboard/DashboardHeader";
 import { useMonitorUrlState } from "@/hooks/useMonitorUrlState";
+import { useAuth } from "@/hooks/useAuth";
 // Static string literals only: Vite/Rollup cannot bundle dynamic-import
 // calls built from variables/template literals, so each lazy module below
 // must be written as a plain literal (see tabContent.tsx).
@@ -118,6 +119,11 @@ const Index = () => {
     setActiveTab,
     setActiveDistrict,
   } = useMonitorUrlState();
+
+  // Internal panels (diyagram / protokol) and admin-only footer actions are
+  // staff-only on the public citizen view (/ and /vatandas).
+  const { canManageData, canRunAdminActions } = useAuth();
+  const isAuthorized = canManageData || canRunAdminActions;
 
   // Apple Stili Düzenleme Modu (Genel Bakış)
   const [isEditMode, setIsEditMode] = useState<boolean>(false);
@@ -729,13 +735,13 @@ const Index = () => {
                 )}
               </div>
             </div>
-          ) : activeTab === "diyagram" ? (
+          ) : (activeTab === "diyagram" && isAuthorized) ? (
             <div className="space-y-5">
               <Suspense fallback={<div className="h-64 animate-pulse bg-muted/40 rounded-lg" />}>
                 <InvestigationHub initialView={hubInitialView} />
               </Suspense>
             </div>
-          ) : activeTab === "protokol" ? (
+          ) : (activeTab === "protokol" && isAuthorized) ? (
             <div className="space-y-5">
               <Suspense fallback={<div className="h-64 animate-pulse bg-muted/40 rounded-lg" />}>
                 <SmartCard category="protocol">
@@ -778,18 +784,20 @@ const Index = () => {
               <Send size={11} aria-hidden="true" />
               <span>{lang === "en" ? "Telegram Briefing" : "Telegram Bülteni"}</span>
             </a>
-            <button
-              type="button"
-              data-testid="footer-system-status-btn"
-              onClick={() => {
-                if (typeof window !== "undefined") {
-                  window.dispatchEvent(new CustomEvent("open-data-quality-agent", { detail: { tab: "quality" } }));
-                }
-              }}
-              className="text-[11px] text-muted-foreground/70 hover:text-foreground underline-offset-4 hover:underline transition-colors"
-            >
-              {t("Sistem Durumu")}
-            </button>
+            {isAuthorized && (
+              <button
+                type="button"
+                data-testid="footer-system-status-btn"
+                onClick={() => {
+                  if (typeof window !== "undefined") {
+                    window.dispatchEvent(new CustomEvent("open-data-quality-agent", { detail: { tab: "quality" } }));
+                  }
+                }}
+                className="text-[11px] text-muted-foreground/70 hover:text-foreground underline-offset-4 hover:underline transition-colors"
+              >
+                {t("Sistem Durumu")}
+              </button>
+            )}
           </div>
         </footer>
       </main>
