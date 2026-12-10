@@ -8,7 +8,11 @@ interface QualityMetric {
   table: string;
   totalRows: number;
   nullCriticalColumns: number;
-  duplicateRows: number;
+  // duplicateRows is intentionally left unmeasured (null) because a
+  // cross-table duplicate scan requires table-specific SQL that is not
+  // safe to genericize. Leaving it null keeps the quality score honest
+  // instead of pretending duplicates were checked (hardcoded 0).
+  duplicateRows: number | null;
   staleRows: number;
   lastUpdated: string | null;
   score: number; // 0-100
@@ -34,12 +38,13 @@ export function DataQualityAdminPanel() {
 
   const runQualityCheck = async () => {
     setLoading(true);
-    const newMetrics: QualityMetric[] = [];
 
-    for (const table of CRITICAL_TABLES) {
-      try {
+    const results = await Promise.allSettled(
+      CRITICAL_TABLES.map(async (table) => {
         // Total rows
-        const { count: totalRows, error: countError } = await supabase.from(table).select("id", { count: "exact", head: true });
+        const { count: totalRows, error: countError } = await supabase
+          .from(table)
+          .select("id", { count: "exact", head: true });
         if (countError) throw countError;
 
         // Last updated
@@ -58,7 +63,8 @@ export function DataQualityAdminPanel() {
 
         // Table-specific quality checks
         let nullCritical = 0;
-        const duplicateRows = 0;
+        // duplicateRows is left null (unmeasured) — see interface comment.
+        const duplicateRows: number | null = null;
         let staleRows = 0;
 
         if (table === "social_posts") {
@@ -141,12 +147,15 @@ export function DataQualityAdminPanel() {
         let score = 100;
         if (total > 0) {
           score -= Math.min(30, (nullCritical / total) * 100); // Up to 30 points for nulls
-          score -= Math.min(20, (duplicateRows / total) * 100); // Up to 20 for duplicates
+          // Duplicate penalty only applied when duplicates were actually measured.
+          if (duplicateRows != null) {
+            score -= Math.min(20, (duplicateRows / total) * 100); // Up to 20 for duplicates
+          }
           score -= Math.min(30, (staleRows / total) * 100); // Up to 30 for stale data
         }
         score = Math.max(0, Math.round(score));
 
-        newMetrics.push({
+        return {
           table,
           totalRows: total,
           nullCriticalColumns: nullCritical,
@@ -154,20 +163,28 @@ export function DataQualityAdminPanel() {
           staleRows,
           lastUpdated,
           score,
-        });
-      } catch (error) {
-        console.error(`Quality check failed for ${table}:`, error);
+        } as QualityMetric;
+      })
+    );
+
+    const newMetrics: QualityMetric[] = [];
+    results.forEach((result, i) => {
+      const table = CRITICAL_TABLES[i];
+      if (result.status === "fulfilled") {
+        newMetrics.push(result.value);
+      } else {
+        console.error(`Quality check failed for ${table}:`, result.reason);
         newMetrics.push({
           table,
           totalRows: 0,
           nullCriticalColumns: 0,
-          duplicateRows: 0,
+          duplicateRows: null,
           staleRows: 0,
           lastUpdated: null,
           score: 0,
         });
       }
-    }
+    });
 
     setMetrics(newMetrics);
     setLoading(false);
@@ -281,8 +298,8 @@ export function DataQualityAdminPanel() {
               <div className={`text-[9px] font-mono tabular-nums ${metric.nullCriticalColumns > 0 ? "text-warning" : "text-success"}`}>
                 {metric.nullCriticalColumns}
               </div>
-              <div className={`text-[9px] font-mono tabular-nums ${metric.duplicateRows > 0 ? "text-warning" : "text-success"}`}>
-                {metric.duplicateRows}
+              <div className={`text-[9px] font-mono tabular-nums ${metric.duplicateRows != null && metric.duplicateRows > 0 ? "text-warning" : "text-success"}`}>
+                {metric.duplicateRows != null ? metric.duplicateRows : "—"}
               </div>
               <div className={`text-[9px] font-mono tabular-nums ${metric.staleRows > 0 ? "text-destructive" : "text-success"}`}>
                 {metric.staleRows}

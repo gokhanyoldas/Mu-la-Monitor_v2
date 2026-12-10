@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback } from "react";
-import { Server, Database, Zap, Wifi, HardDrive, Cpu, CheckCircle2, AlertCircle, XCircle, Loader2, RefreshCw, Globe, Shield } from "lucide-react";
+import { Server, Database, Zap, Wifi, CheckCircle2, AlertCircle, XCircle, Loader2, RefreshCw, Globe, Shield } from "lucide-react";
 import { useTranslation } from "@/hooks/useTranslation";
 import { supabase } from "@/integrations/supabase/client";
 

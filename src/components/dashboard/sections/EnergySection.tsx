@@ -9,6 +9,7 @@ import { useOptionalUnifiedIntelligence } from "@/contexts/UnifiedIntelligenceCo
 import { useTranslation } from "@/hooks/useTranslation";
 import { useEnergyIntelligence } from "@/services/topicGroundingService";
 import { DataOriginBadge } from "../DataOriginBadge";
+import { DataFreshnessBadge } from "@/components/common/DataFreshnessBadge";
 import { useMonitorStore, selectEnergyOverride, selectMonitorTabs } from "@/store/useMonitorStore";
 import { formatRelativeTime } from "@/lib/time-utils";
 import {
@@ -81,6 +82,12 @@ export const EnergyConsumptionPanel = () => {
       badgeVariant={hasVerifiedLiveData ? "live" : "info"}
     >
       <DataOriginBadge origin={hasVerifiedLiveData ? "live" : "reference"} className="mb-2" />
+      <DataFreshnessBadge
+        source={hasVerifiedLiveData ? "ADM Elektrik" : "Referans · ADM Elektrik"}
+        lastUpdated={hasVerifiedLiveData ? latestMeasuredAt : null}
+        mode={hasVerifiedLiveData ? "Canlı" : "Tahmini"}
+        className="mb-2"
+      />
       {isLoading && !hasVerifiedLiveData && (
         <Loader2 size={10} className="animate-spin text-muted-foreground mb-1" />
       )}
