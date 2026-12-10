@@ -8,6 +8,8 @@ import { useTranslation } from "@/hooks/useTranslation";
 import type { GroundTruthTrafficPatch } from "@/services/fieldArbitrationEngine";
 import { DEFAULT_TRAFFIC_HOTSPOTS } from "@/data/officialReferenceData";
 import { toIstanbul } from "@/lib/istanbulTime";
+import { CityMap } from "@/components/map/CityMap";
+import { cn } from "@/lib/utils";
 
 type DistrictZone = {
   name: string;
@@ -134,6 +136,14 @@ export const TrafficDensityMap = () => {
       : trafficStatus === "partial"
         ? (isEn ? "PARTIAL DATA" : "KISMİ VERİ")
         : (isEn ? "REFERENCE" : "REFERANS");
+
+  // Convert district zones to heatmap points for CityMap traffic overlay (on-demand)
+  const trafficHeatPoints: Array<[number, number, number]> = districtZones
+    .filter((z) => z.lat && z.lng && z.density > 0)
+    .map((z) => [z.lat, z.lng, Math.min(1, z.density / 100)] as [number, number, number]);
+
+  const trafficHeatEnabled = trafficStatus === "live" || trafficStatus === "cached";
+
   const hub = useOptionalUnifiedIntelligence();
   const groundTruthPatches = hub?.groundTruthPatches ?? [];
   const selectedPatch = groundTruthPatches.find((p) => p.id === selectedPatchId) ?? null;
@@ -187,127 +197,13 @@ export const TrafficDensityMap = () => {
       </div>
 
       <div className="relative w-full">
-        <svg viewBox={`0 0 ${mapWidth} ${mapHeight}`} className="w-full h-auto" style={{ minHeight: 220 }}>
-          <rect width={mapWidth} height={mapHeight} fill="hsl(var(--background))" rx="4" />
-          <path
-            d={`M ${toX(27.4)} ${toY(37.4)} 
-                L ${toX(28.0)} ${toY(37.5)} 
-                L ${toX(28.5)} ${toY(37.45)} 
-                L ${toX(29.0)} ${toY(37.2)} 
-                L ${toX(29.4)} ${toY(36.8)} 
-                L ${toX(29.2)} ${toY(36.55)} 
-                L ${toX(28.7)} ${toY(36.6)} 
-                L ${toX(28.2)} ${toY(36.75)} 
-                L ${toX(27.8)} ${toY(36.65)} 
-                L ${toX(27.3)} ${toY(36.7)} 
-                L ${toX(27.3)} ${toY(37.0)} 
-                Z`}
-            fill="hsl(var(--muted) / 0.2)"
-            stroke="hsl(var(--border))"
-            strokeWidth="0.8"
-          />
-          {districtZones.map((zone, i) => (
-            <g
-              key={i}
-              onMouseEnter={() => setHoveredZone(zone.name)}
-              onMouseLeave={() => setHoveredZone(null)}
-              className="cursor-pointer"
-            >
-              <circle
-                cx={toX(zone.lng)}
-                cy={toY(zone.lat)}
-                r={12 + (zone.density / 100) * 12}
-                fill={getDensityColor(zone.density)}
-                opacity={getDensityOpacity(zone.density)}
-              />
-              <circle
-                cx={toX(zone.lng)}
-                cy={toY(zone.lat)}
-                r="4"
-                fill={getDensityColor(zone.density)}
-                stroke="hsl(var(--background))"
-                strokeWidth="1"
-              />
-              <text
-                x={toX(zone.lng)}
-                y={toY(zone.lat) - 10 - (zone.density / 100) * 8}
-                textAnchor="middle"
-                fontSize="5.5"
-                fontFamily="monospace"
-                fontWeight={hoveredZone === zone.name ? "bold" : "normal"}
-                fill={
-                  hoveredZone === zone.name
-                    ? "hsl(var(--foreground))"
-                    : "hsl(var(--muted-foreground))"
-                }
-              >
-                {zone.name}
-              </text>
-              <text
-                x={toX(zone.lng)}
-                y={toY(zone.lat) + 3}
-                textAnchor="middle"
-                fontSize="5"
-                fontFamily="monospace"
-                fontWeight="bold"
-                fill="hsl(var(--foreground))"
-              >
-                {zone.density}%
-              </text>
-            </g>
-          ))}
-
-          {groundTruthPatches.map((patch) => {
-            const px = toX(patch.lng);
-            const py = toY(patch.lat);
-            const isSelected = selectedPatchId === patch.id;
-            return (
-              <g
-                key={patch.id}
-                role="button"
-                tabIndex={0}
-                aria-label={formatPlainTrafficNotice(patch, lang)}
-                data-testid={`traffic-warning-marker-${patch.id}`}
-                className="cursor-pointer"
-                onClick={() => setSelectedPatchId((prev) => (prev === patch.id ? null : patch.id))}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter" || e.key === " ") {
-                    e.preventDefault();
-                    setSelectedPatchId((prev) => (prev === patch.id ? null : patch.id));
-                  }
-                }}
-              >
-                <circle
-                  cx={px}
-                  cy={py}
-                  r={isSelected ? 11 : 9}
-                  fill="hsl(var(--warning) / 0.25)"
-                  stroke="hsl(var(--warning))"
-                  strokeWidth={isSelected ? "2" : "1.5"}
-                />
-                <circle
-                  cx={px}
-                  cy={py}
-                  r={5.5}
-                  fill="hsl(var(--warning))"
-                  stroke="hsl(var(--background))"
-                  strokeWidth="1"
-                />
-                <text
-                  x={px}
-                  y={py + 2.3}
-                  textAnchor="middle"
-                  fontSize="7"
-                  fontFamily="sans-serif"
-                  fontWeight="bold"
-                  fill="hsl(var(--background))"
-                >
-                  !
-                </text>
-              </g>
-            );
-          })}
-        </svg>
+        <CityMap
+          variant="public"
+          height="300px"
+          heatPoints={trafficHeatPoints}
+          trafficHeatEnabled={trafficHeatEnabled}
+          syncStore={false}
+        />
 
         {selectedPatch && (
           <div
@@ -330,6 +226,39 @@ export const TrafficDensityMap = () => {
             </button>
           </div>
         )}
+
+        {/* Clickable traffic warning markers overlaid on the CityMap container */}
+        {groundTruthPatches.map((patch) => {
+          const px = toX(patch.lng);
+          const py = toY(patch.lat);
+          const isSelected = selectedPatchId === patch.id;
+          return (
+            <button
+              key={patch.id}
+              type="button"
+              role="button"
+              tabIndex={0}
+              aria-label={formatPlainTrafficNotice(patch, lang)}
+              data-testid={`traffic-warning-marker-${patch.id}`}
+              onClick={() => setSelectedPatchId((prev) => (prev === patch.id ? null : patch.id))}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" || e.key === " ") {
+                  e.preventDefault();
+                  setSelectedPatchId((prev) => (prev === patch.id ? null : patch.id));
+                }
+              }}
+              className={cn(
+                "absolute rounded-full border border-background/60 shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary",
+                isSelected
+                  ? "bg-warning text-background border-warning w-5 h-5 text-[7px] font-bold"
+                  : "bg-background/80 text-warning border-warning/60 w-4 h-4 text-[6px] font-bold"
+              )}
+              style={{ left: `${px}px`, top: `${py}px` }}
+            >
+              !
+            </button>
+          );
+        })}
 
         {hoveredZone &&
           !selectedPatch &&

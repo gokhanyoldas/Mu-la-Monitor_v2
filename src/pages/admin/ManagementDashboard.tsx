@@ -11,6 +11,7 @@ import { AISummaryCard } from "@/components/AISummaryCard";
 import { RealtimeAlertBanner } from "@/components/RealtimeAlertBanner";
 import { useLiveData } from "@/hooks/useLiveData";
 import { supabase } from "@/integrations/supabase/client";
+import { CityMap } from "@/components/map/CityMap";
 
 // Lazy-loaded admin-specific panels
 const AdminMetricsPanel = React.lazy(
@@ -236,6 +237,14 @@ export default function ManagementDashboard() {
                 <Suspense fallback={<div className="h-64 animate-pulse bg-muted/40 rounded-lg" />}>
                   <DashboardPanel title={t("Trafik Yoğunluk Haritası")} subtitle={t("TomTom Canlı · 13 İlçe")}>
                     <TrafficDensityMap />
+                  </DashboardPanel>
+                </Suspense>
+                <Suspense fallback={<div className="h-80 animate-pulse bg-muted/40 rounded-lg" />}>
+                  <DashboardPanel
+                    title={t("Şehir Haritası (Kurumsal)")}
+                    subtitle={t("13 İlçe · Dark Tactical · Leaflet")}
+                  >
+                    <CityMap variant="institutional" height="520px" syncStore={true} />
                   </DashboardPanel>
                 </Suspense>
               </div>

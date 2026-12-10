@@ -7,10 +7,10 @@
 
 import { ENV } from "@/config/env";
 
-export type BaseMapMode = "carto-voyager" | "tomtom-night";
+export type BaseMapMode = "osm" | "tomtom-night";
 
 export interface TomTomLayerUrls {
-  cartoVoyager: string;
+  osm: string;
   tomtomNight: string;
   trafficFlow: string;
   trafficIncidents: string;
@@ -19,8 +19,9 @@ export interface TomTomLayerUrls {
 export const TOMTOM_MISSING_KEY_MESSAGE =
   "TomTom trafik katmanı Vercel Serverless Function (/api/tomtom-proxy) üzerinden sağlanır; istemci tarafında anahtar gerekmez.";
 
-export const DEFAULT_CARTO_VOYAGER_URL =
-  "https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png";
+// Keyless OpenStreetMap basemap — no API key, $0/month.
+// https://tile.openstreetmap.org/{z}/{x}/{y}.png
+export const DEFAULT_OSM_TILE_URL = "https://tile.openstreetmap.org/{z}/{x}/{y}.png";
 
 export function isTomTomConfigured(): boolean {
   // Proxy same-origin (/api/tomtom-proxy); çalışır olması için uygulama URL'i tanımlı olmalı.
@@ -36,7 +37,7 @@ export function buildTomTomLayerUrls(): TomTomLayerUrls {
     `/api/tomtom-proxy?layer=${encodeURIComponent(layer)}&z=${z}&x=${x}&y=${y}`;
 
   return {
-    cartoVoyager: DEFAULT_CARTO_VOYAGER_URL,
+    osm: DEFAULT_OSM_TILE_URL,
     tomtomNight: qs("basic-night"),
     trafficFlow: qs("traffic-flow"),
     trafficIncidents: qs("traffic-incidents"),
