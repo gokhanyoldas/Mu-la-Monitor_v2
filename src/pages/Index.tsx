@@ -3,16 +3,17 @@ import { Send } from "lucide-react";
 import { useTranslation } from "@/hooks/useTranslation";
 import { DashboardHeader, resolveTelegramChannelUrl, type DashboardTab } from "@/components/dashboard/DashboardHeader";
 import { useMonitorUrlState } from "@/hooks/useMonitorUrlState";
-const SECTIONS = "../components/dashboard/sections";
-
+// Static string literals only: Vite/Rollup cannot bundle dynamic-import
+// calls built from variables/template literals, so each lazy module below
+// must be written as a plain literal (see tabContent.tsx).
 const TourismMovementPanel = React.lazy(
-  () => import(`${SECTIONS}/TourismSection`).then((m) => ({ default: m.TourismMovementPanel }))
+  () => import("../components/dashboard/sections/TourismSection").then((m) => ({ default: m.TourismMovementPanel }))
 );
 const TrafficSummaryPanel = React.lazy(
-  () => import(`${SECTIONS}/TransportSection`).then((m) => ({ default: m.TrafficSummaryPanel }))
+  () => import("../components/dashboard/sections/TransportSection").then((m) => ({ default: m.TrafficSummaryPanel }))
 );
 const ProtocolSection = React.lazy(
-  () => import(`${SECTIONS}/ProtocolSection`).then((m) => ({ default: m.ProtocolSection }))
+  () => import("../components/dashboard/sections/ProtocolSection").then((m) => ({ default: m.ProtocolSection }))
 );
 import { useLiveData } from "@/hooks/useLiveData";
 import { SmartCard } from "@/components/intelligence/SmartCard";
@@ -24,7 +25,7 @@ import { NewsletterSignupWidget } from "@/components/dashboard/NewsletterSignupW
 import { InvestigationHub } from "@/components/investigation/InvestigationHub";
 
 const EconomyOverviewPanel = React.lazy(
-  () => import(`${SECTIONS}/EconomySection`).then((m) => ({ default: m.EconomyOverviewPanel }))
+  () => import("../components/dashboard/sections/EconomySection").then((m) => ({ default: m.EconomyOverviewPanel }))
 );
 import {
   useDamIntelligence,

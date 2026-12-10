@@ -29,28 +29,29 @@ const AlertRulesPanel = React.lazy(
   () => import("@/components/admin/AlertRulesPanel").then((m) => ({ default: m.AlertRulesPanel }))
 );
 
-const SECTIONS = "../../components/dashboard/sections";
-
+// Static string literals only: Vite/Rollup cannot bundle dynamic-import
+// calls built from variables/template literals, so each lazy module below
+// must be written as a plain literal (see tabContent.tsx).
 const TrafficDensityMap = React.lazy(
-  () => import(`${SECTIONS}/TrafficDensityMap`).then((m) => ({ default: m.TrafficDensityMap }))
+  () => import("../../components/dashboard/sections/TrafficDensityMap").then((m) => ({ default: m.TrafficDensityMap }))
 );
 const InfrastructureProjectsPanel = React.lazy(
-  () => import(`${SECTIONS}/TransportSection`).then((m) => ({ default: m.InfrastructureProjectsPanel }))
+  () => import("../../components/dashboard/sections/TransportSection").then((m) => ({ default: m.InfrastructureProjectsPanel }))
 );
 const FlightTrackerSection = React.lazy(
-  () => import(`${SECTIONS}/FlightTrackerSection`).then((m) => ({ default: m.FlightTrackerSection }))
+  () => import("../../components/dashboard/sections/FlightTrackerSection").then((m) => ({ default: m.FlightTrackerSection }))
 );
 const SocialIntelSection = React.lazy(
-  () => import(`${SECTIONS}/SocialIntelSection`).then((m) => ({ default: m.SocialIntelSection }))
+  () => import("../../components/dashboard/sections/SocialIntelSection").then((m) => ({ default: m.SocialIntelSection }))
 );
 const TrendTopicsSection = React.lazy(
-  () => import(`${SECTIONS}/TrendTopicsSection`).then((m) => ({ default: m.TrendTopicsSection }))
+  () => import("../../components/dashboard/sections/TrendTopicsSection").then((m) => ({ default: m.TrendTopicsSection }))
 );
 const EconomyOverviewPanel = React.lazy(
-  () => import(`${SECTIONS}/EconomySection`).then((m) => ({ default: m.EconomyOverviewPanel }))
+  () => import("../../components/dashboard/sections/EconomySection").then((m) => ({ default: m.EconomyOverviewPanel }))
 );
 const WaterDamsPanel = React.lazy(
-  () => import(`${SECTIONS}/EnvironmentSection`).then((m) => ({ default: m.WaterDamsPanel }))
+  () => import("../../components/dashboard/sections/EnvironmentSection").then((m) => ({ default: m.WaterDamsPanel }))
 );
 
 export default function ManagementDashboard() {
