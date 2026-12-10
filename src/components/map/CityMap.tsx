@@ -6,6 +6,7 @@ import { useTranslation } from "@/hooks/useTranslation";
 import { useMonitorStore } from "@/store/useMonitorStore";
 import { MUGLA_DISTRICTS_GEOJSON, type DistrictsGeoJSON } from "@/data/muglaDistrictsGeoJSON";
 import { MUGLA_DISTRICTS } from "@/data/muglaDistricts";
+import { ResponsiveSheet } from "@/components/common/ResponsiveSheet";
 
 export type MapVariant = "public" | "institutional";
 
@@ -134,6 +135,7 @@ export function CityMap({
   const [isInitialized, setIsInitialized] = useState(false);
   const [activeLayerIds, setActiveLayerIds] = useState<Set<string>>(new Set());
   const [selectedDistrict, setSelectedDistrict] = useState<string | null>(initialDistrict ?? null);
+  const [districtSheetOpen, setDistrictSheetOpen] = useState(false);
 
   const basemap = BASEMAPS[variant];
   const districtStyle = DISTRICT_STYLES[variant];
@@ -151,6 +153,7 @@ export function CityMap({
   const handleDistrictClick = useCallback(
     (slug: string, name: string) => {
       setSelectedDistrict(slug);
+      setDistrictSheetOpen(true);
       if (syncStore) {
         setActiveDistrict(slug);
       }
@@ -377,9 +380,14 @@ export function CityMap({
     );
   });
 
+  // Selected district data for the details sheet (computed outside JSX)
+  const selectedDistrictData =
+    selectedDistrict && MUGLA_DISTRICTS.find((d) => d.id === selectedDistrict);
+
   return (
-    <div
-      ref={containerRef}
+    <>
+      <div
+        ref={containerRef}
       className={cn(
         "relative rounded-lg border border-border overflow-hidden h-full w-full",
         variant === "institutional" ? "bg-[#0f172a]" : "bg-background",
@@ -449,6 +457,37 @@ export function CityMap({
         </div>
       )}
     </div>
+
+    {/* District details sheet: bottom sheet on mobile, centered dialog on desktop.
+       Always renders an accessible Title + Description. Opened on district tap,
+       closed via the built-in Escape / close button. Desktop pill behavior is preserved. */}
+    {selectedDistrict && (
+      <ResponsiveSheet
+        open={districtSheetOpen}
+        onOpenChange={setDistrictSheetOpen}
+        title={t("İlçe Detayları")}
+        description={t("Haritada seçili ilçe bilgileri")}
+        mobileSide="bottom"
+      >
+        <div className="space-y-3 text-[11px] font-mono">
+          {selectedDistrictData ? (
+            <>
+              <div className="text-foreground">
+                {selectedDistrictData.name} ·
+                {selectedDistrictData.population?.toLocaleString("tr-TR") ?? "—"}
+              </div>
+              <div className="flex items-center justify-between">
+                <span className="text-muted-foreground">{t("Koordinat")}</span>
+                <span className="text-muted-foreground">
+                  {selectedDistrictData.lat.toFixed(4)}, {selectedDistrictData.lon.toFixed(4)}
+                </span>
+              </div>
+            </>
+          ) : null}
+        </div>
+      </ResponsiveSheet>
+    )}
+  </>
   );
 }
 
