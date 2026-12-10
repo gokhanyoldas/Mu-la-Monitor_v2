@@ -1,4 +1,5 @@
 import React, { Suspense } from "react";
+import type { ComponentType } from "react";
 import type { DashboardTab } from "@/components/dashboard/DashboardHeader";
 import { SmartCard } from "@/components/intelligence/SmartCard";
 
@@ -6,12 +7,18 @@ import { SmartCard } from "@/components/intelligence/SmartCard";
 // Each panel is wrapped in Suspense with a lightweight skeleton fallback so
 // that switching tabs does not block on parsing heavy vendor code (leaflet,
 // recharts, etc.) that is only needed for those panels.
-
-const lazyPanel = (modulePath: string, exportName: string) => {
-  const Panel = React.lazy(
-    () =>
-      import(modulePath).then((m) => ({ default: m[exportName] }))
-  );
+//
+// IMPORTANT: Vite/Rollup can only statically analyze dynamic-import calls
+// whose argument is a plain string literal written at the call site.
+// Dynamic imports built from variables or template literals are left as
+// runtime guesses, are never bundled into dist/assets/, and fail in
+// production with "error loading dynamically imported module". Therefore
+// lazyPanel takes an explicit loader function and every call site below
+// uses a static string literal for its module.
+const lazyPanel = (
+  loader: () => Promise<{ default: ComponentType<any> }>,
+) => {
+  const Panel = React.lazy(loader);
   return (props: Record<string, unknown>) => (
     <Suspense fallback={<div className="h-40 animate-pulse bg-muted/30 rounded-lg" />}>
       <Panel {...(props as any)} />
@@ -19,150 +26,114 @@ const lazyPanel = (modulePath: string, exportName: string) => {
   );
 };
 
-// Relative path from /src/pages/dashboard/ to /src/components/dashboard/sections/
-const SECTIONS = "../../components/dashboard/sections";
-const COMPONENTS = "../../components";
-
 // ── Economy ────────────────────────────────────────────────────────────────
-const EconomyOverviewPanel = lazyPanel(
-  `${SECTIONS}/EconomySection`,
-  "EconomyOverviewPanel"
+const EconomyOverviewPanel = lazyPanel(() =>
+  import("../../components/dashboard/sections/EconomySection").then((m) => ({ default: m.EconomyOverviewPanel }))
 );
-const RealEstatePanel = lazyPanel(
-  `${SECTIONS}/EconomySection`,
-  "RealEstatePanel"
+const RealEstatePanel = lazyPanel(() =>
+  import("../../components/dashboard/sections/EconomySection").then((m) => ({ default: m.RealEstatePanel }))
 );
-const LocalGovBudgetSection = lazyPanel(
-  `${SECTIONS}/LocalGovBudgetSection`,
-  "LocalGovBudgetSection"
+const LocalGovBudgetSection = lazyPanel(() =>
+  import("../../components/dashboard/sections/LocalGovBudgetSection").then((m) => ({ default: m.LocalGovBudgetSection }))
 );
-const AgriculturePanel = lazyPanel(
-  `${SECTIONS}/CultureAgriSection`,
-  "AgriculturePanel"
+const AgriculturePanel = lazyPanel(() =>
+  import("../../components/dashboard/sections/CultureAgriSection").then((m) => ({ default: m.AgriculturePanel }))
 );
 
 // ── Environment ────────────────────────────────────────────────────────────
-const WeatherClimatePanel = lazyPanel(
-  `${SECTIONS}/EnvironmentSection`,
-  "WeatherClimatePanel"
+const WeatherClimatePanel = lazyPanel(() =>
+  import("../../components/dashboard/sections/EnvironmentSection").then((m) => ({ default: m.WeatherClimatePanel }))
 );
-const AirQualityPanel = lazyPanel(
-  `${SECTIONS}/EnvironmentSection`,
-  "AirQualityPanel"
+const AirQualityPanel = lazyPanel(() =>
+  import("../../components/dashboard/sections/EnvironmentSection").then((m) => ({ default: m.AirQualityPanel }))
 );
-const WaterDamsPanel = lazyPanel(
-  `${SECTIONS}/EnvironmentSection`,
-  "WaterDamsPanel"
+const WaterDamsPanel = lazyPanel(() =>
+  import("../../components/dashboard/sections/EnvironmentSection").then((m) => ({ default: m.WaterDamsPanel }))
 );
-const FireRiskIndicator = lazyPanel(
-  `${COMPONENTS}/FireRiskIndicator`,
-  "FireRiskIndicator"
+const FireRiskIndicator = lazyPanel(() =>
+  import("../../components/FireRiskIndicator").then((m) => ({ default: m.FireRiskIndicator }))
 );
 
 // ── Tourism ────────────────────────────────────────────────────────────────
-const TourismMovementPanel = lazyPanel(
-  `${SECTIONS}/TourismSection`,
-  "TourismMovementPanel"
+const TourismMovementPanel = lazyPanel(() =>
+  import("../../components/dashboard/sections/TourismSection").then((m) => ({ default: m.TourismMovementPanel }))
 );
-const AccommodationPanel = lazyPanel(
-  `${SECTIONS}/TourismSection`,
-  "AccommodationPanel"
+const AccommodationPanel = lazyPanel(() =>
+  import("../../components/dashboard/sections/TourismSection").then((m) => ({ default: m.AccommodationPanel }))
 );
-const VisitorProfilePanel = lazyPanel(
-  `${SECTIONS}/TourismSection`,
-  "VisitorProfilePanel"
+const VisitorProfilePanel = lazyPanel(() =>
+  import("../../components/dashboard/sections/TourismSection").then((m) => ({ default: m.VisitorProfilePanel }))
 );
-const TourismForecastPanel = lazyPanel(
-  `${COMPONENTS}/TourismForecastPanel`,
-  "TourismForecastPanel"
+const TourismForecastPanel = lazyPanel(() =>
+  import("../../components/TourismForecastPanel").then((m) => ({ default: m.TourismForecastPanel }))
 );
-const GastronomySection = lazyPanel(
-  `${SECTIONS}/GastronomySection`,
-  "GastronomySection"
+const GastronomySection = lazyPanel(() =>
+  import("../../components/dashboard/sections/GastronomySection").then((m) => ({ default: m.GastronomySection }))
 );
-const CulturalHeritagePanel = lazyPanel(
-  `${SECTIONS}/CultureAgriSection`,
-  "CulturalHeritagePanel"
+const CulturalHeritagePanel = lazyPanel(() =>
+  import("../../components/dashboard/sections/CultureAgriSection").then((m) => ({ default: m.CulturalHeritagePanel }))
 );
 
 // ── Transport (Ulaşım) ─────────────────────────────────────────────────────
-const MultimodalRoutePlanner = lazyPanel(
-  `${SECTIONS}/MultimodalRoutePlanner`,
-  "MultimodalRoutePlanner"
+const MultimodalRoutePlanner = lazyPanel(() =>
+  import("../../components/dashboard/sections/MultimodalRoutePlanner").then((m) => ({ default: m.MultimodalRoutePlanner }))
 );
-const TrafficDensityMap = lazyPanel(
-  `${SECTIONS}/TrafficDensityMap`,
-  "TrafficDensityMap"
+const TrafficDensityMap = lazyPanel(() =>
+  import("../../components/dashboard/sections/TrafficDensityMap").then((m) => ({ default: m.TrafficDensityMap }))
 );
-const InfrastructureProjectsPanel = lazyPanel(
-  `${SECTIONS}/TransportSection`,
-  "InfrastructureProjectsPanel"
+const InfrastructureProjectsPanel = lazyPanel(() =>
+  import("../../components/dashboard/sections/TransportSection").then((m) => ({ default: m.InfrastructureProjectsPanel }))
 );
-const FlightTrackerSection = lazyPanel(
-  `${SECTIONS}/FlightTrackerSection`,
-  "FlightTrackerSection"
+const FlightTrackerSection = lazyPanel(() =>
+  import("../../components/dashboard/sections/FlightTrackerSection").then((m) => ({ default: m.FlightTrackerSection }))
 );
-const BusScheduleSection = lazyPanel(
-  `${SECTIONS}/BusScheduleSection`,
-  "BusScheduleSection"
+const BusScheduleSection = lazyPanel(() =>
+  import("../../components/dashboard/sections/BusScheduleSection").then((m) => ({ default: m.BusScheduleSection }))
 );
 
 // ── Social (Sosyal) ────────────────────────────────────────────────────────
-const SocialIntelSection = lazyPanel(
-  `${SECTIONS}/SocialIntelSection`,
-  "SocialIntelSection"
+const SocialIntelSection = lazyPanel(() =>
+  import("../../components/dashboard/sections/SocialIntelSection").then((m) => ({ default: m.SocialIntelSection }))
 );
-const TrendTopicsSection = lazyPanel(
-  `${SECTIONS}/TrendTopicsSection`,
-  "TrendTopicsSection"
+const TrendTopicsSection = lazyPanel(() =>
+  import("../../components/dashboard/sections/TrendTopicsSection").then((m) => ({ default: m.TrendTopicsSection }))
 );
-const DemographicsPanel = lazyPanel(
-  `${SECTIONS}/SocialSection`,
-  "DemographicsPanel"
+const DemographicsPanel = lazyPanel(() =>
+  import("../../components/dashboard/sections/SocialSection").then((m) => ({ default: m.DemographicsPanel }))
 );
-const EducationPanel = lazyPanel(
-  `${SECTIONS}/SocialSection`,
-  "EducationPanel"
+const EducationPanel = lazyPanel(() =>
+  import("../../components/dashboard/sections/SocialSection").then((m) => ({ default: m.EducationPanel }))
 );
-const HealthPanel = lazyPanel(
-  `${SECTIONS}/SocialSection`,
-  "HealthPanel"
+const HealthPanel = lazyPanel(() =>
+  import("../../components/dashboard/sections/SocialSection").then((m) => ({ default: m.HealthPanel }))
 );
-const LifeQualityPanel = lazyPanel(
-  `${SECTIONS}/SocialSection`,
-  "LifeQualityPanel"
+const LifeQualityPanel = lazyPanel(() =>
+  import("../../components/dashboard/sections/SocialSection").then((m) => ({ default: m.LifeQualityPanel }))
 );
-const CultureEventsPanel = lazyPanel(
-  `${SECTIONS}/CultureAgriSection`,
-  "CultureEventsPanel"
+const CultureEventsPanel = lazyPanel(() =>
+  import("../../components/dashboard/sections/CultureAgriSection").then((m) => ({ default: m.CultureEventsPanel }))
 );
 
 // ── Security (Güvenlik) ────────────────────────────────────────────────────
-const SecurityOverviewPanel = lazyPanel(
-  `${SECTIONS}/SecuritySection`,
-  "SecurityOverviewPanel"
+const SecurityOverviewPanel = lazyPanel(() =>
+  import("../../components/dashboard/sections/SecuritySection").then((m) => ({ default: m.SecurityOverviewPanel }))
 );
-const EmergencyPanel = lazyPanel(
-  `${SECTIONS}/SecuritySection`,
-  "EmergencyPanel"
+const EmergencyPanel = lazyPanel(() =>
+  import("../../components/dashboard/sections/SecuritySection").then((m) => ({ default: m.EmergencyPanel }))
 );
-const RadarTrafficMapPanel = lazyPanel(
-  `${SECTIONS}/SecuritySection`,
-  "RadarTrafficMapPanel"
+const RadarTrafficMapPanel = lazyPanel(() =>
+  import("../../components/dashboard/sections/SecuritySection").then((m) => ({ default: m.RadarTrafficMapPanel }))
 );
 
 // ── Energy (Enerji) ────────────────────────────────────────────────────────
-const EnergyConsumptionPanel = lazyPanel(
-  `${SECTIONS}/EnergySection`,
-  "EnergyConsumptionPanel"
+const EnergyConsumptionPanel = lazyPanel(() =>
+  import("../../components/dashboard/sections/EnergySection").then((m) => ({ default: m.EnergyConsumptionPanel }))
 );
-const RenewableEnergyPanel = lazyPanel(
-  `${SECTIONS}/EnergySection`,
-  "RenewableEnergyPanel"
+const RenewableEnergyPanel = lazyPanel(() =>
+  import("../../components/dashboard/sections/EnergySection").then((m) => ({ default: m.RenewableEnergyPanel }))
 );
-const SustainabilityPanel = lazyPanel(
-  `${SECTIONS}/EnergySection`,
-  "SustainabilityPanel"
+const SustainabilityPanel = lazyPanel(() =>
+  import("../../components/dashboard/sections/EnergySection").then((m) => ({ default: m.SustainabilityPanel }))
 );
 
 export type TwoColumnDashboardTab = Exclude<DashboardTab, "genel" | "protokol" | "diyagram">;
