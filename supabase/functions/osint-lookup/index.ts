@@ -122,13 +122,20 @@ const NITTER_INSTANCES = [
 
 async function checkNitterWithFailover(username: string): Promise<"found" | "not_found" | "error"> {
   const path = `/${encodeURIComponent(username)}`;
-  for (const instance of NITTER_INSTANCES) {
+  // Cap total sequential Nitter failover time: max 3 instances and a
+  // 12s overall budget (instead of waiting up to 35s across 7 instances).
+  const maxInstances = 3;
+  const totalBudgetMs = 12_000;
+  const deadline = Date.now() + totalBudgetMs;
+  for (let i = 0; i < maxInstances; i++) {
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) break;
     try {
-      const r = await fetch(`${instance}${path}`, {
+      const r = await fetch(`${NITTER_INSTANCES[i]}${path}`, {
         method: "HEAD",
         headers: { "User-Agent": "Mozilla/5.0 (compatible; MuglaMonitor-OSINT/1.0)" },
         redirect: "follow",
-        signal: AbortSignal.timeout(5000),
+        signal: AbortSignal.timeout(Math.min(5000, remaining)),
       });
       if (r.status === 200)  return "found";
       if (r.status === 404)  return "not_found";

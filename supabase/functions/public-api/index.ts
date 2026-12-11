@@ -33,8 +33,9 @@ async function getWeather() {
     'https://api.open-meteo.com/v1/forecast?latitude=37.2153&longitude=28.3636' +
     '&current=temperature_2m,relative_humidity_2m,wind_speed_10m,precipitation,weathercode' +
     '&timezone=Europe%2FIstanbul',
-    { signal: AbortSignal.timeout(8000) }
+    { signal: AbortSignal.timeout(10000) }
   );
+  if (!res.ok) throw new Error(`Open-Meteo weather error: ${res.status}`);
   const d = await res.json();
   const c = d.current ?? {};
   return {
@@ -55,6 +56,7 @@ async function getEarthquakes() {
     `&minmagnitude=2.5&maxradiuskm=300&latitude=37.2153&longitude=28.3636&orderby=time&limit=20`,
     { signal: AbortSignal.timeout(10000) }
   );
+  if (!res.ok) throw new Error(`USGS earthquake error: ${res.status}`);
   const d = await res.json();
   return {
     count: d.features?.length ?? 0,
@@ -76,8 +78,9 @@ async function getAirQuality() {
     'https://air-quality-api.open-meteo.com/v1/air-quality?latitude=37.2153&longitude=28.3636' +
     '&current=pm10,pm2_5,carbon_monoxide,nitrogen_dioxide,european_aqi' +
     '&timezone=Europe%2FIstanbul',
-    { signal: AbortSignal.timeout(8000) }
+    { signal: AbortSignal.timeout(10000) }
   );
+  if (!res.ok) throw new Error(`Open-Meteo air quality error: ${res.status}`);
   const d = await res.json();
   const c = d.current ?? {};
   return {
@@ -100,7 +103,7 @@ async function getSocialSummary() {
   const since = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
   const res = await fetch(
     `${SUPABASE_URL}/rest/v1/social_posts?select=sentiment,platform&published_at=gte.${since}`,
-    { headers: HEADERS_DB }
+    { headers: HEADERS_DB, signal: AbortSignal.timeout(10000) }
   );
   const posts = res.ok ? await res.json() : [];
   const total    = posts.length;
@@ -122,7 +125,7 @@ async function getHistoricalSnapshot(days = 7) {
   const since = new Date(Date.now() - days * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
   const res = await fetch(
     `${SUPABASE_URL}/rest/v1/historical_snapshots?snapshot_date=gte.${since}&order=snapshot_date.desc&limit=200`,
-    { headers: HEADERS_DB }
+    { headers: HEADERS_DB, signal: AbortSignal.timeout(10000) }
   );
   const rows = res.ok ? await res.json() : [];
   return { period: `last_${days}d`, snapshots: rows, count: rows.length };

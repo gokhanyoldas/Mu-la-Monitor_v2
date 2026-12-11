@@ -63,6 +63,7 @@ CANLI TIKANIKLIK:\n${expected}\n\nHABERLER:\n${headlines}`;
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ contents: [{ parts: [{ text: prompt }] }], generationConfig: { temperature: 0.4, maxOutputTokens: 400 } }),
+    signal: AbortSignal.timeout(25000),
   });
   if (!res.ok) return false;
   const gem = await res.json();

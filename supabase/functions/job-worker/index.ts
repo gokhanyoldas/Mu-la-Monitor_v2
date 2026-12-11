@@ -53,6 +53,7 @@ Deno.serve(async (req) => {
             "Content-Type": "application/json",
           },
           body: JSON.stringify(job.payload ?? {}),
+          signal: AbortSignal.timeout(15000),
         });
         if (resp.ok) {
           await sb

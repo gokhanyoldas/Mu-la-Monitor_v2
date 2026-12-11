@@ -3,6 +3,7 @@ import { formatDuration, parseTripsFromHtml } from "./obilet-parser.ts";
 import { getCorsHeaders, handleCorsPreflight } from "../_shared/cors.ts";
 import { authorizeRequest, buildRateLimitResponse, checkRateLimit } from "../_shared/auth.ts";
 import { readLiveCache, writeLiveCache } from "../_shared/cache.ts";
+import { mapWithConcurrency } from "../_shared/fetch.ts";
 
 const BUS_CACHE_TYPE = "bus_schedule";
 const BUS_CACHE_TTL = 30 * 60 * 1000; // 30 dk — panel canlı olduğundan sık tazeleme gerekmez
@@ -22,6 +23,7 @@ async function scrapeFlight(apiKey: string, airportCode: string): Promise<any> {
         formats: [{ type: "json", prompt: `Extract all current flights from this airport page. For each flight return: flightNo, airline, destination, scheduled (HH:MM), estimated (HH:MM), status (one of: on_time, delayed, landed, boarding, departed, cancelled), gate, terminal. Also classify each as departure or arrival.` }],
         waitFor: 3000,
       }),
+      signal: AbortSignal.timeout(15000),
     });
 
     if (!res.ok) {
@@ -119,7 +121,11 @@ async function fetchIntercityRoute(route: { to: string; slug: string }): Promise
 
 // obilet.com'dan şehirlerarası seferleri paralel çek; her şehir için gidiş yönü seferleri döndürür.
 async function scrapeIntercityBuses(): Promise<any[]> {
-  const settled = await Promise.all(INTERCITY_ROUTES.map(fetchIntercityRoute));
+  const settled = await mapWithConcurrency(
+    INTERCITY_ROUTES,
+    3,
+    (route) => fetchIntercityRoute(route),
+  );
   return settled.filter((r): r is any => r !== null);
 }
 
