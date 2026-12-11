@@ -4,6 +4,7 @@ import { getCorsHeaders, handleCorsPreflight } from '../_shared/cors.ts';
 import { authorizeRequest, buildRateLimitResponse, checkRateLimit } from '../_shared/auth.ts';
 import { readLiveCache, writeLiveCache } from '../_shared/cache.ts';
 import { mergeTrafficHotspots, type TrafficHotspot } from '../_shared/traffic.ts';
+import { mapWithConcurrency } from '../_shared/fetch.ts';
 
 const MUGLA_LAT = 37.2153;
 const MUGLA_LON = 28.3636;
@@ -76,8 +77,16 @@ async function fetchTrafficDensity() {
     };
   }
 
-  const results = await Promise.all(
-    TRAFFIC_POINTS.map(async (p) => {
+  // Cache-first short-circuit: districts already present in the cached
+  // hotspots must not consume more TomTom quota.
+  const cachedNames = new Set(previousHotspots.map((h) => h.name));
+  const todo = TRAFFIC_POINTS.filter((p) => !cachedNames.has(p.name));
+
+  // Bounded concurrency (max 3) instead of an unbounded 13-request burst.
+  const results = await mapWithConcurrency(
+    todo,
+    3,
+    async (p) => {
       try {
         const r = await fetchTomTomSegment(apiKey, p.lat, p.lon);
         return {
@@ -91,7 +100,7 @@ async function fetchTrafficDensity() {
         console.error(`[traffic] TomTom hata ${p.name}:`, e);
         return null;
       }
-    }),
+    },
   );
 
   const fetchedAt = new Date().toISOString();
@@ -347,7 +356,7 @@ async function fetchCulture() {
   try {
     const q = 'etkinlik Muğla OR festival Muğla OR konser Muğla OR toyu Muğla OR şenlik Muğla';
     const url = `https://news.google.com/rss/search?q=${encodeURIComponent(q)}&hl=tr&gl=TR&ceid=TR:tr`;
-    const res = await fetch(url, { headers: { 'User-Agent': 'MuglaMonitor/1.0' } });
+    const res = await fetch(url, { headers: { 'User-Agent': 'MuglaMonitor/1.0' }, signal: AbortSignal.timeout(10000) });
     if (res.ok) {
       const text = await res.text();
       const itemRe = /<item>([\s\S]*?)<\/item>/g;

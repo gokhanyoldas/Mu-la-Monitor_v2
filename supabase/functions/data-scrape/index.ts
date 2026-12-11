@@ -38,7 +38,7 @@ async function fetchWeather() {
   url.searchParams.set('forecast_days', '7');
   url.searchParams.set('wind_speed_unit', 'kmh');
 
-  const res = await fetch(url.toString());
+  const res = await fetch(url.toString(), { signal: AbortSignal.timeout(10000) });
   if (!res.ok) throw new Error(`Open-Meteo weather error: ${res.status}`);
   const d = await res.json();
 
@@ -101,7 +101,7 @@ async function fetchAirQuality() {
   url.searchParams.set('current', 'pm10,pm2_5,carbon_monoxide,nitrogen_dioxide,ozone,european_aqi');
   url.searchParams.set('timezone', 'Europe/Istanbul');
 
-  const res = await fetch(url.toString());
+  const res = await fetch(url.toString(), { signal: AbortSignal.timeout(10000) });
   if (!res.ok) throw new Error(`Open-Meteo AQ error: ${res.status}`);
   const d = await res.json();
 
@@ -141,7 +141,7 @@ async function fetchEarthquakes() {
   url.searchParams.set('orderby', 'time');
   url.searchParams.set('limit', '15');
 
-  const res = await fetch(url.toString());
+  const res = await fetch(url.toString(), { signal: AbortSignal.timeout(10000) });
   if (!res.ok) throw new Error(`USGS earthquake error: ${res.status}`);
   const d = await res.json();
 
@@ -170,8 +170,8 @@ async function fetchEconomy() {
   try {
     // USD/TRY and EUR/TRY via Frankfurter (ECB rates, daily)
     const [resUSD, resEUR] = await Promise.all([
-      fetch('https://api.frankfurter.app/latest?from=USD&to=TRY'),
-      fetch('https://api.frankfurter.app/latest?from=EUR&to=TRY'),
+      fetch('https://api.frankfurter.app/latest?from=USD&to=TRY', { signal: AbortSignal.timeout(10000) }),
+      fetch('https://api.frankfurter.app/latest?from=EUR&to=TRY', { signal: AbortSignal.timeout(10000) }),
     ]);
 
     const usdData = resUSD.ok ? await resUSD.json() : null;
@@ -216,7 +216,7 @@ async function fetchNews() {
   for (const q of queries) {
     try {
       const url = `https://news.google.com/rss/search?q=${encodeURIComponent(q)}&hl=tr&gl=TR&ceid=TR:tr`;
-      const res = await fetch(url, { headers: { 'User-Agent': 'MuglaMonitor/1.0' } });
+      const res = await fetch(url, { headers: { 'User-Agent': 'MuglaMonitor/1.0' }, signal: AbortSignal.timeout(10000) });
       if (!res.ok) continue;
       const text = await res.text();
 
@@ -261,7 +261,7 @@ async function fetchTrends() {
   for (const t of topics.slice(0, 3)) {
     try {
       const url = `https://news.google.com/rss/search?q=${encodeURIComponent(t)}&hl=tr&gl=TR&ceid=TR:tr`;
-      const res = await fetch(url, { headers: { 'User-Agent': 'MuglaMonitor/1.0' } });
+      const res = await fetch(url, { headers: { 'User-Agent': 'MuglaMonitor/1.0' }, signal: AbortSignal.timeout(10000) });
       if (!res.ok) continue;
       const text = await res.text();
       const count = (text.match(/<item>/g) ?? []).length;
@@ -592,6 +592,7 @@ ${titles.join("\n")}`;
           contents: [{ parts: [{ text: prompt }] }],
           generationConfig: { temperature: 0.2, maxOutputTokens: 256 },
         }),
+        signal: AbortSignal.timeout(25000),
       },
     );
     if (!res.ok) return [];
