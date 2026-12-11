@@ -5,7 +5,6 @@ import { TrendingUp, Flame, Loader2, AlertTriangle, RefreshCw } from "lucide-rea
 import { useLiveData } from "@/hooks/useLiveData";
 import { useTranslation } from "@/hooks/useTranslation";
 import {
-  socialIntelService,
   computeSocialTrendsFromPosts,
 } from "@/services/social-intel-service";
 import { useMonitorStore, selectSocialFeed } from "@/store/useMonitorStore";
@@ -38,23 +37,6 @@ export const TrendTopicsSection = () => {
     totalMentions: number;
     isLiveDb: boolean;
   }>({ trends: [], chartData: [], totalMentions: 0, isLiveDb: false });
-
-  useEffect(() => {
-    let isMounted = true;
-    socialIntelService.getLiveTrends().then((res) => {
-      if (isMounted) {
-        setDbTrends({
-          trends: res.trends,
-          chartData: res.chartData,
-          totalMentions: res.totalMentions,
-          isLiveDb: res.isLiveDb,
-        });
-      }
-    });
-    return () => {
-      isMounted = false;
-    };
-  }, []);
 
   const storeComputed = useMemo(
     () => computeSocialTrendsFromPosts(socialFeed.items),

@@ -105,7 +105,7 @@ export const TrafficDensityMap = () => {
   const [hoveredZone, setHoveredZone] = useState<string | null>(null);
   const [selectedPatchId, setSelectedPatchId] = useState<string | null>(null);
   const { data: trafficData, isLoading } = useLiveData<any>("traffic_density", {
-    refetchInterval: 5 * 60 * 1000,
+    refetchInterval: 10 * 60 * 1000,
   });
 
   const rawZones = trafficData?.hotspots ?? trafficData?.zones;

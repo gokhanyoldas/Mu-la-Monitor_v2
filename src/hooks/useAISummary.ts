@@ -492,7 +492,7 @@ export function useAISummary(type: SummaryType = "daily") {
     enabled: isPulse,
   });
   const { data: trafficData } = useLiveData<any>("traffic_density", {
-    refetchInterval: 5 * 60 * 1000,
+    refetchInterval: 10 * 60 * 1000,
     enabled: isPulse,
   });
   const damIntel = useDamIntelligence();

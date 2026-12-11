@@ -267,7 +267,7 @@ export function liveDataQueryOptions<T = any>(
   const functionName = REFERENCE_TYPES.has(type) ? "reference-data" : "data-scrape";
   const defaultStaleTime =
     type === "traffic_density"
-      ? 60_000
+      ? 10 * 60 * 1000
       : REFERENCE_TYPES.has(type)
         ? 30 * 60 * 1000
         : 5 * 60 * 1000;
@@ -307,10 +307,11 @@ export function liveDataQueryOptions<T = any>(
     refetchInterval:
       options?.refetchInterval ??
       (type === "traffic_density"
-        ? 5 * 60 * 1000
+        ? 10 * 60 * 1000
         : REFERENCE_TYPES.has(type)
           ? 60 * 60 * 1000
           : 10 * 60 * 1000),
+    refetchIntervalInBackground: false,
     enabled: options?.enabled ?? true,
     retry: 1,
     staleTime: options?.staleTime ?? defaultStaleTime,
