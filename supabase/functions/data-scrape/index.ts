@@ -20,6 +20,7 @@ const TYPE_TTL: Record<string, number> = {
   dams: 6 * 60 * MIN,
   tourism: 60 * MIN,
   energy: 60 * MIN,
+  energy_outages: 30 * MIN,
   real_estate: 24 * 60 * MIN,
   road_works: 30 * MIN,
 };
@@ -360,6 +361,47 @@ async function fetchEnergy() {
     carbon_intensity_gco2kwh: 390,
     source: 'TEİAŞ / EPIAS — Statik Referans Verisi',
     updated_at: new Date().toISOString(),
+  };
+}
+
+// ─────────────────────────────────────────────
+//  ENERGY OUTAGES — ADM Elektrik (canlı API)
+// ─────────────────────────────────────────────
+// Muğla planlı + unplanned elektrik kesintileri.
+// Endpoints (res.ok kontrolü + 10s timeout ile):
+//   https://www.admelektrik.com.tr/api/test-outages?city=mugla&action=outages
+//   https://www.admelektrik.com.tr/api/outages-v2-unplanned?city=mugla&action=outages
+function extractOutageList(parsed: unknown): any[] {
+  if (Array.isArray(parsed)) return parsed;
+  if (parsed && typeof parsed === "object") {
+    for (const key of ["outages", "data", "items", "results"]) {
+      const v = (parsed as Record<string, unknown>)[key];
+      if (Array.isArray(v)) return v as any[];
+    }
+  }
+  return [];
+}
+
+async function fetchAdmOutages(): Promise<{ planned: any[]; unplanned: any[]; source: string }> {
+  const urls = [
+    "https://www.admelektrik.com.tr/api/test-outages?city=mugla&action=outages",
+    "https://www.admelektrik.com.tr/api/outages-v2-unplanned?city=mugla&action=outages",
+  ];
+  const settled = await Promise.all(
+    urls.map(async (url) => {
+      try {
+        const res = await fetch(url, { signal: AbortSignal.timeout(10000) });
+        if (!res.ok) return null;
+        return await res.json().catch(() => null);
+      } catch {
+        return null;
+      }
+    }),
+  );
+  return {
+    planned: extractOutageList(settled[0]),
+    unplanned: extractOutageList(settled[1]),
+    source: "ADM Elektrik",
   };
 }
 
@@ -762,6 +804,7 @@ Deno.serve(async (req: Request) => {
       dams:         fetchDams,
       tourism:      fetchTourism,
       energy:       fetchEnergy,
+      energy_outages: fetchAdmOutages,
       real_estate:  fetchRealEstate,
       road_works:   fetchRoadWorks,
     };

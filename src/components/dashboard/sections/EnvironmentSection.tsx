@@ -133,16 +133,20 @@ export const AirQualityPanel = () => {
   const aq = airData || DEFAULT_AQI_SNAPSHOT;
   const aqiVal = Number(aq.aqi ?? DEFAULT_AQI_SNAPSHOT.aqi);
   const resolvedLabel = aq.aqi_label ?? aq.quality_label ?? eaqiToTurkishLabel(aqiVal);
+  const isLiveAqi = Boolean(airData && !airData.isReference);
 
   return (
     <div className="relative">
       <DashboardPanel
         title="Hava Kalitesi"
-        badge={resolvedLabel}
-        badgeVariant={aqiVal <= 40 ? "active" : aqiVal <= 60 ? "warning" : "alert"}
+        badge={isLiveAqi ? resolvedLabel : "REFERANS VERİ"}
+        badgeVariant={isLiveAqi ? (aqiVal <= 40 ? "active" : aqiVal <= 60 ? "warning" : "alert") : "info"}
       >
         <div className="absolute top-2 right-12 opacity-75">
           <DataFreshnessIndicator category="air_quality" size="sm" />
+        </div>
+        <div className="flex items-center justify-end mb-2">
+          <DataOriginBadge origin={isLiveAqi ? "live" : "reference"} />
         </div>
         <div className="flex justify-around">
           <Gauge value={aqiVal} max={100} label="AQI" variant="primary" />

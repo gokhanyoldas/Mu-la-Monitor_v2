@@ -155,6 +155,7 @@ export async function sendDailyTelegramDigestFromAgent({
         parse_mode: "HTML",
         disable_web_page_preview: true,
       }),
+      signal: AbortSignal.timeout(10000),
     });
 
     const payload = await response.json().catch(() => null);

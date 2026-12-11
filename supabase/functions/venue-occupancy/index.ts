@@ -47,6 +47,7 @@ async function fetchOSMVenues(lat: number, lng: number, radius = 3000) {
     method: 'POST',
     body: query,
     headers: { 'Content-Type': 'text/plain' },
+    signal: AbortSignal.timeout(10000),
   });
   if (!res.ok) return [];
   const data = await res.json();
