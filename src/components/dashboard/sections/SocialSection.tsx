@@ -15,7 +15,7 @@ export const DemographicsPanel = () => {
   const demo = demoData || {};
 
   return (
-    <DashboardPanel title="Nüfus & Demografi" icon={<Users size={14} />} badge="TÜİK 2024" badgeVariant="live">
+    <DashboardPanel title="Nüfus & Demografi" icon={<Users size={14} />} badge="TÜİK 2024" badgeVariant="info">
       {dLoading && <Loader2 size={10} className="animate-spin text-muted-foreground mb-1" />}
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 mb-3">
         <StatCard
@@ -69,7 +69,7 @@ export const EducationPanel = () => {
   const edu = eduData || {};
 
   return (
-    <DashboardPanel title="Eğitim" icon={<GraduationCap size={14} />} badge="MEB / MSKÜ 2024" badgeVariant="live">
+    <DashboardPanel title="Eğitim" icon={<GraduationCap size={14} />} badge="MEB / MSKÜ 2024" badgeVariant="info">
       {eLoading && <Loader2 size={10} className="animate-spin text-muted-foreground mb-1" />}
       <div className="grid grid-cols-2 gap-2 mb-3">
         <StatCard label="Okullaşma Oranı" value={String(edu.schooling_rate ?? 98.4)} unit="%" variant="primary" />
@@ -106,7 +106,7 @@ export const HealthPanel = () => {
   const health = healthData || {};
 
   return (
-    <DashboardPanel title="Sağlık" icon={<HeartPulse size={14} />} badge="İl Sağlık 2024" badgeVariant="live">
+    <DashboardPanel title="Sağlık" icon={<HeartPulse size={14} />} badge="İl Sağlık 2024" badgeVariant="info">
       {hLoading && <Loader2 size={10} className="animate-spin text-muted-foreground mb-1" />}
       <div className="grid grid-cols-2 gap-2 mb-3">
         <StatCard
@@ -141,7 +141,7 @@ export const LifeQualityPanel = () => {
       title="Yaşam Kalitesi & Güvenlik"
       icon={<Scale size={14} />}
       badge="TÜİK İller Yaşam Endeksi"
-      badgeVariant="live"
+      badgeVariant="info"
     >
       <div className="flex justify-around mb-3">
         <Gauge value={life.life_index ?? 76} max={100} label="Yaşam Endeksi" variant="primary" />

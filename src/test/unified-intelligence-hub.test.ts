@@ -256,7 +256,9 @@ describe("Unified Intelligence & Arbitration Hub", () => {
       expect(Array.isArray(vercelCfg.rewrites)).toBe(true);
       expect(vercelCfg.rewrites.length).toBeGreaterThanOrEqual(2);
 
-      const spaRule = vercelCfg.rewrites[0];
+      const spaRule = vercelCfg.rewrites.find((r) => r.source.indexOf("/((") === 0);
+      expect(spaRule).toBeDefined();
+      if (!spaRule) throw new Error("SPA rewrite rule not found");
       expect(spaRule.destination).toBe("/index.html");
       const spaRegex = new RegExp(`^${spaRule.source}$`);
 

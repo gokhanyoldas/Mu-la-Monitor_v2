@@ -146,6 +146,7 @@ async function sendEmail(
           "Content-Type": "application/json",
         },
         body: JSON.stringify({ from: config.from, to: [to], subject, html }),
+        signal: AbortSignal.timeout(10000),
       });
       if (!res.ok) {
         const detail = await res.text().catch(() => "");
@@ -166,6 +167,7 @@ async function sendEmail(
         subject,
         htmlContent: html,
       }),
+      signal: AbortSignal.timeout(10000),
     });
     if (!res.ok) {
       const detail = await res.text().catch(() => "");
@@ -192,6 +194,7 @@ async function sendTelegramMessage(
         parse_mode: "HTML",
         disable_web_page_preview: true,
       }),
+      signal: AbortSignal.timeout(10000),
     });
     if (!res.ok) {
       const detail = await res.text().catch(() => "");

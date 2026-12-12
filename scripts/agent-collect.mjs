@@ -136,6 +136,27 @@ function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+// Gemini SDK çağrıları için sabit üst sınır (ms) — kırpma yok, reddetme.
+const GEMINI_SDK_TIMEOUT_MS = 25000;
+
+function withTimeout(promise, ms, label) {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      reject(new Error(label + " timeout after " + ms + "ms"));
+    }, ms);
+    promise.then(
+      (value) => {
+        clearTimeout(timer);
+        resolve(value);
+      },
+      (err) => {
+        clearTimeout(timer);
+        reject(err);
+      }
+    );
+  });
+}
+
 // ──────────────────────────────────────────────────────────────────────────────
 // Supabase REST istemcisi (@supabase/supabase-js kurulumu gerektirmez)
 // ──────────────────────────────────────────────────────────────────────────────
@@ -267,11 +288,11 @@ export async function callGeminiSearchGrounding({
       let lastSdkErr = null;
       for (let attempt = 0; attempt <= 2; attempt++) {
         try {
-          const response = await ai.models.generateContent({
-            model,
-            contents: prompt,
-            config,
-          });
+          const response = await withTimeout(
+            ai.models.generateContent({ model, contents: prompt, config }),
+            GEMINI_SDK_TIMEOUT_MS,
+            "[Gemini SDK]"
+          );
           return {
             text: response?.text || "",
             groundingChunks:

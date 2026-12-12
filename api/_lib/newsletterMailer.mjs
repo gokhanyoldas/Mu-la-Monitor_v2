@@ -778,6 +778,7 @@ export async function sendEmailViaProvider({
           text,
           ...(Object.keys(headers).length > 0 ? { headers } : {}),
         }),
+        signal: AbortSignal.timeout(10000),
       });
 
       const payload = await response.json().catch(() => null);

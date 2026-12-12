@@ -133,6 +133,9 @@ export function CityMap({
   const markersRef = useRef<L.LayerGroup | null>(null);
   const heatLayerRef = useRef<L.Layer | null>(null);
   const [isInitialized, setIsInitialized] = useState(false);
+  // Set when the environment cannot host a Leaflet map (e.g. no canvas 2d
+  // support in jsdom). Distinguishes "map unsupported" from "still loading".
+  const [mapUnsupported, setMapUnsupported] = useState(false);
   const [activeLayerIds, setActiveLayerIds] = useState<Set<string>>(new Set());
   const [selectedDistrict, setSelectedDistrict] = useState<string | null>(initialDistrict ?? null);
   const [districtSheetOpen, setDistrictSheetOpen] = useState(false);
@@ -166,11 +169,14 @@ export function CityMap({
     const container = containerRef.current;
     if (!container || mapRef.current) return;
 
-    // Guard: Leaflet requires canvas support (not available in jsdom without @napi-rs/canvas).
-    // In such environments render the placeholder instead of crashing.
+    // Guard: Leaflet needs a canvas 2d context. In environments without
+    // canvas support (e.g. jsdom without the canvas npm package) show a
+    // clear "map unavailable" state instead of crashing.
     const canvas = document.createElement("canvas");
-    if (!canvas.getContext || typeof canvas.getContext("2d") !== "function") {
-      setIsInitialized(false);
+    const canvasContext =
+      typeof canvas.getContext === "function" ? canvas.getContext("2d") : null;
+    if (!canvasContext) {
+      setMapUnsupported(true);
       return;
     }
 
@@ -216,6 +222,7 @@ export function CityMap({
       // Leaflet may fail in environments without a real DOM (e.g. jsdom without
       // proper CSS layout). Render gracefully without a map instance.
       setIsInitialized(false);
+      setMapUnsupported(true);
     }
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -234,7 +241,10 @@ export function CityMap({
 
     const geoJson = MUGLA_DISTRICTS_GEOJSON as DistrictsGeoJSON;
     for (const feature of geoJson.features) {
+      // Skip malformed features instead of crashing the whole layer.
+      if (!feature?.geometry?.coordinates?.[0]?.length) continue;
       const rawRing = feature.geometry.coordinates[0] as number[][];
+      if (!Array.isArray(rawRing) || rawRing.length === 0) continue;
       const coords: [number, number][][] = [rawRing.map((c: [number, number]) => [c[1], c[0]])];
 
       const polygon = L.polygon(coords, {
@@ -335,6 +345,8 @@ export function CityMap({
     const layerGroup = L.layerGroup().addTo(map);
 
     for (const [lat, lng, intensity] of heatPoints) {
+      // Skip invalid coordinates so a bad data point cannot crash the loop.
+      if (!Number.isFinite(lat) || !Number.isFinite(lng) || !Number.isFinite(intensity)) continue;
       const color =
         intensity >= 0.8 ? "#ef4444" : intensity >= 0.55 ? "#f59e0b" : intensity >= 0.35 ? "#fbbf24" : "#22c55e";
       L.circleMarker([lat, lng], {
@@ -445,9 +457,15 @@ export function CityMap({
         </div>
       )}
 
-      {/* Leaflet map or placeholder */}
-      {isInitialized ? (
-        <div className="absolute inset-0" data-testid="leaflet-map-root" />
+      {/* Leaflet map, or a clear empty state while initializing / when the
+          environment cannot host a map. */}
+      {isInitialized ? null : mapUnsupported ? (
+        <div
+          className="absolute inset-0 flex items-center justify-center bg-muted/40"
+          data-testid="city-map-unavailable"
+        >
+          <span className="text-[10px] font-mono text-muted-foreground">{t("Harita bulunamadı")}</span>
+        </div>
       ) : (
         <div
           className="absolute inset-0 flex items-center justify-center bg-muted/40"

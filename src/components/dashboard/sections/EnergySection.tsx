@@ -176,7 +176,7 @@ export const RenewableEnergyPanel = () => {
     <DashboardPanel
       title="Yenilenebilir Enerji"
       icon={<Sun size={14} />}
-      badge={isLive ? "AKTİF" : "REFERANS · 2024"}
+      badge={isLive ? "AKTİF" : "REFERANS VERİ"}
       badgeVariant={isLive ? "active" : "info"}
     >
       <DataOriginBadge origin={isLive ? "live" : "reference"} className="mb-2" />

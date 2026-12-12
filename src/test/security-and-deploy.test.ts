@@ -72,7 +72,9 @@ describe("1. Vite Base, Vercel SPA Rewrite & Asset Path Verification", () => {
       fs.readFileSync(path.join(ROOT, "vercel.json"), "utf8")
     );
     expect(vercelJson.rewrites?.length).toBeGreaterThan(0);
-    const sourcePattern: string = vercelJson.rewrites[0].source;
+    const spaSource = vercelJson.rewrites.find((r: { source: string }) => r.source.startsWith("/(("));
+    if (!spaSource) throw new Error("SPA rewrite rule not found");
+    const sourcePattern: string = spaSource.source;
     // Express/Vercel style regex check: convert `/(.*)` negative lookahead
     const regexBody = sourcePattern.replace(/^\//, "");
     const re = new RegExp(`^/${regexBody}$`);

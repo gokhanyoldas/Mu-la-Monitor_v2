@@ -15,6 +15,17 @@ interface DataFreshnessBadgeProps {
   className?: string;
 }
 
+// A valid timestamp older than 2 hours means the data is stale:
+// never present it with the green "CANLI" mode.
+const STALE_AFTER_MS = 2 * 60 * 60 * 1000;
+
+function isTimestampStale(lastUpdated: Date | string | number | null | undefined): boolean {
+  if (lastUpdated === null || lastUpdated === undefined || lastUpdated === "") return false;
+  const ts = new Date(lastUpdated as string | number | Date).getTime();
+  if (Number.isNaN(ts)) return false;
+  return Date.now() - ts > STALE_AFTER_MS;
+}
+
 const modeStyles: Record<DataFreshnessMode, { label: string; className: string; Icon: React.ElementType }> = {
   Canlı: {
     label: "CANLI",
@@ -42,7 +53,10 @@ export function DataFreshnessBadge({
   const { lang } = useTranslation();
   const trLang = lang === "en" ? "en" : "tr";
 
-  const style = modeStyles[mode];
+  // Stale timestamps (older than 2h) never render as green "CANLI".
+  const effectiveMode: DataFreshnessMode =
+    mode === "Canlı" && isTimestampStale(lastUpdated) ? "Önbellek" : mode;
+  const style = modeStyles[effectiveMode];
 
   // formatRelativeTime safely handles null/undefined/invalid dates via its fallback ("—")
   const relative = formatRelativeTime(lastUpdated, trLang as "tr" | "en", {
