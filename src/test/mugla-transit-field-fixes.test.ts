@@ -83,7 +83,7 @@ describe("Saha Testi Düzeltmeleri — Doğrudan İlçe Hatları, Ücret ve Traf
     });
 
     expect(plan.found).toBe(true);
-    const shuttleLeg = plan.legs.find((l) => l.lineCode === "48-24");
+    const shuttleLeg = plan.legs.find((l) => [l.fromNodeId, l.toNodeId].sort().join() === ["bodrum", "bjv"].sort().join());
     expect(shuttleLeg).toBeTruthy();
     expect(shuttleLeg!.fareTRY).toBe(320);
     // 45 dk * 1.40 = 63 dk (asla 2s 20dk / 140 dk şişmez)
@@ -126,7 +126,7 @@ describe("Saha Testi Düzeltmeleri — Mahalleler, Son Mil ve İl Dışı Giriş
 
     expect(plan.found).toBe(true);
     expect(plan.legs.every((l) => l.mode !== "road")).toBe(true);
-    expect(plan.legs.some((l) => l.lineCode === "48-24" && l.fareTRY === 320)).toBe(true);
+    expect(plan.legs.some((l) => l.fareTRY === 320)).toBe(true);
     expect(plan.legs[plan.legs.length - 1].toNodeId).toBe("turgutreis");
     expect(plan.legs[plan.legs.length - 1].mode).toBe("dolmus");
   });

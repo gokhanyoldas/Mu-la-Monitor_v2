@@ -313,6 +313,7 @@ export const AirportsSummaryPanel = () => {
       badge={hasFlightData && flightStats.isLive ? "CANLI" : "VERİ YOK"}
       badgeVariant={hasFlightData && flightStats.isLive ? "live" : "info"}
       count={2}
+      helpText="Canlı değil — referans sefer planı"
     >
       {flightLoading && <Loader2 size={10} className="animate-spin text-muted-foreground mb-1" />}
       <div className="grid grid-cols-2 gap-2 mb-3">
@@ -392,14 +393,14 @@ export const AirportsSummaryPanel = () => {
           <>
             <StatCard
               label="DLM Havalimanı"
-              value="—"
+              value="Sefer bilgisi yok"
               unit={isEn ? "flights/day" : "sefer/gün"}
               variant="accent"
               info={isEn ? "Flight data not available" : "Uçuş verisi mevcut değil"}
             />
             <StatCard
               label="BJV Havalimanı"
-              value="—"
+              value="Sefer bilgisi yok"
               unit={isEn ? "flights/day" : "sefer/gün"}
               variant="accent"
               info={isEn ? "Flight data not available" : "Uçuş verisi mevcut değil"}
