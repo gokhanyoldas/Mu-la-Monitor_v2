@@ -179,7 +179,7 @@ export const RenewableEnergyPanel = () => {
       badge={isLive ? "AKTİF" : "REFERANS VERİ"}
       badgeVariant={isLive ? "active" : "info"}
     >
-      <DataOriginBadge origin={isLive ? "live" : "reference"} className="mb-2" />
+      <DataOriginBadge origin="reference" className="mb-2" />
       <div className="flex justify-around mb-3">
         <Gauge value={renewableShare} max={100} label="Yenilenebilir Pay" variant="primary" />
         <Gauge value={280} max={500} label={isEn ? "Solar (MW)" : "GES (MW)"} unit=" MW" variant="primary" />

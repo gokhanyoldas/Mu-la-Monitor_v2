@@ -34,7 +34,7 @@ import { NewsletterActionBanner } from "@/components/dashboard/NewsletterActionB
 import { useSupabaseRealtimeSync } from "@/hooks/useSupabaseRealtimeSync";
 import { AnalystOrAdminRoute } from "@/components/auth/RouteGuards";
 
-function PublicRoutes() {
+export function PublicRoutes() {
   return (
     <Routes>
       <Route path="/" element={<Index />} />
