@@ -45,6 +45,9 @@ describe("Release v1 hardening — source invariants", () => {
   it("EnergySection RenewableEnergyPanel uses REFERANS VERİ when not live", () => {
     const s = read("src/components/dashboard/sections/EnergySection.tsx");
     expect(s).toContain('badge={isLive ? "AKTİF" : "REFERANS VERİ"}');
+    // The GES (280 MW) / RES (180 MW) figures are static reference values,
+    // so the sub-badge must show "REFERANS VERİ" (origin="reference"), never "CANLI VERİ".
+    expect(s).toContain('<DataOriginBadge origin="reference" className="mb-2" />');
   });
 
   it("EnvironmentSection AirQualityPanel falls back to REFERANS VERİ / info", () => {
