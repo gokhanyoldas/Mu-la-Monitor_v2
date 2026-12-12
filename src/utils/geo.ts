@@ -160,7 +160,19 @@ export function searchOfflinePlaces(query: string, limit = 10): GeoPlace[] {
 }
 
 /**
- * Türkiye geneli Nominatim araması (Muğla viewbox öncelikli, bounded=0).
+ * Arama isteğini çağıran sinyali (abort) ile birlikte 8 sn timeout ile kısaltır.
+ * Sınır: AbortSignal.timeout(8000).
+ */
+function withSearchAbortSignal(signal?: AbortSignal): AbortSignal | undefined {
+  if (!signal) return AbortSignal.timeout(8000);
+  if (typeof AbortSignal.any === "function") {
+    return AbortSignal.any([signal, AbortSignal.timeout(8000)]);
+  }
+  return signal;
+}
+
+/**
+ * Türkiye geneli Nominatim araması (Muğla viewbox öncelikli, bounded=1).
  * Ağ erişilemezse sessizce boş dizi döner; çağıran taraf çevrimdışı listeyi gösterir.
  */
 export async function searchTurkeyNominatim(
@@ -175,13 +187,13 @@ export async function searchTurkeyNominatim(
   url.searchParams.set("addressdetails", "1");
   url.searchParams.set("limit", "8");
   url.searchParams.set("countrycodes", "tr");
-  // bounded=0 → Muğla sınır kutusu önceliklendirilir, ancak Türkiye geneli de döner
+  // bounded=1 → arama Muğla viewbox içinde sınırlanır
   url.searchParams.set("viewbox", "27.0,36.3,29.5,37.6");
-  url.searchParams.set("bounded", "0");
+  url.searchParams.set("bounded", "1");
 
   try {
     const resp = await fetchImpl(url.toString(), {
-      signal,
+      signal: withSearchAbortSignal(signal),
       headers: { Accept: "application/json" },
     });
     if (!resp.ok) return [];

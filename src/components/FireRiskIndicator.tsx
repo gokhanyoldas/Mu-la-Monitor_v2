@@ -22,12 +22,37 @@ const LEVEL_CONFIG = {
 
 export const FireRiskIndicator = () => {
   const { t, translate } = useTranslation();
-  const { data = null, isLoading } = useOpenMeteoFireRiskQuery();
+  const { data = null, isLoading, refetch } = useOpenMeteoFireRiskQuery();
 
   const normalizedDangerLevel = String(data?.danger_level ?? "")
     .trim()
     .toLocaleLowerCase("tr-TR") as FireRiskData["danger_level"];
   const level = data ? (LEVEL_CONFIG[normalizedDangerLevel] ?? LEVEL_CONFIG["orta"]) : null;
+
+  // Veri yok ve yükleme yoksa: boş kart çerçevesi ÇIKMAZ.
+  // "Veri bekleniyor / Son ölçüm bulunamadı" durum + yenile butonu gösterilir.
+  if (!data && !isLoading) {
+    return (
+      <div
+        data-testid="fire-risk-no-data"
+        className="rounded border border-border/40 bg-muted/10 px-3 py-2 text-center space-y-1"
+      >
+        <p className="text-[10px] font-mono text-muted-foreground">
+          Veri bekleniyor / Son ölçüm bulunamadı
+        </p>
+        <p className="text-[8px] font-mono text-muted-foreground">
+          Son kontrol: yok
+        </p>
+        <button
+          type="button"
+          onClick={() => void refetch()}
+          className="text-[9px] font-mono px-2 py-1 rounded border border-border text-primary hover:bg-muted/40"
+        >
+          Yenile
+        </button>
+      </div>
+    );
+  }
 
   return (
     <DashboardPanel
@@ -108,11 +133,7 @@ export const FireRiskIndicator = () => {
             </span>
           </div>
         </>
-      ) : (
-        <p className="text-[10px] font-mono text-muted-foreground text-center py-4">
-          {t("no_data", "Veri alınamadı")}
-        </p>
-      )}
+      ) : null}
     </DashboardPanel>
   );
 };

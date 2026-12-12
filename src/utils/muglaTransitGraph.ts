@@ -37,7 +37,7 @@ import {
 } from "@/lib/geoUtils";
 
 export type TransitProvenance = "Resmi Tarife" | "Canlı Uyarı" | "Tahmini Süre";
-export type TravelMode = "transit" | "driving" | "car" | "all";
+export type TravelMode = "transit" | "driving" | "car" | "walk" | "all";
 
 export interface TransitDisruption {
   id: string;

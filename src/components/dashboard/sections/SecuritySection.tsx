@@ -25,6 +25,15 @@ import {
 import { DataOriginBadge } from "../DataOriginBadge";
 import { DataFreshnessBadge } from "@/components/common/DataFreshnessBadge";
 
+// Deprem verisi 2 saat önce ise "GÜNCEL / CANLI VERİ" olarak gösterilmez.
+const STALE_AFTER_MS = 2 * 60 * 60 * 1000;
+function isTimestampStale(ts: string | null | undefined): boolean {
+  if (!ts) return false;
+  const t = new Date(ts).getTime();
+  if (Number.isNaN(t)) return true;
+  return Date.now() - t > STALE_AFTER_MS;
+}
+
 const radarPoints = [
   { name: "Bodrum - Milas Arası", lat: 37.28, lng: 27.67, type: "radar" },
   { name: "Marmaris Giriş D400", lat: 36.85, lng: 28.27, type: "radar" },
@@ -204,21 +213,24 @@ export const SecurityOverviewPanel = () => {
       : queryQuakes;
   const latestQuake = quakes[0] ?? queryLatestQuake;
   const hasVerifiedLiveData = queryHasLive || quakes.length > 0;
+  // Deprem verisi bayatsa (örn. 18 gün) "GÜNCEL / CANLI VERİ" demez, "ÖNBELLEK" gösterilir.
+  const quakeStale = isTimestampStale(latestQuake?.occurredAt ?? null);
+  const dataIsLive = hasVerifiedLiveData && !quakeStale;
 
   return (
     <DashboardPanel
       title="Güvenlik & Asayiş"
       icon={<Shield size={14} />}
-      badge={hasVerifiedLiveData ? "GÜNCEL" : "ÖLÇÜM BEKLENİYOR"}
-      badgeVariant={hasVerifiedLiveData ? "live" : "warning"}
+      badge={!hasVerifiedLiveData ? "ÖLÇÜM BEKLENİYOR" : dataIsLive ? "GÜNCEL" : "ÖNBELLEK"}
+      badgeVariant={dataIsLive ? "live" : hasVerifiedLiveData ? "info" : "warning"}
       count={publicOrderEvents.length > 0 ? publicOrderEvents.length : undefined}
     >
-      <DataOriginBadge origin={hasVerifiedLiveData ? "live" : "reference"} className="mb-2" />
+      <DataOriginBadge origin={dataIsLive ? "live" : "cached"} className="mb-2" />
         <div className="flex items-center justify-end mb-2">
           <DataFreshnessBadge
             source="AFAD / USGS"
             lastUpdated={latestQuake?.occurredAt ?? null}
-            mode={hasVerifiedLiveData ? "Canlı" : "Önbellek"}
+            mode={dataIsLive ? "Canlı" : "Önbellek"}
           />
         </div>
       {isLoading && !hasVerifiedLiveData && (
@@ -348,7 +360,7 @@ export const EmergencyPanel = () => {
       badge={panelBadge}
       badgeVariant={panelVariant}
     >
-      <DataOriginBadge origin={hasVerifiedLiveData || Boolean(latestFlood) ? "live" : "pending"} className="mb-2" />
+      <DataOriginBadge origin={hasVerifiedLiveData ? "live" : "cached"} className="mb-2" />
         <div className="flex items-center justify-end mb-2">
           <DataFreshnessBadge
             source="Muğla Monitör"
@@ -423,6 +435,11 @@ export const EmergencyPanel = () => {
             {latestFire.publishedAt ? ` · ${formatShortTurkishDate(latestFire.publishedAt)}` : ""}
           </span>
         </a>
+      )}
+      {quakeRiskLevel === "YÜKSEK" && (
+        <p className="text-[9px] font-mono text-muted-foreground mt-1" data-testid="quake-risk-scope-note">
+          Deprem riski AFAD / bölgesel sismik kuşak referansıdır (bilgilendirme amaçlı).
+        </p>
       )}
       <p className="text-[8px] font-mono text-muted-foreground/75 mt-2" data-testid="emergency-source-note">
         {translate(latestSourceSummary)}
