@@ -6,6 +6,11 @@
     <priority>1.0</priority>
   </url>
   <url>
+    <loc>https://muglamonitor.vercel.app/vatandas</loc>
+    <changefreq>hourly</changefreq>
+    <priority>1.0</priority>
+  </url>
+  <url>
     <loc>https://muglamonitor.vercel.app/sosyal-istihbarat</loc>
     <changefreq>hourly</changefreq>
     <priority>0.8</priority>

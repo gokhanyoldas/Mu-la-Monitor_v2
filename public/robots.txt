@@ -40,5 +40,7 @@ Allow: /
 
 User-agent: *
 Allow: /
+Allow: /vatandas
+Disallow: /yonetim
 
 Sitemap: https://muglamonitor.vercel.app/sitemap.xml

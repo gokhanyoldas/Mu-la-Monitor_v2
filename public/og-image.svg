@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630" viewBox="0 0 1200 630">
+  <rect width="1200" height="630" fill="#0f172a"/>
+  <rect x="60" y="60" width="1080" height="510" rx="24" fill="none" stroke="#1e293b" stroke-width="4"/>
+  <text x="120" y="240" font-family="Arial, Helvetica, sans-serif" font-size="72" font-weight="bold" fill="#f8fafc">Muğla Monitör</text>
+  <text x="120" y="330" font-family="Arial, Helvetica, sans-serif" font-size="36" fill="#94a3b8">Muğla'nın Yaşayan Şehir İstihbarat Platformu</text>
+  <text x="120" y="420" font-family="Arial, Helvetica, sans-serif" font-size="28" fill="#cbd5e1">deprem · hava · trafik · baraj · enerji · turizm · ekonomi</text>
+</svg>
