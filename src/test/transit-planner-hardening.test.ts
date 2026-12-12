@@ -119,9 +119,10 @@ describe("TransportSection — flight tracker placeholder and label", () => {
 });
 
 describe("OSRM integration in MultimodalRoutePlanner", () => {
-  it("uses steps=true, overview=full, AbortSignal.timeout(10000) and labels the result OSRM Açık Harita Tahimi", () => {
+  it("uses steps=true, overview=full, AbortSignal.timeout(10000) and labels the result OSRM Açık Harita Tahmini", () => {
     const plannerSrc = read("src/components/dashboard/sections/MultimodalRoutePlanner.tsx");
-    expect(plannerSrc).toContain("OSRM Açık Harita Tahimi");
+    expect(plannerSrc).toContain("OSRM Açık Harita Tahmini");
+    expect(plannerSrc).not.toContain("OSRM Açık Harita Tahimi");
     expect(plannerSrc).toMatch(/fetchOsrmRoute\(/);
     const osrmSrc = read("src/utils/osrmRouting.ts");
     expect(osrmSrc).toContain("steps=true");

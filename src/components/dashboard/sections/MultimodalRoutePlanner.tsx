@@ -43,7 +43,6 @@ import {
 } from "@/utils/muglaTransitData";
 import {
   planPlaceRoute,
-  nearestNodeMatch,
   formatDurationTR,
   deduplicateDisruptions,
   deduplicateWarningStrings,
@@ -51,7 +50,7 @@ import {
   type RouteLeg,
   type TravelMode,
 } from "@/utils/muglaTransitGraph";
-import { calculateDistanceKm, TRANSIT_STOP_SNAP_MAX_DISTANCE_KM } from "@/lib/geoUtils";
+import { calculateDistanceKm } from "@/lib/geoUtils";
 import { istanbulNow } from "@/lib/istanbulTime";
 import { useLeafletHeatmap, useMuglaHeatmapPoints } from "@/hooks/useLeafletHeatmap";
 import { HeatmapToggleButton } from "@/components/map/HeatmapToggleButton";
@@ -73,7 +72,7 @@ const MODE_META: Record<TransitMode, { tr: string; en: string; Icon: typeof Bus 
   dolmus: { tr: "Minibüs / Dolmuş", en: "Minibus", Icon: Bus },
   ferry: { tr: "Feribot", en: "Ferry", Icon: Ship },
   road: { tr: "Özel Araç (Karayolu)", en: "Driving (Road)", Icon: Car },
-  walk: { tr: "Yürüme", en: "Walk", Icon: Footprints },
+  walk: { tr: "Yürüyüş", en: "Walking", Icon: Footprints },
   flight: { tr: "İç Hat Uçuş", en: "Domestic Flight", Icon: Plane },
 };
 
@@ -140,7 +139,7 @@ const PlacePicker = ({
 
   const local = useMemo<GeoPlace[]>(() => searchOfflinePlaces(query, 10), [query]);
 
-  // Türkiye geneli Nominatim araması (Muğla öncelikli, debounce 500ms)
+  // Türkiye geneli Nominatim araması (Muğla öncelikli, debounce 400ms)
   useEffect(() => {
     if (query.trim().length < 2) {
       setRemote([]);
@@ -154,7 +153,7 @@ const PlacePicker = ({
       } catch {
         setRemote([]);
       }
-    }, 500);
+    }, 400);
     return () => {
       controller.abort();
       clearTimeout(timer);
@@ -452,18 +451,17 @@ export const MultimodalRoutePlanner = () => {
   );
 
   const handleOsrmPlan = useCallback(
-    async (origin: GeoPlace, dest: GeoPlace) => {
+    async (origin: GeoPlace, dest: GeoPlace, osrmMode: "driving" | "foot" = "driving") => {
       if (!origin || !dest || origin.id === dest.id) return;
       abortCurrent();
       const seq = ++planSeqRef.current;
       setLoading(true);
       setPlan(null);
       try {
-        const mode: "driving" | "foot" = "driving";
         const result = await fetchOsrmRoute(
           { lat: origin.lat, lon: origin.lon },
           { lat: dest.lat, lon: dest.lon },
-          mode
+          osrmMode
         );
         if (seq !== planSeqRef.current) return;
         if (!result) {
@@ -495,8 +493,12 @@ export const MultimodalRoutePlanner = () => {
   );
 
   const handlePlan = useCallback(() => {
-    if (travelMode === "driving") {
-      void handleOsrmPlan(fromPlace, toPlace);
+    if (travelMode === "driving" || travelMode === "walk") {
+      void handleOsrmPlan(
+        fromPlace,
+        toPlace,
+        travelMode === "walk" ? "foot" : "driving"
+      );
       return;
     }
     void executePlan(fromPlace, toPlace, travelMode);
@@ -517,38 +519,33 @@ export const MultimodalRoutePlanner = () => {
     }
     navigator.geolocation.getCurrentPosition(
       (pos) => {
-        const snap = nearestNodeMatch(
-          pos.coords.latitude,
-          pos.coords.longitude,
-          TRANSIT_STOP_SNAP_MAX_DISTANCE_KM
-        );
-        if (snap.match) {
-          setFromPlace(getDefaultPlace(snap.match.id));
-          setGeoNotice(
-            tr(
-              `Nearest stop: ${snap.match.nameEn} (${snap.distanceKm.toFixed(1)} km)`,
-              `En yakın durak: ${snap.match.name} (${snap.distanceKm.toFixed(1)} km)`
-            )
-          );
-          return;
-        }
+        const lat = pos.coords.latitude;
+        const lon = pos.coords.longitude;
+        // Kullanıcının GPS konumu başlangıç noktası olarak kullanılır (street-level origin)
         setFromPlace({
-          id: `gps-ext-${pos.coords.latitude.toFixed(3)}-${pos.coords.longitude.toFixed(3)}`,
-          name: "Konumum (Muğla Dışı)",
-          nameEn: "My Location (External)",
-          lat: pos.coords.latitude,
-          lon: pos.coords.longitude,
+          id: `gps-${lat.toFixed(3)}-${lon.toFixed(3)}`,
+          name: "Konumum (GPS)",
+          nameEn: "My Location (GPS)",
+          lat,
+          lon,
           source: "offline",
-          kind: "external",
-          province: "İl Dışı",
-          subtitle: tr("External · Entry gate routing", "Muğla Dışı · Giriş kapısı bağlantılı"),
+          kind: "poi",
+          province: "Muğla",
         });
-        setGeoNotice(lang === "en" ? snap.labelEn : snap.labelTr);
+        setGeoNotice(
+          tr(
+            "Origin set to your current location.",
+            "Başlangıç konumunuza alındı (GPS)."
+          )
+        );
       },
-      () => setGeoNotice(tr("Location permission denied.", "Konum izni verilmedi.")),
-      { timeout: 8000 }
+      () =>
+        setGeoNotice(
+          tr("Location permission denied or unavailable.", "Konum izni verilmedi veya kullanılamıyor.")
+        ),
+      { timeout: 8000, maximumAge: 0 }
     );
-  }, [lang, tr]);
+  }, [tr]);
 
   const uniqueWarnings = useMemo(
     () => (plan ? deduplicateDisruptions(plan.warnings) : []),
@@ -597,6 +594,18 @@ export const MultimodalRoutePlanner = () => {
           >
             <Car size={11} /> {tr("Private Car", "Özel Araç")}
           </button>
+          <button
+            type="button"
+            data-testid="mode-walk"
+            onClick={() => setTravelMode("walk")}
+            className={`px-2.5 py-1 flex items-center gap-1 border-l border-border transition-colors ${
+              travelMode === "walk"
+                ? "bg-primary/20 text-primary font-semibold"
+                : "text-muted-foreground hover:text-foreground"
+            }`}
+          >
+            <Footprints size={11} /> {tr("Walking", "Yürüyüş")}
+          </button>
         </div>
 
         <label className="inline-flex items-center gap-1.5 text-[9px] font-mono text-muted-foreground">
@@ -615,19 +624,31 @@ export const MultimodalRoutePlanner = () => {
 
       {/* Girdi satırı */}
       <div className="grid grid-cols-1 sm:grid-cols-[1fr_auto_1fr_auto] gap-2 mb-2">
-        <PlacePicker
-          label={tr("From", "Nereden")}
-          placeholder={tr("District, neighborhood, Didim, Izmir…", "İlçe, mahalle, marina, Didim, İzmir…")}
-          value={fromPlace}
-          onChange={(p) => {
-            setFromPlace(p);
-            // Kullanıcı girdiyi değiştirdiğinde önceki rotayı hemen temizle
-            setPlan(null);
-            setOsrmRoute(null);
-          }}
-          lang={lang}
-          testId="transit-from"
-        />
+        <div className="flex items-start gap-1.5">
+          <PlacePicker
+            label={tr("From", "Nereden")}
+            placeholder={tr("District, neighborhood, Didim, Izmir…", "İlçe, mahalle, marina, Didim, İzmir…")}
+            value={fromPlace}
+            onChange={(p) => {
+              setFromPlace(p);
+              // Kullanıcı girdiyi değiştirdiğinde önceki rotayı hemen temizle
+              setPlan(null);
+              setOsrmRoute(null);
+            }}
+            lang={lang}
+            testId="transit-from"
+          />
+          <button
+            type="button"
+            onClick={useMyLocation}
+            aria-label={tr("Use my location", "Konumumu kullan")}
+            title={tr("Use my location", "Konumumu kullan")}
+            data-testid="use-my-location-origin"
+            className="h-[34px] px-2 rounded border border-border text-muted-foreground hover:text-foreground hover:bg-muted/40"
+          >
+            <LocateFixed size={14} />
+          </button>
+        </div>
         <div className="flex items-end justify-center">
           <button
             type="button"
@@ -653,15 +674,6 @@ export const MultimodalRoutePlanner = () => {
           testId="transit-to"
         />
         <div className="flex items-end gap-1.5">
-          <button
-            type="button"
-            onClick={useMyLocation}
-            aria-label={tr("Use my location", "Konumumu kullan")}
-            title={tr("Use my location", "Konumumu kullan")}
-            className="h-[34px] px-2 rounded border border-border text-muted-foreground hover:text-foreground hover:bg-muted/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
-          >
-            <LocateFixed size={14} />
-          </button>
           <button
             type="button"
             data-testid="transit-plan-btn"
@@ -901,7 +913,7 @@ export const MultimodalRoutePlanner = () => {
               <Clock size={11} />
               {formatDurationTR(osrmRoute.durationMin, lang === "en" ? "en" : "tr")} ·{" "}
               {osrmRoute.distanceKm.toFixed(1)} km —{" "}
-              <b>OSRM Açık Harita Tahimi</b>
+              <b>OSRM Açık Harita Tahmini</b>
             </span>
           </div>
           <ol className="space-y-1">

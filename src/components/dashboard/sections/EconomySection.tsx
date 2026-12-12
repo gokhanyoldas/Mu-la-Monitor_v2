@@ -131,7 +131,7 @@ export const EconomyOverviewPanel = () => {
           : undefined
       }
     >
-      <DataOriginBadge origin={hasVerifiedLiveData ? "live" : "reference"} className="mb-2" />
+      <DataOriginBadge origin="reference" className="mb-2" />
       {isLoading && !hasVerifiedLiveData && (
         <Loader2 size={10} className="animate-spin text-muted-foreground mb-1" />
       )}
@@ -340,7 +340,7 @@ export const RealEstatePanel = () => {
       badge={reBadge}
       badgeVariant={isLive ? "info" : "warning"}
     >
-      <DataOriginBadge origin={isLive ? "live" : "reference"} className="mb-2" />
+      <DataOriginBadge origin="reference" className="mb-2" />
       <div className="space-y-2.5">
         <div className="grid grid-cols-3 gap-2 mb-1">
           <StatCard

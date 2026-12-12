@@ -86,7 +86,7 @@ export const TourismMovementPanel = () => {
       badgeVariant={hasVerifiedLiveData ? "active" : "info"}
       count={headlines.length > 0 ? headlines.length : undefined}
     >
-      <DataOriginBadge origin={hasVerifiedLiveData ? "live" : "reference"} className="mb-2" />
+      <DataOriginBadge origin="reference" className="mb-2" />
       {isLoading && !hasVerifiedLiveData && (
         <Loader2 size={10} className="animate-spin text-muted-foreground mb-1" />
       )}
@@ -227,7 +227,7 @@ export const AccommodationPanel = () => {
       badge={tourismRisks.length > 0 ? "ŞANTİYE RİSKİ" : hasVerifiedOccupancy ? "GÜNCEL" : "REFERANS VERİ"}
       badgeVariant={tourismRisks.length > 0 ? "warning" : hasVerifiedOccupancy ? "active" : "info"}
     >
-      <DataOriginBadge origin={hasVerifiedOccupancy ? "live" : "reference"} className="mb-2" />
+      <DataOriginBadge origin="reference" className="mb-2" />
       {isLoading && !hasVerifiedOccupancy && (
         <Loader2 size={10} className="animate-spin text-muted-foreground mb-1" />
       )}

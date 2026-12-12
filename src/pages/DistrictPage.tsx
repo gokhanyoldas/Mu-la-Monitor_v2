@@ -37,6 +37,22 @@ interface PostItem {
   matchedTerms?: string[];
 }
 
+// RSS/URL teknik adreslerini okunabilir kaynak adına çevirir
+const cleanSourceName = (url?: string): string => {
+  if (!url) return "—";
+  try {
+    const host = new URL(url).hostname;
+    if (host.includes("x.com")) return "X";
+    if (host.includes("instagram")) return "Instagram";
+    if (host.includes("facebook")) return "Facebook";
+    if (host.includes("eksisozluk")) return "Ekşi Sözlük";
+    if (host.includes("youtube")) return "YouTube";
+    return host.replace(/^www\./, "");
+  } catch {
+    return url;
+  }
+};
+
 const SENTIMENT_COLORS: Record<string, string> = {
   positive: "text-green-500",
   negative: "text-red-500",
@@ -189,7 +205,9 @@ const DistrictPage = () => {
     const seen = new Set<string>();
     const deduped: PostItem[] = [];
     for (const item of combined) {
-      const key = item.content.slice(0, 80).toLocaleLowerCase("tr-TR");
+      // Tekrar eden başlıklar (first line) deduplike edilir
+      const title = (item.content.split("\n")[0] ?? "").trim();
+      const key = title.length > 0 ? title.toLocaleLowerCase("tr-TR") : item.content.slice(0, 80).toLocaleLowerCase("tr-TR");
       if (seen.has(key)) continue;
       seen.add(key);
       const lexMatches =
@@ -228,13 +246,26 @@ const DistrictPage = () => {
 
   return (
     <div className="min-h-screen bg-background text-foreground">
+      {/* Üst breadcrumb: Ana / İlçe */}
+      <div className="px-4 py-1.5 text-[8px] font-mono text-muted-foreground flex items-center gap-1.5">
+        <button
+          onClick={() => navigate("/")}
+          className="text-primary hover:underline"
+        >
+          Ana
+        </button>
+        <span>/</span>
+        <span>{district.name}</span>
+      </div>
       {/* Header */}
       <header className="border-b border-border bg-secondary/20 sticky top-0 z-50 px-4 py-2 flex items-center gap-3">
         <button
           onClick={() => navigate("/")}
-          className="p-1 rounded hover:bg-muted/50 transition-colors"
+          className="p-1 rounded hover:bg-muted/50 transition-colors flex items-center gap-1"
+          title="← Ana Panele Dön"
         >
           <ArrowLeft size={14} className="text-muted-foreground" />
+          <span className="text-[8px] font-mono text-muted-foreground">← Ana Panele Dön</span>
         </button>
         <div className="flex items-center gap-2">
           <span className="text-lg">{district.emoji}</span>
@@ -454,16 +485,17 @@ const DistrictPage = () => {
                         ))}
                       </div>
                     )}
-                    {p.url && (
-                      <a
-                        href={p.url}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="text-[8px] font-mono text-primary/70 hover:text-primary mt-1 block truncate"
-                      >
-                        🔗 {p.url}
-                      </a>
-                    )}
+                    <div className="mt-1 flex items-center justify-between gap-1 text-[8px] font-mono">
+                      <span className="text-muted-foreground truncate">
+                        Kaynak: {cleanSourceName(p.url)}
+                      </span>
+                      <span className="text-muted-foreground shrink-0">
+                        {formatRelativeTime(p.published_at, lang)}
+                      </span>
+                    </div>
+                    <p className="text-[8px] font-mono text-muted-foreground mt-0.5">
+                      Resmî duyuru değildir
+                    </p>
                   </div>
                 ))}
 
@@ -481,7 +513,7 @@ const DistrictPage = () => {
                           rel="noopener noreferrer"
                           className="block text-[9px] font-mono text-emerald-200/80 hover:underline truncate"
                         >
-                          ↗ {src.title || src.uri}
+                          ↗ {src.title || cleanSourceName(src.uri)}
                         </a>
                       ))}
                     </div>
