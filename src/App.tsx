@@ -110,7 +110,7 @@ function AppContent() {
             <Route path="/yonetim" element={<ManagementDashboard />} />
             <Route path="/yonetim/*" element={<ManagementDashboard />} />
           </Route>
-          <Route path="*" element={<NotFound />} />
+          <Route path="*" element={<PublicRoutes />} />
         </Routes>
       </Suspense>
       <RealtimeAlertBanner />
