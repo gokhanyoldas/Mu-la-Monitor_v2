@@ -20,7 +20,6 @@ import {
   Loader2,
   Navigation,
   Clock,
-  Ticket,
   AlertTriangle,
   Bus,
   Ship,
@@ -50,7 +49,6 @@ import {
   deduplicateWarningStrings,
   type RoutePlan,
   type RouteLeg,
-  type TransitProvenance,
   type TravelMode,
 } from "@/utils/muglaTransitGraph";
 import { calculateDistanceKm, TRANSIT_STOP_SNAP_MAX_DISTANCE_KM } from "@/lib/geoUtils";
@@ -66,6 +64,7 @@ import {
   type NearbyAccommodation,
 } from "@/utils/geo";
 import { fetchTransitDisruptions } from "@/utils/transitLive";
+import { fetchOsrmRoute, type OsrmRouteResult } from "@/utils/osrmRouting";
 
 type Lang = "tr" | "en" | "de";
 
@@ -86,26 +85,6 @@ function isSafeExternalUrl(raw?: string): boolean {
   } catch {
     return false;
   }
-}
-
-function provenanceClass(p: TransitProvenance): string {
-  switch (p) {
-    case "Resmi Tarife":
-      return "text-success bg-success/15 border-success/30";
-    case "Canlı Uyarı":
-      return "text-warning bg-warning/15 border-warning/30";
-    default:
-      return "text-primary bg-primary/15 border-primary/30";
-  }
-}
-
-function provenanceLabel(p: TransitProvenance, lang: Lang): string {
-  if (lang === "en") {
-    if (p === "Resmi Tarife") return "Official Timetable";
-    if (p === "Canlı Uyarı") return "Live Advisory";
-    return "Estimated Time";
-  }
-  return p;
 }
 
 function formatIstanbulTimeFromIso(baseIso: string, offsetMin: number): string {
@@ -259,6 +238,7 @@ export const MultimodalRoutePlanner = () => {
   const [travelMode, setTravelMode] = useState<TravelMode>("transit");
   const [departTimeInput, setDepartTimeInput] = useState<string>("");
   const [plan, setPlan] = useState<RoutePlan | null>(null);
+  const [osrmRoute, setOsrmRoute] = useState<OsrmRouteResult | null>(null);
   const [stays, setStays] = useState<NearbyAccommodation[]>([]);
   const [staysLoading, setStaysLoading] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -266,7 +246,6 @@ export const MultimodalRoutePlanner = () => {
   const hasPlannedRef = useRef(false);
   const planSeqRef = useRef(0);
   const abortRef = useRef<AbortController | null>(null);
-  const replanDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const mapElRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<L.Map | null>(null);
@@ -472,33 +451,58 @@ export const MultimodalRoutePlanner = () => {
     [abortCurrent, drawRoute, resolveDepartDate]
   );
 
-  const handlePlan = useCallback(() => {
-    void executePlan(fromPlace, toPlace, travelMode);
-  }, [executePlan, fromPlace, toPlace, travelMode]);
-
-  // Konum veya mod değiştiğinde daha önce planlama yapıldıysa haritayı ve rotayı anında güncelle
-  // (hafif debounce ile hızlı ardışık girişlerde çakışan istekleri engeller)
-  useEffect(() => {
-    if (!hasPlannedRef.current) return;
-    if (fromPlace.id === toPlace.id) return;
-
-    if (replanDebounceRef.current) clearTimeout(replanDebounceRef.current);
-    replanDebounceRef.current = setTimeout(() => {
-      void executePlan(fromPlace, toPlace, travelMode);
-    }, 300);
-
-    return () => {
-      if (replanDebounceRef.current) clearTimeout(replanDebounceRef.current);
-    };
-  }, [fromPlace, toPlace, travelMode, executePlan]);
-
-  // Temizleme: bekleyen debounce'ı iptal et ve uçta kalan istekleri iptal et
-  useEffect(() => {
-    return () => {
-      if (replanDebounceRef.current) clearTimeout(replanDebounceRef.current);
+  const handleOsrmPlan = useCallback(
+    async (origin: GeoPlace, dest: GeoPlace) => {
+      if (!origin || !dest || origin.id === dest.id) return;
       abortCurrent();
-    };
-  }, [abortCurrent]);
+      const seq = ++planSeqRef.current;
+      setLoading(true);
+      setPlan(null);
+      try {
+        const mode: "driving" | "foot" = "driving";
+        const result = await fetchOsrmRoute(
+          { lat: origin.lat, lon: origin.lon },
+          { lat: dest.lat, lon: dest.lon },
+          mode
+        );
+        if (seq !== planSeqRef.current) return;
+        if (!result) {
+          setGeoNotice(
+            tr("OSRM veri alınamadı; lütfen tekrar deneyin.", "OSRM veri alınamadı; lütfen tekrar deneyin.")
+          );
+          return;
+        }
+        setOsrmRoute(result);
+        // Gerçek rota geometrisini haritaya çiz
+        const map = mapRef.current;
+        const layer = layerRef.current;
+        if (map && layer && result.geometry.length >= 2) {
+          layer.clearLayers();
+          L.polyline(
+            result.geometry.map(([lon, lat]) => [lat, lon]),
+            { color: "#f59e0b", weight: 5, opacity: 0.9 }
+          ).addTo(layer);
+          map.fitBounds(
+            L.latLngBounds(result.geometry.map(([lon, lat]) => [lat, lon])),
+            { padding: [24, 24] }
+          );
+        }
+      } finally {
+        if (seq === planSeqRef.current) setLoading(false);
+      }
+    },
+    [tr, abortCurrent]
+  );
+
+  const handlePlan = useCallback(() => {
+    if (travelMode === "driving") {
+      void handleOsrmPlan(fromPlace, toPlace);
+      return;
+    }
+    void executePlan(fromPlace, toPlace, travelMode);
+  }, [executePlan, fromPlace, toPlace, travelMode, handleOsrmPlan]);
+
+
 
   const handleSwap = useCallback(() => {
     setFromPlace(toPlace);
@@ -615,7 +619,12 @@ export const MultimodalRoutePlanner = () => {
           label={tr("From", "Nereden")}
           placeholder={tr("District, neighborhood, Didim, Izmir…", "İlçe, mahalle, marina, Didim, İzmir…")}
           value={fromPlace}
-          onChange={setFromPlace}
+          onChange={(p) => {
+            setFromPlace(p);
+            // Kullanıcı girdiyi değiştirdiğinde önceki rotayı hemen temizle
+            setPlan(null);
+            setOsrmRoute(null);
+          }}
           lang={lang}
           testId="transit-from"
         />
@@ -634,7 +643,12 @@ export const MultimodalRoutePlanner = () => {
           label={tr("To", "Nereye")}
           placeholder={tr("District, neighborhood, pier…", "İlçe, mahalle, iskele…")}
           value={toPlace}
-          onChange={setToPlace}
+          onChange={(p) => {
+            setToPlace(p);
+            // Kullanıcı girdiyi değiştirdiğinde önceki rotayı hemen temizle
+            setPlan(null);
+            setOsrmRoute(null);
+          }}
           lang={lang}
           testId="transit-to"
         />
@@ -716,12 +730,28 @@ export const MultimodalRoutePlanner = () => {
                 {tr("wait", "bekleme")} {formatDurationTR(plan.totalWaitMin, lang === "en" ? "en" : "tr")}
               </span>
             )}
-            {plan.totalFareTRY > 0 && (
-              <span className="flex items-center gap-1 text-success font-semibold">
-                <Ticket size={11} /> ≈ {plan.totalFareTRY} ₺
-              </span>
-            )}
           </div>
+
+          {/* Doğrulanmış canlı MUTTAŞ hat kodu yoksa bilgi notu + ulasim linki */}
+          {travelMode === "transit" && plan.found && !plan.legs.some((l) => l.lineCode) && (
+            <p
+              data-testid="no-verified-line-code"
+              className="text-[10px] font-mono text-warning flex items-center gap-1.5 py-1"
+            >
+              <AlertTriangle size={11} className="shrink-0" />
+              <span>
+                Bu güzergâh için doğrulanmış anlık hat kodu bulunamadı ·{" "}
+                <a
+                  href="https://ulasim.muttas.com.tr"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="text-accent hover:underline"
+                >
+                  ulasim.muttas.com.tr
+                </a>
+              </span>
+            </p>
+          )}
 
           {/* Ertesi gün ilk sefer bilgilendirmesi */}
           {plan.nextDayDeparture && (
@@ -828,7 +858,7 @@ export const MultimodalRoutePlanner = () => {
             </div>
           )}
 
-          {/* Tekilleştirilmiş Canlı Uyarılar (resmî kaynak bağlantılı) */}
+          {/* Canlı uyarılar (resmî kaynak bağlantılı) */}
           {uniqueWarnings.length > 0 && (
             <div
               data-testid="live-warnings-box"
@@ -861,6 +891,33 @@ export const MultimodalRoutePlanner = () => {
               "Resmî tarife referansı (MUTTAŞ / operatör). Canlı trafik gecikmesi en fazla +%40 ile sınırlandırılır. Uydurma otobüs GPS'i gösterilmez."
             )}
           </p>
+        </div>
+      )}
+
+      {osrmRoute && (
+        <div data-testid="osrm-route-summary" className="space-y-2.5">
+          <div className="flex items-center gap-2 flex-wrap text-[10px] font-mono">
+            <span className="flex items-center gap-1 text-primary font-semibold">
+              <Clock size={11} />
+              {formatDurationTR(osrmRoute.durationMin, lang === "en" ? "en" : "tr")} ·{" "}
+              {osrmRoute.distanceKm.toFixed(1)} km —{" "}
+              <b>OSRM Açık Harita Tahimi</b>
+            </span>
+          </div>
+          <ol className="space-y-1">
+            {osrmRoute.steps.map((step, idx) => (
+              <li
+                key={idx}
+                className="text-[10px] font-mono text-foreground/90 flex items-start gap-1.5 flex-wrap"
+              >
+                <span className="shrink-0">{idx + 1}.</span>
+                <span className="flex-1">{step.maneuver}{step.street ? ` · ${step.street}` : ""}</span>
+                <span className="text-muted-foreground">
+                  {step.distanceKm.toFixed(1)} km · {formatDurationTR(step.durationMin, lang === "en" ? "en" : "tr")}
+                </span>
+              </li>
+            ))}
+          </ol>
         </div>
       )}
 
@@ -908,18 +965,6 @@ const TimelineLeg = ({
         <span className="text-[10px] font-mono text-muted-foreground">
           {fromTitle} → {toTitle}
         </span>
-        {!isSade && leg.lineCode && (
-          <span className="text-[9px] font-mono px-1.5 py-0.5 rounded bg-muted text-muted-foreground">
-            {leg.lineCode}
-          </span>
-        )}
-        <span
-          className={`text-[8px] font-mono font-semibold px-1.5 py-0.5 rounded border ${provenanceClass(
-            leg.provenance
-          )}`}
-        >
-          {provenanceLabel(leg.provenance, lang)}
-        </span>
       </div>
       <div className="text-[9px] font-mono text-muted-foreground mt-0.5 flex items-center gap-2 flex-wrap">
         <span>
@@ -933,9 +978,6 @@ const TimelineLeg = ({
           </span>
         )}
         {!isSade && leg.operator && <span className="truncate">{leg.operator}</span>}
-        {typeof leg.fareTRY === "number" && leg.fareTRY > 0 && (
-          <span className="text-success">{leg.fareTRY} ₺</span>
-        )}
         {!isSade && isSafeExternalUrl(leg.url) && (
           <a
             href={leg.url}

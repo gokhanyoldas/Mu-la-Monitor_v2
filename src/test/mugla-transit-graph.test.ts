@@ -186,21 +186,16 @@ describe("muglaTransitGraph — yardımcılar", () => {
 // REGRESYON: Canlı testte bulunan dört kritik üretim hatasının kilidi.
 // ═══════════════════════════════════════════════════════════════════════════
 
-describe("regresyon — 48-22 ASLA Dalaman ile bağlanmaz", () => {
-  it("48-22 kenarı YALNIZCA Menteşe ↔ Milas-Bodrum Havalimanı (BJV) bağlar", () => {
-    const edges = MUGLA_TRANSIT_EDGES.filter((e) => e.lineCode === "48-22");
+describe("regresyon — doğrulanmış hat kodu yok", () => {
+  it("hiçbir kenarda doğrulanmış (uydurma) hat kodu bulunamadı", () => {
+    const edges = MUGLA_TRANSIT_EDGES;
     expect(edges.length).toBeGreaterThan(0);
     for (const e of edges) {
-      const pair = [e.from, e.to].sort();
-      expect(pair).toEqual(["bjv", "mentese"]);
-      // Dalaman (DLM) veya Marmaris/Fethiye ile ASLA bağlanmaz
-      expect([e.from, e.to]).not.toContain("dlm");
-      expect([e.from, e.to]).not.toContain("marmaris");
-      expect([e.from, e.to]).not.toContain("fethiye");
+      expect(e.lineCode).toBeUndefined();
     }
   });
 
-  it("Menteşe → DLM toplu taşıma rotası 48-22 hattını KULLANMAZ", () => {
+  it("Menteşe → DLM toplu taşıma rotası hiçbir uydurma hat kodu içermez", () => {
     const plan = planRoute({
       fromNodeId: "mentese",
       toNodeId: "dlm",
@@ -208,30 +203,9 @@ describe("regresyon — 48-22 ASLA Dalaman ile bağlanmaz", () => {
       travelMode: "transit",
     });
     expect(plan.found).toBe(true);
-    expect(plan.legs.some((l) => l.lineCode === "48-22")).toBe(false);
+    expect(plan.legs.some((l) => l.lineCode !== undefined)).toBe(false);
     // Toplu taşımada hiçbir özel araç (road) bacağı olmamalı
     expect(plan.legs.every((l) => l.mode !== "road")).toBe(true);
-  });
-
-  it("resmî hat bağlamaları doğru düğümlere sabitlenmiştir", () => {
-    const bindings: Record<string, [string, string]> = {
-      "48-24": ["bodrum", "bjv"],
-      "48-25": ["fethiye", "dlm"],
-      "8-11": ["dalaman", "dlm"],
-    };
-    for (const [line, pair] of Object.entries(bindings)) {
-      const edges = MUGLA_TRANSIT_EDGES.filter((e) => e.lineCode === line);
-      expect(edges.length).toBeGreaterThan(0);
-      for (const e of edges) {
-        expect([e.from, e.to].sort()).toEqual([...pair].sort());
-      }
-    }
-    // 48-26: Marmaris ↔ DLM (Gökova-Köyceğiz-Ortaca-Dalaman üzerinden)
-    const e48_26 = MUGLA_TRANSIT_EDGES.filter((e) => e.lineCode === "48-26");
-    expect(e48_26.length).toBeGreaterThan(0);
-    for (const e of e48_26) {
-      expect([e.from, e.to].sort()).toEqual(["dlm", "marmaris"]);
-    }
   });
 });
 
