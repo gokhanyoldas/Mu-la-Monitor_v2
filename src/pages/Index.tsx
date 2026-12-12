@@ -23,6 +23,7 @@ import { EarthquakeAlertBanner } from "@/components/EarthquakeAlertBanner";
 // Şehir Özeti: güncel şehir durumunu tek kartta toplar
 import { AISummaryCard } from "@/components/AISummaryCard";
 import { NewsletterSignupWidget } from "@/components/dashboard/NewsletterSignupWidget";
+import { PublicFooterLegal } from "@/components/PublicFooterLegal";
 import { InvestigationHub } from "@/components/investigation/InvestigationHub";
 
 const EconomyOverviewPanel = React.lazy(
@@ -774,6 +775,7 @@ const Index = () => {
         <footer className="mt-8 pt-4 pb-3 border-t border-border/40 flex flex-wrap items-center justify-between gap-2 text-[11px] font-sans text-muted-foreground">
           <span>{t("Muğla Monitör · Şehir Bilgi Platformu")}</span>
           <div className="flex items-center gap-4">
+            <PublicFooterLegal />
             <a
               href={resolveTelegramChannelUrl()}
               target="_blank"
