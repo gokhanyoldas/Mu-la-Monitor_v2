@@ -1,7 +1,7 @@
-import { describe, it, expect, vi } from "vitest";
+import { describe, it, expect, vi, beforeEach } from "vitest";
 import React from "react";
 import { render, screen, waitFor } from "@testing-library/react";
-import { MemoryRouter } from "react-router-dom";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
 // Mock Supabase client (imported transitively via App providers)
 vi.mock("@/integrations/supabase/client", () => ({
@@ -32,14 +32,23 @@ vi.mock("@/pages/Index", () => ({
   default: () => <div data-testid="public-index-stub">Public Citizen Dashboard</div>,
 }));
 
-import { PublicRoutes } from "@/App";
+vi.mock("@/lib/intelligence-hub", () => ({
+  intelligenceHub: { start: vi.fn(), stop: vi.fn() },
+}));
 
-describe("/vatandas route (real PublicRoutes)", () => {
+import App from "@/App";
+
+describe("/vatandas route (full App)", () => {
+  beforeEach(() => {
+    window.history.replaceState({}, "", "/vatandas");
+  });
+
   it("renders the public dashboard at /vatandas, not the 404 page", async () => {
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     render(
-      <MemoryRouter initialEntries={["/vatandas"]}>
-        <PublicRoutes />
-      </MemoryRouter>
+      <QueryClientProvider client={qc}>
+        <App />
+      </QueryClientProvider>
     );
 
     // The /vatandas route maps to the Index (public citizen dashboard)
