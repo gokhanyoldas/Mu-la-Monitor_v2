@@ -64,6 +64,10 @@ import {
   type NearbyAccommodation,
 } from "@/utils/geo";
 import { fetchTransitDisruptions } from "@/utils/transitLive";
+import {
+  discoverTransferRoutes,
+  type TransferRouteOption,
+} from "@/utils/transitTransferGraph";
 import { fetchOsrmRoute, type OsrmRouteResult } from "@/utils/osrmRouting";
 
 type Lang = "tr" | "en" | "de";
@@ -116,6 +120,28 @@ function resolveLegEndpointName(
   const node = TRANSIT_NODE_BY_ID[nodeId];
   if (!node) return nodeId;
   return lang === "en" ? node.nameEn : node.name;
+}
+
+// Düğüm id'sinden Türkçe (veya İngilizce) görünen adı döner.
+// Örnek: "1. Etap: Menteşe → Dalaman → Aktarma: Dalaman → 2. Etap: Dalaman → Dalaman Havalimanı"
+function nodeDisplayName(nodeId: string, lang: Lang): string {
+  const node = TRANSIT_NODE_BY_ID[nodeId];
+  if (!node) return nodeId;
+  return lang === "en" ? node.nameEn : node.name;
+}
+
+function formatTransferAlternative(o: TransferRouteOption, lang: Lang): string {
+  const boundaries = [o.origin, ...o.transferStops, o.destination];
+  const parts: string[] = [];
+  for (let i = 0; i < o.legEdgeIds.length; i++) {
+    if (i > 0) {
+      parts.push(`Aktarma: ${nodeDisplayName(o.transferStops[i - 1], lang)}`);
+    }
+    parts.push(
+      `${i + 1}. Etap: ${nodeDisplayName(boundaries[i], lang)} → ${nodeDisplayName(boundaries[i + 1], lang)}`
+    );
+  }
+  return parts.join(" → ");
 }
 
 const PlacePicker = ({
@@ -578,6 +604,18 @@ export const MultimodalRoutePlanner = () => {
     [plan]
   );
 
+  // Planlan OD için otomatik keşfedilen transfer alternatifleri (top 3).
+  // transfer alternatifleri yalnızca transit modunda anlamlıdır.
+  const transferOptions = useMemo<TransferRouteOption[]>(() => {
+    if (!plan || !plan.found || plan.travelMode !== "transit") return [];
+    if (!plan.fromNodeId || !plan.toNodeId) return [];
+    return discoverTransferRoutes({
+      origin: plan.fromNodeId,
+      destination: plan.toNodeId,
+      limit: 3,
+    });
+  }, [plan]);
+
   const fromName = lang === "en" ? fromPlace.nameEn : fromPlace.name;
   const toName = lang === "en" ? toPlace.nameEn : toPlace.name;
 
@@ -821,6 +859,37 @@ export const MultimodalRoutePlanner = () => {
               />
             ))}
           </ol>
+
+          {/* Otomatik keşfedilen transfer alternatifleri (adım ayrıştırılmış) */}
+          {transferOptions.length > 0 && (
+            <div
+              data-testid="transfer-alternatives"
+              className="rounded border border-border/70 bg-muted/20 p-2.5 space-y-1.5 text-[10px] font-mono"
+            >
+              <div className="font-semibold text-foreground flex items-center gap-1.5">
+                <ArrowRightLeft size={12} className="text-primary" />
+                <span>{tr("Auto-discovered transfer alternatives", "Otomatik keşfedilen transfer alternatifleri")}</span>
+              </div>
+              <ol className="space-y-1">
+                {transferOptions.map((o, idx) => (
+                  <li
+                    key={o.id}
+                    data-testid="transfer-alternative"
+                    className="text-foreground/90"
+                  >
+                    <span className="text-muted-foreground">{idx + 1}.</span>{" "}
+                    {formatTransferAlternative(o, lang)}
+                  </li>
+                ))}
+              </ol>
+              <p className="text-[8px] text-muted-foreground leading-relaxed">
+                {tr(
+                  "Alternatives are ranked by ride time plus transfer penalty; airport shuttles get a suitability bonus.",
+                  "Adaylar toplam yol süresi + aktarma cezasına göre sıralanır; havalimanı shuttle'u uygunluk bonusu alır."
+                )}
+              </p>
+            </div>
+          )}
 
           {/* İkincil Taksi / Özel Transfer Tahmin Kartı (Muğla UKOME tarifesi) */}
           <div
