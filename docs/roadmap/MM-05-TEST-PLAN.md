@@ -65,8 +65,10 @@ Yaptığım çalışma sonuçları (yerel, base URL `http://localhost:3000`, pro
   - district: 13 ilçe adımının tamamı (başlık + breadcrumb + temiz render).
   - leaflet/topo: rota haritası Leaflet ile başlatıldı, zoom kontrolleri mevcut, TopoJSON isteği alındı (13 geometri), `data-mugla-district-layer-count="13"`.
   - route: Fethiye → Bodrum geçerli rota sonucu (`taxi-estimate-card`) verdi, `"Rota bulunamadı"` görünmedi.
+  - transfer alternatifleri: Fethiye → Bodrum için `transfer-alternatives` / `transfer-alternative` testid'leri ve `Aktarma:` adım metni görünür.
   - mobile: 9 nav giriş noktası (8 public sekme + İlçeler), gated sekmeler gizli, yatay taşma yok.
-- **Vitest** — `npm test`: 75 test dosyası, **657 test passed** (657/657).
+- **Vitest** — `npm test`: 76 test dosyası, **665 test passed** (665/665).
+- Yeni `src/test/transit-transfer-graph.test.ts` (8 test): `src/utils/transitTransferGraph.ts` otomatik transfer keşfi (Menteşe → Dalaman Havalimanı'nda Gökova Kavşağı aktarma noktası ve Fethiye'in gerisinde; Fethiye → Bodrum; doğrudan 0-transfer; fake lineCode yok).
 - **Typecheck** — `npm run typecheck`: exit 0 (tsc app + node).
 - **Lint** — `npm run lint`: exit 0 (eslint, uyarı yok).
 - **Build** — `npm run build`: `✓ built in ~4.5s`.
