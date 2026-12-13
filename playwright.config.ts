@@ -15,6 +15,9 @@ export default defineConfig({
     ['github'],
   ],
   use: {
+    // Bazı ortamlarda güvenilmez/MITM proxy CA kullanılır; test ağ istekleri
+    // bu flag ile yorumlanır (uygulama davranışı etkilenmez).
+    ignoreHTTPSErrors: true,
     baseURL: process.env.PLAYWRIGHT_BASE_URL || 'https://muglamonitor.vercel.app',
     trace: 'retain-on-failure',
     screenshot: 'only-on-failure',

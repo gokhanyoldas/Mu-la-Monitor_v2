@@ -6,16 +6,23 @@ import "./index.css";
 import { RootErrorBoundary } from "./components/RootErrorBoundary";
 import { initSentry } from "./lib/sentry";
 import { appQueryClient } from "./lib/query-client";
+import { isVercelHostname } from "./lib/vercelAnalytics";
 
 // ── Sentry APM (Madde 12) ────────────────────────────────────────────────
 initSentry();
 
-// ── Vercel Web Analytics (yalnızca tarayıcı / production ortamında) ──────
+// ── Vercel Web Analytics (yalnızca Vercel deployment'ında) ─────────────
+// inject() yalnızca Vercel platformunun sunduğu /_vercel/insights/script.js
+// endpoint'ini kullanır. Vercel dışı ortamlarda (vite preview, lokal build)
+// bu isteğin 404/HTML yanıt alması runtime ağ bütünlüğünü bozar; bu yüzden
+// Vercel host'unda yalnızca devreye girer.
 if (typeof window !== "undefined" && import.meta.env.PROD && import.meta.env.MODE !== "test") {
-  try {
-    inject();
-  } catch {
-    // Analytics yüklenemezse uygulama akışını kesme
+  if (isVercelHostname(window.location.hostname)) {
+    try {
+      inject();
+    } catch {
+      // Analytics yüklenemezse uygulama akışını kesme
+    }
   }
 }
 
