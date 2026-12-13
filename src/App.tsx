@@ -42,7 +42,7 @@ export function PublicRoutes() {
       <Route path="/sosyal-istihbarat" element={<SocialIntel />} />
       <Route path="/social-intel" element={<SocialIntel />} />
       <Route path="/osint" element={<OSINTDashboard />} />
-      <Route path="/ilce/:ilceId" element={<DistrictPage />} />
+      <Route path="/ilce/:slug" element={<DistrictPage />} />
       <Route path="*" element={<NotFound />} />
     </Routes>
   );

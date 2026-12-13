@@ -53,6 +53,7 @@ import {
 import { calculateDistanceKm } from "@/lib/geoUtils";
 import { istanbulNow } from "@/lib/istanbulTime";
 import { useLeafletHeatmap, useMuglaHeatmapPoints } from "@/hooks/useLeafletHeatmap";
+import { loadMuglaDistrictsTopo } from "@/lib/muglaDistrictsTopo";
 import { HeatmapToggleButton } from "@/components/map/HeatmapToggleButton";
 import {
   getOfflineGeoCatalog,
@@ -250,6 +251,7 @@ export const MultimodalRoutePlanner = () => {
   const mapRef = useRef<L.Map | null>(null);
   const [mapInstance, setMapInstance] = useState<L.Map | null>(null);
   const layerRef = useRef<L.LayerGroup | null>(null);
+  const districtLayerRef = useRef<L.LayerGroup | null>(null);
   const [showHeatmap, setShowHeatmap] = useState(false);
 
   const heatmapPoints = useMuglaHeatmapPoints({ enabled: true });
@@ -274,13 +276,37 @@ export const MultimodalRoutePlanner = () => {
       attribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>',
     }).addTo(map);
     layerRef.current = L.layerGroup().addTo(map);
+    districtLayerRef.current = L.layerGroup().addTo(map);
     mapRef.current = map;
     setMapInstance(map);
     return () => {
       map.remove();
       mapRef.current = null;
       layerRef.current = null;
+      districtLayerRef.current = null;
       setMapInstance(null);
+    };
+  }, []);
+
+  // TopoJSON tabanlı 13 ilçe katmanları (public/data/mugla-districts.topo.json)
+  useEffect(() => {
+    let cancelled = false;
+    loadMuglaDistrictsTopo()
+      .then((features) => {
+        if (cancelled || !districtLayerRef.current || features.length === 0) return;
+        const layer = L.geoJSON(features);
+        layer.addTo(districtLayerRef.current as L.LayerGroup);
+        // Test ve doğrulama için katman sayısını DOM'a yaz (test hook).
+        const mapEl = mapElRef.current;
+        if (mapEl) {
+          (mapEl as HTMLElement).dataset.muglaDistrictLayerCount = String(features.length);
+        }
+      })
+      .catch(() => {
+        // TopoJSON yüklenemezse rota katmanları etkilenmez
+      });
+    return () => {
+      cancelled = true;
     };
   }, []);
 
@@ -697,6 +723,7 @@ export const MultimodalRoutePlanner = () => {
       <div className="relative w-full mb-2">
         <div
           ref={mapElRef}
+          data-testid="route-map"
           className="w-full rounded border border-border"
           style={{ height: 220, background: "#0f172a" }}
           aria-label={tr("Route map", "Rota haritası")}

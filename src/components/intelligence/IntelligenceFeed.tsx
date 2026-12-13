@@ -162,6 +162,7 @@ export const IntelligenceFeed = () => {
             size="sm"
             onClick={() => setShowFilters(!showFilters)}
             className="hover:bg-slate-800"
+            aria-label="Filtreler"
           >
             <Filter className="w-4 h-4" />
           </Button>

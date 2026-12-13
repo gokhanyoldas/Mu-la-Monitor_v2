@@ -107,13 +107,13 @@ export const CategoryCard = ({
             <span className="text-xs font-semibold">{stats.critical > 0 ? "Dikkat!" : "Durağan"}</span>
           </div>
 
-          <button className="p-1 hover:bg-white/10 rounded transition-colors">
+          <span className="p-1 flex items-center">
             {isExpanded ? (
               <ChevronUp className="w-4 h-4 text-slate-400" />
             ) : (
               <ChevronDown className="w-4 h-4 text-slate-400" />
             )}
-          </button>
+          </span>
         </div>
       </button>
 
