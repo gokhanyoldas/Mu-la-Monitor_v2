@@ -20,9 +20,12 @@ interface DataFreshnessBadgeProps {
 const STALE_AFTER_MS = 2 * 60 * 60 * 1000;
 
 function isTimestampStale(lastUpdated: Date | string | number | null | undefined): boolean {
-  if (lastUpdated === null || lastUpdated === undefined || lastUpdated === "") return false;
+  // Timestamp yok/bulunamayacak/geçersiz ⇒ veri "Canlı" sayılamaz:
+  // freshness iddiası yapılamaz, Böylece null/invalid "CANLI" olarak
+  // gösterilmez (güvenilir veri yok demektir).
+  if (lastUpdated === null || lastUpdated === undefined || lastUpdated === "") return true;
   const ts = new Date(lastUpdated as string | number | Date).getTime();
-  if (Number.isNaN(ts)) return false;
+  if (Number.isNaN(ts)) return true;
   return Date.now() - ts > STALE_AFTER_MS;
 }
 

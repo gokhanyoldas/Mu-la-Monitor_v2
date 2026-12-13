@@ -2,7 +2,8 @@ import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { formatDuration, parseTripsFromHtml } from "./obilet-parser.ts";
 import { getCorsHeaders, handleCorsPreflight } from "../_shared/cors.ts";
 import { authorizeRequest, buildRateLimitResponse, checkRateLimit } from "../_shared/auth.ts";
-import { readLiveCache, writeLiveCache } from "../_shared/cache.ts";
+import { readLiveCache, writeLiveCache, getServiceClient } from "../_shared/cache.ts";
+import { recordSourceHealth } from "../_shared/source-health.ts";
 import { mapWithConcurrency } from "../_shared/fetch.ts";
 import { normalizeAirportCodes, scrapeAdsbAirports } from "./airports.ts";
 
@@ -153,6 +154,8 @@ serve(async (req) => {
       // adsb.fi açık verisi — Firecrawl key gerektirmeden canlı/havada uçak sayısı.
       const codes = normalizeAirportCodes(airports);
       const airportData = await scrapeAdsbAirports(codes);
+      // Heartbeat (collector): 'flights' kaynağı için success kaydı.
+      await recordSourceHealth(getServiceClient(), { name: "flights", ok: true });
       return new Response(JSON.stringify({
         airports: airportData,
         source: "adsb.fi (ADS-B, canlı)",
@@ -162,6 +165,7 @@ serve(async (req) => {
 
     // Yalnızca Firecrawl tabanlı flights için gerekli; bus/adsb doğrudan okunur
     if (type === "flights" && !apiKey) {
+      await recordSourceHealth(getServiceClient(), { name: "flights", ok: false, error: "FIRECRAWL_API_KEY not configured" });
       return new Response(JSON.stringify({ error: "FIRECRAWL_API_KEY not configured" }), {
         status: 500,
         headers: { ...cors, "Content-Type": "application/json" },
@@ -171,6 +175,8 @@ serve(async (req) => {
     if (type === "flights") {
       const codes = normalizeAirportCodes(airports);
       const results = await mapWithConcurrency(codes, 2, (c: string) => scrapeFlight(apiKey, c));
+      // Heartbeat (collector): Firecrawl uçuş taraması tamamlandı.
+      await recordSourceHealth(getServiceClient(), { name: "flights", ok: true });
 
       const airportData = codes.map((code, i) => {
         const raw = results[i];
@@ -215,7 +221,9 @@ serve(async (req) => {
       // Önce kalıcı cache'i oku; tazeyse obilet/MUTTAŞ'a istek atma.
       // (Cron her 30 dk'da cache'i tazeler; frontend de bu cache'ten hızlı okur.)
       const cached = await readLiveCache<{ routes: unknown[] }>(BUS_CACHE_TYPE, BUS_CACHE_TTL);
-      if (cached) {
+      if (cached?.fresh) {
+        // Heartbeat: taze cache servis ediliyor (cron 30 dk'ta yeniden tarar).
+        await recordSourceHealth(getServiceClient(), { name: BUS_CACHE_TYPE, ok: true });
         return new Response(JSON.stringify({
           routes: cached.data.routes,
           source: "Kalıcı cache (MUTTAŞ + obilet.com)",
@@ -282,11 +290,16 @@ serve(async (req) => {
       // obilet.com'dan canlı şehirlerarası seferleri ekle
       const intercity = await scrapeIntercityBuses();
       routes.push(...intercity);
+      if (routes.length === 0) {
+        throw new Error("bus scrape produced no routes");
+      }
 
       // Kalıcı cache'e yaz — cron bu veriyi arka planda güncel tutar,
       // frontend her açılışta obilet'e istek atmaz ve sunucu yeniden başlasa
       // bile en son canlı veri mock'a düşmeden gösterilir.
       await writeLiveCache(BUS_CACHE_TYPE, { routes, scraped_at: new Date().toISOString() }, BUS_CACHE_TTL, "MUTTAŞ + obilet.com");
+      // Heartbeat (collector): bus scrape başarılı.
+      await recordSourceHealth(getServiceClient(), { name: BUS_CACHE_TYPE, ok: true });
 
       return new Response(JSON.stringify({
         routes,
