@@ -402,13 +402,15 @@ class SocialIntelService {
       let posts: any[] =
         recentRes && !recentRes.error && Array.isArray(recentRes.data) ? recentRes.data : [];
 
-      // 2. Fallback: Son 7 gün boşsa (published_at null veya daha eski tarihli ise)
-      // tarih kısıtı olmadan en güncel 300 social_posts kaydını çek
+      // 2. Fallback: Son 7 gün boşsa, en fazla son 30 günlük kayıtları
+      // çek (tarih kısıtı olmadan tüm tarihler "live" sayılmaz).
       if (posts.length === 0) {
+        const thirtyDaysAgo = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString();
         const latestRes = await runWithTimeout(
           supabase
             .from("social_posts")
             .select("content, keywords_matched, sentiment, published_at, collected_at, region, platform")
+            .gte("collected_at", thirtyDaysAgo)
             .order("collected_at", { ascending: false })
             .limit(300)
         );
@@ -417,12 +419,14 @@ class SocialIntelService {
         }
       }
 
-      // 3. Fallback (collected_at sütunu yoksa published_at sırası ile tarih kısıtsız çek)
+      // 3. Fallback (collected_at sütunu yoksa published_at sırası; en fazla son 30 gün)
       if (posts.length === 0) {
+        const thirtyDaysAgo = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString();
         const fallbackRes = await runWithTimeout(
           supabase
             .from("social_posts")
             .select("content, keywords_matched, sentiment, published_at, region, platform")
+            .gte("published_at", thirtyDaysAgo)
             .order("published_at", { ascending: false })
             .limit(300)
         );

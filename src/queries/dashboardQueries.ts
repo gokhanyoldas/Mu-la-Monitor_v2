@@ -53,12 +53,17 @@ type BootstrapTable =
   | "live_data_cache"
   | "social_posts";
 
+function hoursAgoIso(hours: number): string {
+  return new Date(Date.now() - hours * 60 * 60 * 1000).toISOString();
+}
+
 async function safeOrderedSelect<T = Record<string, unknown>>(
   table: BootstrapTable,
   columns: string,
   orderCol: string,
   ascending: boolean,
-  limitCount: number
+  limitCount: number,
+  dateWindow?: { col: string; since: string }
 ): Promise<T[]> {
   if (!isSupabaseClientConfigured || typeof supabase?.from !== "function") {
     return [];
@@ -69,10 +74,16 @@ async function safeOrderedSelect<T = Record<string, unknown>>(
         order?: (
           col: string,
           opts: { ascending: boolean }
-        ) => { limit?: (n: number) => Promise<{ data: unknown[] | null; error: unknown }> };
+        ) => {
+          gte?: (col: string, since: string) => { limit?: (n: number) => Promise<{ data: unknown[] | null; error: unknown }> };
+          limit?: (n: number) => Promise<{ data: unknown[] | null; error: unknown }>;
+        };
       };
     };
-    const ordered = qb?.select?.(columns)?.order?.(orderCol, { ascending });
+    let ordered = qb?.select?.(columns)?.order?.(orderCol, { ascending });
+    if (dateWindow && ordered && typeof ordered.gte === "function") {
+      ordered = ordered.gte(dateWindow.col, dateWindow.since);
+    }
     if (ordered && typeof ordered.limit === "function") {
       const res = await ordered.limit(limitCount);
       if (!res?.error && Array.isArray(res?.data)) {
@@ -96,7 +107,8 @@ export function monitorDataQueryOptions(limit = 50) {
         "source, district_name, content, sentiment, category, created_at",
         "created_at",
         false,
-        limit
+        limit,
+        { col: "created_at", since: hoursAgoIso(24 * 7) }
       ),
   });
 }
@@ -162,6 +174,7 @@ export function alertEventsQueryOptions(limit = 20) {
             .from("alert_events")
             .select("*")
             .neq("source", "Demo Veri")
+            .gte("created_at", hoursAgoIso(24))
             .order("created_at", { ascending: false })
             .limit(limit)
         );
@@ -291,7 +304,8 @@ export function aiSummariesQueryOptions(limit = 6) {
         "type, date, summary, generated_at",
         "generated_at",
         false,
-        limit
+        limit,
+        { col: "generated_at", since: hoursAgoIso(24 * 7) }
       );
       const parsed: MonitorAiSummaryRecord[] = [];
       for (const row of rows) {
@@ -355,7 +369,8 @@ export function socialPostsQueryOptions(limit = 120) {
         "id, platform, content, sentiment, region, author, url, published_at, keywords_matched",
         "published_at",
         false,
-        limit
+        limit,
+        { col: "published_at", since: hoursAgoIso(24 * 7) }
       ),
   });
 }

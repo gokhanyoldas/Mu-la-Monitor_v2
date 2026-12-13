@@ -2,7 +2,8 @@
 // Real-time data from free APIs: Open-Meteo, USGS, Frankfurter, Google News RSS
 import { getCorsHeaders, handleCorsPreflight } from '../_shared/cors.ts';
 import { authorizeRequest, checkRateLimit, buildRateLimitResponse } from '../_shared/auth.ts';
-import { getServiceClient, readLiveCache, writeLiveCache } from '../_shared/cache.ts';
+import { getServiceClient, readLiveCache, writeLiveCache, writeCacheError } from '../_shared/cache.ts';
+import { recordSourceHealth } from '../_shared/source-health.ts';
 
 const MUGLA_LAT = 37.2153;
 const MUGLA_LON = 28.3636;
@@ -398,6 +399,11 @@ async function fetchAdmOutages(): Promise<{ planned: any[]; unplanned: any[]; so
       }
     }),
   );
+  // Her iki endpoint de erişilemezse (null) gerçek bir hata — boş liste
+  // "başarılı" yanıt gibi yazılarak cache'i yanlışça "güncel" yapar.
+  if (settled[0] === null && settled[1] === null) {
+    throw new Error("ADM outages upstream unavailable");
+  }
   return {
     planned: extractOutageList(settled[0]),
     unplanned: extractOutageList(settled[1]),
@@ -822,14 +828,21 @@ Deno.serve(async (req: Request) => {
 
     // Fresh cache hit: serve instantly, skip upstream API call
     if (cached?.fresh) {
+      // Heartbeat: tetikleme başarılı (taze önbellek servis ediliyor).
+      await recordSourceHealth(getServiceClient(), { name: type, ok: true });
       return new Response(
         JSON.stringify({ data: { ...cached.data, cache_hit: true, fetched_at: cached.fetched_at } }),
         { headers: { ...cors, 'Content-Type': 'application/json' } },
       );
     }
 
+    // Heartbeat (collector): her iştirimde attempt/success/failure kaydı.
+    // Kaynak adı = data tipi (örn. 'weather'); servis bağlantısı yoksa sessizce geçer.
+    const startedAt = Date.now();
     try {
       const data = await handler();
+      const latencyMs = Date.now() - startedAt;
+      await recordSourceHealth(getServiceClient(), { name: type, ok: true, latencyMs });
       writeLiveCache(type, data, ttl, (data as any)?.source)
         .catch((e) => console.error('[data-scrape] cache write:', e));
       if (type === 'earthquakes') {
@@ -840,7 +853,13 @@ Deno.serve(async (req: Request) => {
         headers: { ...cors, 'Content-Type': 'application/json' },
       });
     } catch (fetchErr) {
+      const latencyMs = Date.now() - startedAt;
+      const errMsg = fetchErr instanceof Error ? fetchErr.message : String(fetchErr);
+      // Başarısız iştirim: heartbeat'i hata ile kaydet (stale önbellek fallback'ı
+      // varsa onu servis et; ama heartbeat hala error olmalı).
+      await recordSourceHealth(getServiceClient(), { name: type, ok: false, error: errMsg, latencyMs });
       if (cached) {
+        writeCacheError(type, errMsg).catch(() => {});
         return new Response(
           JSON.stringify({ data: { ...cached.data, stale: true, fetched_at: cached.fetched_at } }),
           { headers: { ...cors, 'Content-Type': 'application/json' } },
