@@ -66,16 +66,18 @@ Yaptığım çalışma sonuçları (yerel, base URL `http://localhost:3000`, pro
   - leaflet/topo: rota haritası Leaflet ile başlatıldı, zoom kontrolleri mevcut, TopoJSON isteği alındı (13 geometri), `data-mugla-district-layer-count="13"`.
   - route: Fethiye → Bodrum geçerli rota sonucu (`taxi-estimate-card`) verdi, `"Rota bulunamadı"` görünmedi.
   - mobile: 9 nav giriş noktası (8 public sekme + İlçeler), gated sekmeler gizli, yatay taşma yok.
-- **Vitest** — `npm test`: 74 test dosyası, **655 test passed** (655/655).
+- **Vitest** — `npm test`: 75 test dosyası, **657 test passed** (657/657).
 - **Typecheck** — `npm run typecheck`: exit 0 (tsc app + node).
 - **Lint** — `npm run lint`: exit 0 (eslint, uyarı yok).
 - **Build** — `npm run build`: `✓ built in ~4.5s`.
 - **Tam Playwright suite'i** (`npx playwright test`): 850 sn timeout ile tamamlanamadı (32 test, retry'larla >14 dk). Bileşen bazlı sonuçlar:
   - MM-05 spec'leri: 6 passed / 1 skipped (yukarıda).
+  - Workflow Playwright adımı (`npx playwright test e2e/mm05`, CI eşleşik komut): 14 test, **12 passed, 2 skipped** (skip: `roles.spec.ts` — `MM05_TEST_*` ortam değişkenleri yok; her iki proje için).
   - Önceden var olan `e2e/live-smoke.spec.ts` bazı testleri yerel build üzerinde gerçekten başarısız (eskri beklemeler: "11 ana sekme" varsayımı guest'te 8 public sekme + İlçeler; `Diyagram`/`Muğla Protokol` gated olduğundan gizli; route plan testi eski toleranslı beklentiyi kullanıyor.
 
 ## 4. Bilinen kalanlar / gerçek hatalar
 
 1. **Menteşe → "Muğla Merkez"**: `/ilce/mentese` ve `/ilce/menteşe` `getDistrictBySlug` tarafında `Muğla Merkez` ilçesine çözülür (mevcut veri modeli). Bu bilinen bir veri eşleşmesidir, rota testleri ayrı.
 2. **Rol testleri local'de skip**: `MM05_TEST_*` ortam değişkenleri yoksa skip; gerçek kimliklerle çalışacaksa login akışı ve rol bazlı sekme görünürlüğü (citizen: gated sekmeler gizli; analyst/admin: tüm sekmeler + admin için yönetim linki) kontrol edilecek.
-3. **TopoJSON runtime yükleme**: `public/data/mugla-districts.topo.json` uygulama tarafından artık rota planlayıcı haritasına yükleniyor (`src/lib/muglaDistrictsTopo.ts`). Üretim scripti (`scripts/generate-mugla-topojson.ts`) aynen korunur; dosya değişmedi.
+3. **Vercel Web Analytics gating**: `src/main.tsx` artık yalnızca Vercel host'larında (hostname `vercel.app` veya `*.vercel.app`) `inject()` çalıştırır (`src/lib/vercelAnalytics.ts` → `isVercelHostname`). Vercel dışı sunucularda (CI `vite preview`) `/_vercel/insights/script.js` isteği 404/HTML yanıt alıyordu; bu istek "Kritik sayfalarda uncaught pageerror, console error ve 5xx yok" testini bozuyordu. Gating düzeltmesi testlenmiştir (`src/test/vercel-analytics-gating.test.ts`).
+4. **TopoJSON runtime yükleme**: `public/data/mugla-districts.topo.json` uygulama tarafından artık rota planlayıcı haritasına yükleniyor (`src/lib/muglaDistrictsTopo.ts`). Üretim scripti (`scripts/generate-mugla-topojson.ts`) aynen korunur; dosya değişmedi.
