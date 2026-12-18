@@ -47,7 +47,7 @@ function isXmlWellFormed(xml) {
 }
 
 // ──────────────────────────────────────────────────────────────────────────────
-// HTTP / geri çekilme yardımcıları (bu modüle özeldir, dışa aktarılmayabilir)
+// HTTP / geri çekilme yardımcıları
 // ──────────────────────────────────────────────────────────────────────────────
 
 /**
@@ -119,7 +119,15 @@ async function parseErrorBody(res) {
 }
 
 function isRetryableHttpStatus(status) {
-  return status === 408 || status === 425 || status === 500 || status === 502 || status === 503 || status === 504;
+  return (
+    status === 408 ||
+    status === 425 ||
+    status === 429 ||
+    status === 500 ||
+    status === 502 ||
+    status === 503 ||
+    status === 504
+  );
 }
 
 function isRateLimitMessage(errOrText) {
@@ -129,7 +137,7 @@ function isRateLimitMessage(errOrText) {
   );
 }
 
-export { sleep, isRateLimitMessage };
+export { sleep, isRetryableHttpStatus, isRateLimitMessage };
 
 function sleep(ms) {
   if (!ms || ms <= 0) return Promise.resolve();
