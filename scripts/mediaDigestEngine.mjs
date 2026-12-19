@@ -15,6 +15,7 @@ import {
   MEDIA_SECTIONS,
   MEDIA_TONES,
   classifyMediaItem,
+  cleanMediaText,
   extractDistricts,
   extractEventRegions,
   extractInstitutions,
@@ -23,6 +24,10 @@ import {
   formatMagnitudeRange,
   formatTurkishDecimal,
   isEmergencyText,
+  isForeignOrOutOfRangeQuake,
+  isInternalCollectorSource,
+  isInternalSnapshotOrScannerItem,
+  isQuakeText,
   matchesAny,
   normalizeMediaText,
   pickQuakePlace,
@@ -133,6 +138,38 @@ function uniqueByUrl(sources) {
   });
 }
 
+/**
+ * Kaynak listesini tekilleştirir: aynı URL'yi veya aynı yayıncı adını iki kez
+ * göstermez. İç toplama/ajan etiketleri (autonomous-intel-agent, otonom-ajan,
+ * Spike Scanner) gerçek yayıncı varsa tamamen gizlenir; yalnızca iç kaynak
+ * varsa "Muğla Monitör" olarak gösterilir.
+ */
+function dedupeSources(sources = []) {
+  const list = (Array.isArray(sources) ? sources : []).filter(Boolean);
+  const isInternal = (source) => isInternalCollectorSource(source?.source || source?.platform);
+  const real = list.filter((source) => !isInternal(source));
+  const internal = list.filter(isInternal);
+  const pool = real.length > 0 ? real : internal.length > 0 ? internal : list;
+
+  const seenUrls = new Set();
+  const seenNames = new Set();
+  const deduped = [];
+  for (const source of pool) {
+    const url = source?.url || null;
+    const name = normalizeMediaText(source?.source || source?.platform || "");
+    if (url && seenUrls.has(url)) continue;
+    if (name && seenNames.has(name)) continue;
+    if (url) seenUrls.add(url);
+    if (name) seenNames.add(name);
+    deduped.push(
+      isInternal(source)
+        ? { ...source, source: "Muğla Monitör", platform: source.platform || "internal" }
+        : source
+    );
+  }
+  return deduped;
+}
+
 function extractTopics(text) {
   const topics = [];
   const normalized = normalizeMediaText(text);
@@ -188,90 +225,130 @@ export function normalizeMediaItems(rawItems = [], options = {}) {
 
   for (const raw of items) {
     if (!raw || typeof raw !== "object") continue;
-    const title = pickString(raw.title, raw.headline, raw.summary_title, raw.content, raw.description, raw.body);
-    if (!title) continue;
+    try {
+      // Dashboard snapshot'ları ("tabKey", `{`/`[`) ve bot/scanner alert'leri
+      // sessizce elenir; hiçbir hata/başlık e-posta veya Telegram'a sızmaz.
+      if (isInternalSnapshotOrScannerItem(raw)) continue;
 
-    const summary = pickString(
-      raw.summary,
-      raw.description,
-      raw.body,
-      raw.contentSnippet,
-      raw.content,
-      raw.text
-    );
-    const content = title && summary && title !== summary ? `${title} — ${summary}` : title || summary;
-    const source = pickString(
-      raw.source,
-      raw.sourceName,
-      raw.author,
-      raw.platform,
-      raw.raw_metadata?.source_name,
-      "Yerel Basın"
-    );
-    const platform = pickString(raw.platform, "unknown");
-    const url = sanitizeHttpUrl(raw.url || raw.source_url || raw.link || raw.raw_metadata?.source_url);
-    const district = pickString(raw.district, raw.region, raw.district_name, raw.ilce);
-    const districts = new Set(extractDistricts(`${title} ${summary} ${district}`));
-    if (district) districts.add(district);
-    const text = `${title} ${summary} ${source}`;
-    const institutions = extractInstitutions(text);
-    const eventRegions = extractEventRegions(text);
-    const magnitudes = extractMagnitudes(text);
-    const publishedAt = parseDate(
-      raw.published_at ||
-        raw.publishedAt ||
-        raw.published_date ||
-        raw.pubDate ||
-        raw.occurred_at ||
-        raw.created_at ||
-        raw.collected_at ||
-        raw.updated_at,
-      now
-    );
-    const collectedAt = parseDate(raw.collected_at || raw.analyzed_at || now, now);
-    const sentiment = normalizeSentimentValue(
-      raw.sentiment,
-      raw.sentiment_score ?? raw.score ?? raw.sentimentScore
-    );
+      const title = cleanMediaText(
+        pickString(raw.title, raw.headline, raw.summary_title, raw.content, raw.description, raw.body)
+      );
+      if (!title) continue;
 
-    normalized.push({
-      id: pickString(raw.id) || deterministicId("media", `${title}|${url || source}|${publishedAt.toISOString()}`),
-      title: truncate(title, 260),
-      summary: truncate(summary, 900),
-      content: truncate(content, 1400),
-      url,
-      source,
-      platform,
-      district: district || null,
-      districts: [...districts],
-      institutions,
-      eventRegions,
-      topics: extractTopics(text),
-      magnitudes,
-      emergency: isEmergencyText(text),
-      severity: pickString(raw.severity, raw.priority).toLowerCase() || "normal",
-      sentiment,
-      sentimentScore:
-        typeof raw.sentiment_score === "number"
-          ? raw.sentiment_score
-          : typeof raw.score === "number"
-            ? raw.score
-            : typeof raw.sentimentScore === "number"
-              ? raw.sentimentScore
-              : null,
-      publishedAt: publishedAt.toISOString(),
-      collectedAt: collectedAt.toISOString(),
-      raw: {
-        type: raw.type || null,
-        category: raw.category || null,
-        keywords_matched: Array.isArray(raw.keywords_matched) ? raw.keywords_matched : [],
-        raw_metadata: raw.raw_metadata || raw.metadata || null,
-      },
-      sourceRecord: toSourceRecord({ ...raw, title, summary, source, platform, url, publishedAt }),
-    });
+      const summary = cleanMediaText(
+        pickString(raw.summary, raw.description, raw.body, raw.contentSnippet, raw.content, raw.text)
+      );
+      const content = title && summary && title !== summary ? `${title} — ${summary}` : title || summary;
+      const source = cleanMediaText(
+        pickString(
+          raw.source,
+          raw.sourceName,
+          raw.author,
+          raw.platform,
+          raw.raw_metadata?.source_name,
+          "Yerel Basın"
+        )
+      );
+      const platform = cleanMediaText(raw.platform) || "unknown";
+      const url = sanitizeHttpUrl(raw.url || raw.source_url || raw.link || raw.raw_metadata?.source_url);
+      const district = cleanMediaText(pickString(raw.district, raw.region, raw.district_name, raw.ilce));
+      const districts = new Set(extractDistricts(`${title} ${summary} ${district}`));
+      if (district) districts.add(district);
+      const text = `${title} ${summary} ${source}`;
+      // Strict geography: yabancı/bounds dışı depremler (Alaska, CA, koordinat
+      // 35.0–38.2 / 26.0–30.5 dışı) sessizce elenir; "Muğla açıklarında"
+      // etiketi asla yanlış coğrafyaya yazılmaz.
+      if (isQuakeText(text) && isForeignOrOutOfRangeQuake(text)) continue;
+      const institutions = extractInstitutions(text);
+      const eventRegions = extractEventRegions(text);
+      const magnitudes = extractMagnitudes(text);
+      const publishedAt = parseDate(
+        raw.published_at ||
+          raw.publishedAt ||
+          raw.published_date ||
+          raw.pubDate ||
+          raw.occurred_at ||
+          raw.created_at ||
+          raw.collected_at ||
+          raw.updated_at,
+        now
+      );
+      const collectedAt = parseDate(raw.collected_at || raw.analyzed_at || now, now);
+      const sentiment = normalizeSentimentValue(
+        raw.sentiment,
+        raw.sentiment_score ?? raw.score ?? raw.sentimentScore
+      );
+
+      normalized.push({
+        id: pickString(raw.id) || deterministicId("media", `${title}|${url || source}|${publishedAt.toISOString()}`),
+        title: truncate(title, 260),
+        summary: truncate(summary, 900),
+        content: truncate(content, 1400),
+        url,
+        source,
+        platform,
+        district: district || null,
+        districts: [...districts],
+        institutions,
+        eventRegions,
+        topics: extractTopics(text),
+        magnitudes,
+        emergency: isEmergencyText(text),
+        severity: pickString(raw.severity, raw.priority).toLowerCase() || "normal",
+        sentiment,
+        sentimentScore:
+          typeof raw.sentiment_score === "number"
+            ? raw.sentiment_score
+            : typeof raw.score === "number"
+              ? raw.score
+              : typeof raw.sentimentScore === "number"
+                ? raw.sentimentScore
+                : null,
+        publishedAt: publishedAt.toISOString(),
+        collectedAt: collectedAt.toISOString(),
+        raw: {
+          type: raw.type || null,
+          category: raw.category || null,
+          keywords_matched: Array.isArray(raw.keywords_matched) ? raw.keywords_matched : [],
+          raw_metadata: raw.raw_metadata || raw.metadata || null,
+        },
+        sourceRecord: toSourceRecord({ ...raw, title, summary, source, platform, url, publishedAt }),
+      });
+    } catch (error) {
+      // Tek kirli/unparseable kayıt diğerlerini durdurmasın: kısa uyarı + atla.
+      console.warn("[Medya] Atılan kayıt: işleme sırasında hata");
+      continue;
+    }
   }
 
   return normalized;
+}
+
+/**
+ * Ham kayıtları dashboard snapshot'ları/bot alert'lerinden ve yabancı deprem
+ * kayıtlarından arındırır. `normalizeMediaItems` içinde de çağrılır; tek başına
+ * dispatcher ön kontrolü için de kullanılabilir.
+ */
+export function sanitizeMediaItems(rawItems = []) {
+  const items = Array.isArray(rawItems) ? rawItems : [];
+  const clean = [];
+  for (const raw of items) {
+    if (!raw || typeof raw !== "object") continue;
+    if (isInternalSnapshotOrScannerItem(raw)) continue;
+    const text = cleanMediaText(
+      `${pickString(raw.title, raw.headline, raw.summary_title, raw.content, raw.description, raw.body)} ${pickString(
+        raw.summary,
+        raw.description,
+        raw.body,
+        raw.contentSnippet,
+        raw.content,
+        raw.text
+      )}`
+    );
+    if (isQuakeText(text) && isForeignOrOutOfRangeQuake(text)) continue;
+    clean.push(raw);
+  }
+  return clean;
 }
 
 function tokenSet(text) {
@@ -301,6 +378,25 @@ function magnitudesClose(a = [], b = []) {
   return a.some((ma) => b.some((mb) => Math.abs(ma - mb) <= 0.7));
 }
 
+/** Deprem kümeleme için büyüklük kutusu: ±0.5 içinde aynı olay kabul edilir. */
+function magnitudesBucketClose(a = [], b = [], tolerance = 0.5) {
+  if (a.length === 0 || b.length === 0) return false;
+  return a.some((ma) => b.some((mb) => Math.abs(ma - mb) <= tolerance));
+}
+
+const MUGLA_REGION_PATTERN =
+  /(mugla|datça|datca|menteşe|mentese|marmaris|fethiye|dalaman|ula|milas|ortaca|köyceğiz|koycegez|seydikemer|yatağan|yatagan|kavaklıdere|kavaklidere|bodrum)/i;
+
+/** Deprem kümeleme bölgesi: Muğla/Güney Ege ilçeleri tek bölge olarak gruplanır. */
+function quakeRegionGroup(item) {
+  const values = [...(item.districts || []), ...(item.eventRegions || [])];
+  if (values.some((value) => MUGLA_REGION_PATTERN.test(value))) return "mugla-south-aegean";
+  if (values.some((value) => /(datça-astypalaya|datca-astypalaya|gökova|gokova)/i.test(value))) {
+    return "mugla-south-aegean";
+  }
+  return null;
+}
+
 function timeGapHours(a, b) {
   const ta = Date.parse(a?.publishedAt || 0);
   const tb = Date.parse(b?.publishedAt || 0);
@@ -311,6 +407,19 @@ function timeGapHours(a, b) {
 function canMerge(item, cluster, windowHours = 24) {
   if (!item || !cluster) return false;
   if (timeGapHours(item, cluster) > windowHours) return false;
+
+  // Depremler: 24 saat + büyüklük kutusu (±0.5) + Muğla/Güney Ege bölgesi.
+  // Aynı Datça 4.2 kaydı Datça/Menteşe/ajan kanallarında tek karta girer;
+  // yabancı/bounds dışı kayıtlar daha önce normalize adımında elenmiştir.
+  const itemQuake = isQuakeText(`${item.title} ${item.summary}`);
+  const clusterQuake = isQuakeText(`${cluster.title} ${cluster.summary}`);
+  if (itemQuake && clusterQuake && item.magnitudes.length > 0 && cluster.magnitudes.length > 0) {
+    if (!magnitudesBucketClose(item.magnitudes, cluster.magnitudes, 0.5)) return false;
+    const itemRegion = quakeRegionGroup(item);
+    const clusterRegion = quakeRegionGroup(cluster);
+    if (itemRegion && clusterRegion) return itemRegion === clusterRegion;
+    return false;
+  }
 
   const similarity = titleSimilarity(`${item.title} ${item.summary}`, `${cluster.title} ${cluster.summary}`);
   const itemEmergency = Boolean(item.emergency) || isEmergencyText(`${item.title} ${item.summary}`);
@@ -349,6 +458,7 @@ function mergeItemIntoCluster(cluster, item) {
       (!existing.url && !source.url && existing.source === source.source && existing.title === source.title)
   );
   if (!alreadyPresent) cluster.sources.push(source);
+  cluster.sources = dedupeSources(cluster.sources);
 
   cluster.magnitudes = [...new Set([...(cluster.magnitudes || []), ...(item.magnitudes || [])])].sort(
     (a, b) => a - b
@@ -377,19 +487,33 @@ function mergeItemIntoCluster(cluster, item) {
   if (itemRank > clusterRank) cluster.severity = item.severity;
 
   // En yeni kaynağın duyu/kaynak bilgisini temsilci yap; ton/şikâyet kaybı olmasın.
+  // Aşırı net negatif sentiment korunur; nötr deprem kartı "Bilgi" kalır.
   if (item.collectedAt && (!cluster.representativeCollectedAt || Date.parse(item.collectedAt) >= Date.parse(cluster.representativeCollectedAt))) {
     cluster.representativeCollectedAt = item.collectedAt;
-    cluster.sentiment = item.sentiment;
-    cluster.sentimentScore = item.sentimentScore;
+    if (
+      cluster.sentiment !== "negative" &&
+      (item.sentiment === "negative" ||
+        item.sentiment === "positive" ||
+        !cluster.sentiment ||
+        cluster.sentiment === "neutral")
+    ) {
+      cluster.sentiment = item.sentiment;
+      cluster.sentimentScore = item.sentimentScore;
+    }
     cluster.platform = item.platform;
     cluster.source = item.source;
     cluster.url = item.url;
   }
-  cluster.sourceCount = Math.max(cluster.sources.length, cluster.sourceCount || 1);
+  cluster.sourceCount = cluster.sources.length;
   return cluster;
 }
 
 function finalizeCluster(cluster) {
+  // Kaynakları teksil et: tekrarlayan URL/yayıncı gider, iç etiketler gerçek
+  // yayıncı varsa gizlenir. Başlık ve kaynak sayısı teksilden sonra hesaplanır.
+  cluster.sources = dedupeSources(cluster.sources);
+  cluster.sourceCount = cluster.sources.length;
+
   const title = buildClusterTitle({
     title: cluster.title,
     summary: cluster.summary,
@@ -584,24 +708,52 @@ function flattenInputs(inputs = {}) {
  */
 export function buildMediaDigest(inputs = {}) {
   const now = inputs.now instanceof Date ? inputs.now : new Date();
-  const rawItems = flattenInputs(inputs);
+  let rawItems = [];
+  try {
+    rawItems = flattenInputs(inputs);
+  } catch (error) {
+    console.warn("[Medya] Girdi okunamadı: boş bültenle devam ediliyor");
+  }
   const normalized = normalizeMediaItems(rawItems, { now });
-  const clusters = clusterMediaItems(normalized, { now });
-  const items = clusters
-    .map((cluster) => ({
-      ...cluster,
-      section: classifyMediaItem(cluster).section,
-      channel: classifyMediaItem(cluster).channel,
-      tone: classifyMediaItem(cluster).tone,
-    }))
-    .sort((a, b) => {
-      const sectionRank = { acil_saha_deprem: 0, kurum_protokol: 1, vatandas_sesi: 2, ilan_duyuru_kultur: 3 };
-      const rankDiff = sectionRank[a.section] - sectionRank[b.section];
-      if (rankDiff !== 0) return rankDiff;
-      const severityDiff = (SEVERITY_RANK[b.severity] ?? 2) - (SEVERITY_RANK[a.severity] ?? 2);
-      if (severityDiff !== 0) return severityDiff;
-      return compareNewestFirst(a, b);
-    });
+
+  let clusters;
+  try {
+    clusters = clusterMediaItems(normalized, { now });
+  } catch (error) {
+    // Kümeleme hatası olsa bile tekil kayıtlarla devam et; teslimat durmasın.
+    console.warn("[Medya] Kümeleme hatası: tekil kayıtlarla devam ediliyor");
+    clusters = normalized.map((item) => ({
+      ...item,
+      sources: [item.sourceRecord].filter(Boolean),
+      sourceCount: 1,
+      representativeCollectedAt: item.collectedAt,
+    }));
+  }
+
+  const items = [];
+  for (const cluster of clusters) {
+    try {
+      const classification = classifyMediaItem(cluster);
+      items.push({
+        ...cluster,
+        section: classification.section,
+        channel: classification.channel,
+        tone: classification.tone,
+      });
+    } catch (error) {
+      // Tek kirli küme diğerlerinin yanında gizli kalır; bülten tamamlanır.
+      console.warn("[Medya] Atılan küme: sınıflandırma sırasında hata");
+    }
+  }
+
+  items.sort((a, b) => {
+    const sectionRank = { acil_saha_deprem: 0, kurum_protokol: 1, vatandas_sesi: 2, ilan_duyuru_kultur: 3 };
+    const rankDiff = sectionRank[a.section] - sectionRank[b.section];
+    if (rankDiff !== 0) return rankDiff;
+    const severityDiff = (SEVERITY_RANK[b.severity] ?? 2) - (SEVERITY_RANK[a.severity] ?? 2);
+    if (severityDiff !== 0) return severityDiff;
+    return compareNewestFirst(a, b);
+  });
 
   const sections = MEDIA_SECTIONS.map((definition) => ({
     ...definition,
@@ -705,12 +857,12 @@ export function renderMediaDigestText(digest, options = {}) {
 function renderMediaDigestSectionsHtml(digest, options = {}) {
   const maxPerSection = Number.isFinite(Number(options.maxPerSection))
     ? Number(options.maxPerSection)
-    : 8;
+    : 5;
   const sectionsHtml = (digest?.sections || [])
     .filter((section) => section.items?.length > 0)
     .map((section) => {
       const cards = section.items.slice(0, maxPerSection).map((item) => {
-        const sources = (item.sources || []).slice(0, 8);
+        const sources = (item.sources || []).slice(0, 6);
         const sourceRows = sources
           .map((source) => {
             const url = safeLink(source.url);
@@ -733,7 +885,7 @@ function renderMediaDigestSectionsHtml(digest, options = {}) {
               ${sourceRows ? `<ul style="margin:6px 0 0;padding-left:16px;color:#cbd5e1;font-size:11px;line-height:1.5;">${sourceRows}</ul>` : ""}
             </td>
           </tr>
-          <tr style="height:6px;"><td style="font-size:0;line-height:0;">&nbsp;</td></tr>`;
+          <tr style="height:6px;"><td style="font-size:0;line-height:0;"> </td></tr>`;
       }).join("");
 
       return `
@@ -744,6 +896,7 @@ function renderMediaDigestSectionsHtml(digest, options = {}) {
             </h2>
             <table role="presentation" width="100%" cellspacing="0" cellpadding="0">
               ${cards}
+              ${section.items.length > maxPerSection ? `<tr><td style="padding:6px 12px 10px;font-size:11px;line-height:1.5;color:#94a3b8;">... ve ${section.items.length - maxPerSection} daha</td></tr>` : ""}
             </table>
           </td>
         </tr>`;
@@ -756,7 +909,7 @@ function renderMediaDigestSectionsHtml(digest, options = {}) {
 function renderMediaDigestSectionsText(digest, options = {}) {
   const maxPerSection = Number.isFinite(Number(options.maxPerSection))
     ? Number(options.maxPerSection)
-    : 8;
+    : 5;
   const lines = [];
 
   for (const section of digest?.sections || []) {
@@ -766,7 +919,7 @@ function renderMediaDigestSectionsText(digest, options = {}) {
       lines.push(`${index + 1}. ${item.title}`);
       if (item.summary) lines.push(`   ${truncate(item.summary, 500)}`);
       lines.push(`   ${itemMetaText(item)}`);
-      const sources = (item.sources || []).slice(0, 10);
+      const sources = (item.sources || []).slice(0, 6);
       if (sources.length > 0) {
         for (const source of sources) {
           const url = safeLink(source.url);
@@ -841,9 +994,9 @@ export function renderMediaDigestHtml(digest, options = {}) {
 </html>`;
 }
 
-function telegramItemLines(item, maxSources = 8) {
+function telegramItemLines(item, maxSources = 4, summaryMax = 260) {
   const lines = [`• <b>${escapeTelegram(item.title)}</b>`];
-  if (item.summary) lines.push(`  ${escapeTelegram(truncate(item.summary, 420))}`);
+  if (item.summary) lines.push(`  ${escapeTelegram(truncate(item.summary, summaryMax))}`);
   lines.push(`  <i>${escapeTelegram(itemMetaText(item))}</i>`);
   const sources = (item.sources || []).slice(0, maxSources);
   for (const source of sources) {
@@ -895,7 +1048,7 @@ export function renderMediaDigestTelegramHtml(digest, options = {}) {
   const siteUrl = safeLink(options.siteUrl) || "https://muglamonitor.vercel.app";
   const now = options.now instanceof Date ? options.now : new Date(digest?.generatedAt || Date.now());
 
-  for (let maxPerSection = 8; maxPerSection >= 1; maxPerSection -= 1) {
+  for (let maxPerSection = 3; maxPerSection >= 1; maxPerSection -= 1) {
     const message = buildTelegramMessage(digest, { ...options, now, siteUrl }, maxPerSection);
     if (message.length <= maxLength) return message;
   }

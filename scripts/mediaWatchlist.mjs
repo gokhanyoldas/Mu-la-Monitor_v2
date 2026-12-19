@@ -643,10 +643,20 @@ export function normalizeSentiment(sentiment, score = null) {
 
 export function inferTone({ sentiment = null, score = null, title = "", summary = "", source = "" } = {}) {
   const normalized = normalizeSentiment(sentiment, score);
+  const text = cleanMediaText(`${title} ${summary} ${source}`).trim();
+  const disasterContext = /\b(?:deprem|earthquake|tsunami|yangin|sel|heyelan|fugai|tnf|afet|disaster|fire|flood|storm|typhoon|volcan)\b/i.test(
+    text
+  );
+  // Deprem/afet başlıklarında nötr haber "Bilgi"dir: "soruşturma", "dava",
+  // "olay" gibi kelimeler tek başına şikâyet tonu üretmez. Yalnızca açık
+  // şikâyet ifadesi (şikâyet, fazla ücret, öfke, yetkisiz...) Eleştiri olur.
+  const strongComplaint =
+    /şikayet|sikayet|şikâyet|yakınma|yakinka|artık|artik|öfke|ofke|yetkisiz|ihtar|fazla ücret|fazla ucret|artış|artis|kusur|tazminat|shikayet|complaint|grievance/i.test(
+      text
+    );
+  if (disasterContext && normalized !== "negative" && !strongComplaint) return "Bilgi";
   if (normalized === "negative") return "Eleştiri / Şikâyet";
   if (normalized === "positive") return "Olumlu";
-
-  const text = `${title} ${summary} ${source}`.trim();
   if (COMPLAINT_TEXT_RE.test(text)) return "Eleştiri / Şikâyet";
   if (POSITIVE_TEXT_RE.test(text)) return "Olumlu";
   return "Bilgi";
@@ -656,7 +666,7 @@ export function classifyMediaItem(item = {}) {
   const title = String(item.title || item.headline || "");
   const summary = String(item.summary || item.description || item.body || item.content || "");
   const source = String(item.source || item.author || item.sourceName || item.platform || "");
-  const text = `${title} ${summary} ${source}`;
+  const text = cleanMediaText(`${title} ${summary} ${source}`);
 
   const emergency = isEmergencyText(text);
   const hiring = matchesAny(text, ["personel alımı", "personel alimi", "iş alımı", "is alimi", "kadro", "ilan", "ilama", "ön görüşme", "on gorusme", "recruitment", "hiring"]);
@@ -741,9 +751,164 @@ export function escapeRegExp(value) {
   return String(value).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
-/** Türkçe-bilinçli metin normalizasyonu: küçük harf, Türkçe karakter düşümü, tek boşluk. */
+const NAMED_HTML_ENTITIES = Object.freeze({
+  amp: "&",
+  lt: "<",
+  gt: ">",
+  quot: '"',
+  apos: "'",
+  nbsp: "\u00a0",
+});
+
+/** HTML entitelerini (örn. &nbsp;, &amp;, &quot;, &#39;, &#x27;) çözür. */
+export function decodeHtmlEntities(raw) {
+  let text = String(raw ?? "");
+  if (!text.includes("&")) return text;
+
+  text = text.replace(/&([a-zA-Z][a-zA-Z0-9]*);/g, (match, name) => {
+    const key = String(name).toLowerCase();
+    if (Object.prototype.hasOwnProperty.call(NAMED_HTML_ENTITIES, key)) {
+      return NAMED_HTML_ENTITIES[key];
+    }
+    return match;
+  });
+  text = text.replace(/&#x([0-9a-f]+);/gi, (match, hex) => {
+    const code = Number.parseInt(hex, 16);
+    return Number.isFinite(code) && code > 0 ? String.fromCodePoint(code) : match;
+  });
+  text = text.replace(/&#(\d+);/g, (match, decimal) => {
+    const code = Number.parseInt(decimal, 10);
+    return Number.isFinite(code) && code > 0 ? String.fromCodePoint(code) : match;
+  });
+  return text;
+}
+
+/** HTML entitelerini çözüp tekrarları/control karakterleri temizler; işaretleme bozulmaz. */
+export function cleanMediaText(raw) {
+  return decodeHtmlEntities(raw)
+    .replace(/[\u200B-\u200D\u200E\u200F\uFEFF\u00AD]/g, "")
+    .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, " ")
+    .replace(/[\u00A0\u2007\u202F]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+/**
+ * Canlı verideki dashboard snapshot'larını ve bot/scanner alert'lerini sessizce eler.
+ * JSON tablı satırlar ("tabKey": ...), `{`/`[` ile başlayan başlık/gövde,
+ * `Spike Scanner` ve `Ani yoğunluk sıçraması:` bildirimleri bültene girmez.
+ */
+export function isInternalSnapshotOrScannerItem(raw = {}) {
+  if (!raw || typeof raw !== "object") return true;
+  const title = cleanMediaText(
+    pickStringSafe(raw.title, raw.headline, raw.summary_title, raw.content, raw.description, raw.body)
+  );
+  const body = cleanMediaText(
+    pickStringSafe(raw.summary, raw.description, raw.body, raw.content, raw.contentSnippet, raw.text)
+  );
+  const source = cleanMediaText(raw.source || raw.sourceName || raw.author || raw.platform || "");
+  const platform = cleanMediaText(raw.platform || "");
+  const metadata =
+    raw.raw_metadata && typeof raw.raw_metadata === "object"
+      ? JSON.stringify(raw.raw_metadata)
+      : "";
+  const haystack = `${title}\n${body}\n${source}\n${platform}\n${metadata}`;
+
+  if (/^\s*[\[{]/.test(title) || /^\s*[\[{]/.test(body)) return true;
+  if (/"tabKey"\s*:/i.test(haystack)) return true;
+  if (/spike\s*scanner/i.test(`${source} ${platform}`)) return true;
+  if (/^\s*spike\s*scanner\s*[-:]/i.test(`${title}\n${body}`)) return true;
+  if (/^\s*ani\s+yoğunluk\s+sıçraması\s*:/i.test(`${title}\n${body}`)) return true;
+  return false;
+}
+
+function pickStringSafe(...values) {
+  for (const value of values) {
+    if (typeof value === "string" && value.trim()) return value.trim();
+  }
+  return "";
+}
+
+/** İç toplama/ajan etiketleri: gerçek yayıncı varsa kaynak listesinde gizlenir. */
+export function isInternalCollectorSource(source = "") {
+  const raw = String(source ?? "").trim();
+  if (!raw) return false;
+  // normalizeMediaText tireleri boşluğa çevirir; karşılaştırmayı tireli biçime
+  // getirir ki "autonomous-intel-agent" ve "autonomous intel agent" eşnelsin.
+  const compact = normalizeMediaText(raw).replace(/\s+/g, "-");
+  return /^(?:autonomous-intel-agent|otonom-ajan|spike-scanner|spike scanner|internal-collector|internal collector|toplama-ajan)$/i.test(
+    compact
+  );
+}
+
+const MUGLA_QUAKE_BOUNDS = Object.freeze({ minLat: 35.0, maxLat: 38.2, minLon: 26.0, maxLon: 30.5 });
+
+const FOREIGN_QUAKE_PLACE_PATTERNS = Object.freeze([
+  /\balaska\b/i,
+  /\bcalifornia\b/i,
+  /\bhope\b/i,
+  /\belfin\s+cove\b/i,
+  /\brancho\s+palos\s+verdes\b/i,
+  /\b(?:oregon|washington|nevada|arizona|utah|idaho|montana|wyoming|colorado|new\s+mexico|texas|florida|hawaii|usa|united\s+states|u\.s\.|america)\b/i,
+  /(?:^|[\s,;])\bca(?:\s|$)/i,
+]);
+
+const QUAKE_COORDINATE_PATTERNS = Object.freeze([
+  /latitude\s*[:=]\s*(-?\d+(?:[.,]\d+)?)[^,\n]{0,40}longitude\s*[:=]\s*(-?\d+(?:[.,]\d+)?)/i,
+  /lat(?:itude)?\s*[:=]?\s*(-?\d+(?:[.,]\d+)?)\s*(?:n|s)?\s*[,;]?\s*lon(?:gitude)?\s*[:=]?\s*(-?\d+(?:[.,]\d+)?)\s*(?:e|w)?/i,
+  /(-?\d+(?:[.,]\d+)?)\s*n\s*(?:[,;\s]\s*)?(-?\d+(?:[.,]\d+)?)\s*e/i,
+]);
+
+/** Deprem metninden koordinatları çıkarır; yoksa null döner. */
+export function extractQuakeCoordinates(text = "") {
+  const raw = cleanMediaText(text);
+  for (const pattern of QUAKE_COORDINATE_PATTERNS) {
+    const match = raw.match(pattern);
+    if (!match) continue;
+    const lat = Number(String(match[1]).replace(",", "."));
+    const lon = Number(String(match[2]).replace(",", "."));
+    if (Number.isFinite(lat) && Number.isFinite(lon)) return { lat, lon };
+  }
+  return null;
+}
+
+/** Yabancı/coğrafi olarak Muğla/Güney Ege dışındaki depremi true yapar. */
+export function isForeignOrOutOfRangeQuake(text = "") {
+  const raw = cleanMediaText(text);
+  if (FOREIGN_QUAKE_PLACE_PATTERNS.some((pattern) => pattern.test(raw))) return true;
+  const coordinates = extractQuakeCoordinates(raw);
+  if (!coordinates) return false;
+  const { minLat, maxLat, minLon, maxLon } = MUGLA_QUAKE_BOUNDS;
+  return (
+    coordinates.lat < minLat ||
+    coordinates.lat > maxLat ||
+    coordinates.lon < minLon ||
+    coordinates.lon > maxLon
+  );
+}
+
+/** Deprem metni mi? (büyüklük veya deprem/earthquake/sars nitelemesi) */
+export function isQuakeText(text = "") {
+  const raw = cleanMediaText(text);
+  if (extractMagnitudes(raw).length > 0) return true;
+  return /\b(?:deprem|earthquake|tsunami|sarsi|arsinti|sars)\b/i.test(raw);
+}
+
+/** Deprem için Muğla/ Güney Ege bölgesi kanıtı var mı? Yoksa "Muğla açıklarında" yazılmaz. */
+export function hasQuakeRegionEvidence(districts = [], eventRegions = []) {
+  const values = [...(Array.isArray(districts) ? districts : []), ...(Array.isArray(eventRegions) ? eventRegions : [])].map(
+    String
+  );
+  if (values.some((value) => /(mugla|datça|datca|menteşe|mentese|marmaris|fethiye|dalaman|ula|milas|ortaca|köyceğiz|koycegez|seydikemer|yatağan|yatagan|kavaklıdere|kavaklidere|bodrum)/i.test(value))) {
+    return true;
+  }
+  if (values.some((value) => /(datça-astypalaya|datca-astypalaya|gökova|gokova)/i.test(value))) return true;
+  return false;
+}
+
+/** Türkçe-bilinçli metin normalizasyonu: HTML entitelerini çözer, küçük harfe indirger, tek boşlukları birleştirir. */
 export function normalizeMediaText(raw) {
-  return String(raw ?? "")
+  return cleanMediaText(raw)
     .toLocaleLowerCase("tr-TR")
     .replace(/ı/g, "i")
     .replace(/ğ/g, "g")
@@ -801,7 +966,7 @@ export function extractEventRegions(text = "") {
 }
 
 export function extractMagnitudes(text = "") {
-  const raw = String(text || "");
+  const raw = cleanMediaText(String(text || ""));
   if (!raw) return [];
   const normalized = raw.toLocaleLowerCase("tr-TR");
   const isQuakeContext = /(deprem|earthquake|tsunami|sarsıntı|sarsinti|\bm\s*\d|\bmag\b|magnitude)/i.test(normalized);
@@ -836,6 +1001,10 @@ export function extractMagnitudes(text = "") {
 
   // Bağlam varsa tek basamaklı M5 / 5 büyüklüğünde
   if (magnitudes.size === 0) {
+    // "Datça 4.2 deprem" gibi öncesiz/oncesiz biçimler: quake bağlamındaki
+    // ilk ondalık değer büyüklüktür (km mesafeleri tam sayı olduğu için elenir).
+    const decimal = raw.match(/(\d+[.,]\d+)/);
+    if (decimal) add(decimal[1]);
     const mInteger = raw.match(/\bM\s*([3-9])(?!\d)/i);
     if (mInteger) add(mInteger[1]);
     const plainInteger = raw.match(
@@ -898,10 +1067,13 @@ export function buildClusterTitle(cluster = {}) {
   );
 
   if (isQuake && magnitudes.length > 0) {
-    const place = pickQuakePlace(cluster.districts || [], cluster.eventRegions || []);
+    const hasRegion = hasQuakeRegionEvidence(cluster.districts || [], cluster.eventRegions || []);
+    const place = hasRegion ? pickQuakePlace(cluster.districts || [], cluster.eventRegions || []) : null;
     const mag = formatMagnitudeRange(magnitudes);
     const suffix = sourceCount > 1 ? ` (${sourceCount} kaynak)` : "";
-    return `${place} açıklarında ${mag} büyüklüğünde deprem${suffix}`;
+    if (place) return `${place} açıklarında ${mag} büyüklüğünde deprem${suffix}`;
+    // Coğrafi kanıt yoksa uydurma bir "Muğla açıklarında" etiketi kullanma.
+    return `${mag} büyüklüğünde deprem${suffix}`;
   }
 
   const titles = sources
