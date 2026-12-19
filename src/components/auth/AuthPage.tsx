@@ -13,7 +13,7 @@ interface AuthPageProps {
   onAuthenticated?: (session: Session | null) => void;
 }
 
-type Feedback = { type: "error" | "success"; message: string } | null;
+type Feedback = { type: "error" | "success" | "info"; message: string } | null;
 
 export const AuthPage = ({ onAuth, onAuthenticated }: AuthPageProps) => {
   const [mode, setMode] = useState<"login" | "register">("login");
@@ -21,6 +21,7 @@ export const AuthPage = ({ onAuth, onAuthenticated }: AuthPageProps) => {
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [resetLoading, setResetLoading] = useState(false);
   const [feedback, setFeedback] = useState<Feedback>(null);
 
   const switchMode = (next: "login" | "register") => {
@@ -42,6 +43,39 @@ export const AuthPage = ({ onAuth, onAuthenticated }: AuthPageProps) => {
   const finishAuth = (session: Session | null) => {
     if (onAuthenticated) onAuthenticated(session);
     else onAuth();
+  };
+
+  const handlePasswordReset = async () => {
+    if (resetLoading || loading) return;
+
+    const normalizedEmail = email.trim();
+    if (!normalizedEmail) {
+      setFeedback({ type: "error", message: "Lütfen e-posta adresinizi girin." });
+      return;
+    }
+
+    setResetLoading(true);
+    setFeedback(null);
+
+    try {
+      const baseOrigin = getSafeEmailRedirectOrigin();
+      const redirectTo = baseOrigin ? `${baseOrigin}/reset-password` : undefined;
+      const { error } = await supabase.auth.resetPasswordForEmail(
+        normalizedEmail,
+        redirectTo ? { redirectTo } : {}
+      );
+      if (error) throw error;
+
+      // Supabase e-posta varlığını yanıtta açığa vurmamalıdır; nötr durum mesajı gösterilir.
+      setFeedback({
+        type: "info",
+        message: "Eğer bu e-posta kayıtlıysa şifre sıfırlama bağlantısı gönderildi.",
+      });
+    } catch (err: unknown) {
+      setFeedback({ type: "error", message: formatAuthErrorMessage(err) });
+    } finally {
+      setResetLoading(false);
+    }
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -78,7 +112,7 @@ export const AuthPage = ({ onAuth, onAuthenticated }: AuthPageProps) => {
         setFeedback({
           type: "success",
           message:
-            "Kayıt oluşturuldu! E-posta adresine gelen doğrulama bağlantısına tıkla.",
+            "Doğrulama bağlantısı gönderildi. Bu e-postayla zaten bir hesabın varsa Giriş Yap sekmesini kullan.",
         });
         setPassword("");
       } else {
@@ -171,7 +205,9 @@ export const AuthPage = ({ onAuth, onAuthenticated }: AuthPageProps) => {
                 className={`rounded-lg border px-3 py-2 text-[11px] font-mono leading-relaxed ${
                   feedback.type === "error"
                     ? "border-destructive/40 bg-destructive/10 text-destructive"
-                    : "border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
+                    : feedback.type === "success"
+                      ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
+                      : "border-border bg-muted/40 text-foreground"
                 }`}
               >
                 {feedback.message}
@@ -218,6 +254,19 @@ export const AuthPage = ({ onAuth, onAuthenticated }: AuthPageProps) => {
                 <span className="text-[9px] font-mono text-muted-foreground/60 mt-1 block">Minimum 6 karakter</span>
               )}
             </div>
+
+            {mode === "login" && (
+              <div className="flex justify-end -mt-1">
+                <button
+                  type="button"
+                  onClick={handlePasswordReset}
+                  disabled={loading || resetLoading}
+                  className="text-[10px] font-mono text-muted-foreground hover:text-primary transition-colors disabled:opacity-50"
+                >
+                  {resetLoading ? "Gönderiliyor..." : "Şifremi unuttum?"}
+                </button>
+              </div>
+            )}
 
             <button
               type="submit"
