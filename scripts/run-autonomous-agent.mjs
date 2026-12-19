@@ -76,6 +76,7 @@ export {
   callGeminiSearchGrounding,
   buildGroundingPrompt,
   fetchOpenSourceRssFallback,
+  readExtraRssFeeds,
   fetchMuttasTransitOverrides,
   fetchMuskiWaterOutages,
   parseCliArgs,
@@ -108,6 +109,46 @@ export {
   buildSocialSharePack,
   buildAgentNewsletterEmailHtml,
 } from "./agent-format.mjs";
+
+// ──────────────────────────────────────────────────────────────────────────────
+// media-digest-engine — 4-bölümlük medya izleme, dedup/kümeleme, renderer'lar
+// ──────────────────────────────────────────────────────────────────────────────
+
+export {
+  buildMediaDigest,
+  buildMediaMonitoringDigest,
+  buildMediaMonitoringTelegramHtml,
+  buildMediaMonitoringEmail,
+  buildMediaMonitoringText,
+  buildMediaDigestEmail,
+  clusterMediaItems,
+  deduplicateMediaItems,
+  normalizeMediaItems,
+  renderMediaDigestText,
+  renderMediaDigestHtml,
+  renderMediaDigestTelegramHtml,
+  renderMediaDigestSectionsHtml,
+  renderMediaDigestSectionsText,
+  MEDIA_SECTIONS,
+  MEDIA_TONES,
+} from "./mediaDigestEngine.mjs";
+
+export {
+  MEDIA_WATCHLIST,
+  MEDIA_CHANNELS,
+  MEDIA_SECTIONS as MEDIA_WATCHLIST_SECTIONS,
+  DISTRICTS,
+  INSTITUTIONS,
+  PUBLIC_PROTOCOL_ROLES,
+  VERIFIED_PROTOCOL_OFFICIALS,
+  HIGH_SIGNAL_TOPICS,
+  classifyMediaItem,
+  extractDistricts,
+  extractInstitutions,
+  extractMagnitudes,
+  isEmergencyText,
+  normalizeMediaText,
+} from "./mediaWatchlist.mjs";
 
 // ──────────────────────────────────────────────────────────────────────────────
 // agent-dispatch — dağıtım (gönderim)

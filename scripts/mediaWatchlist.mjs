@@ -1,0 +1,929 @@
+/**
+ * Muğla Monitör v2 — Medya İzleme İzleme Listesi (Entity / Topic Watchlist)
+ *
+ * Bu dosya, otonom ajanın ve günlük bülten renderersının ortak kullandığı
+ * deterministik "kim / ne / nereden / nasıl etiketlenir" tabanlıdır.
+ *
+ * Tasarım ilkeleri:
+ * - Kişi bazlı veri HARD-CODED EDİLMEZ. İsimler yalnızca repoda doğrulanmış
+ *   `VERIFIED_PROTOCOL_MEMBERS_SEED` kaynaktan okunur; rol adları ise sabittir.
+ * - Tüm kalıplar Türkçe karakterleri düşürmek için `normalizeMediaText` ile
+ *   normalize edilir; böylece "Muğla / Mugla", "Şikâyet / Sikayet" farkları
+ *   ayakta kalmaz.
+ * - Ücretli API, Upstash veya gizli anahtar içermez. Bu dosya yalnızca
+ *   yapılandırma/etiketleme verisi tutar.
+ */
+
+import { VERIFIED_PROTOCOL_MEMBERS_SEED } from "./agent-config.mjs";
+
+export const MEDIA_SECTIONS = Object.freeze([
+  {
+    id: "acil_saha_deprem",
+    title: "Acil Saha & Deprem",
+    emoji: "🚨",
+    description: "Deprem, yangın, sel/heyelan, acil sahada doğrulanmış gelişmeler.",
+  },
+  {
+    id: "kurum_protokol",
+    title: "Kurum & Protokol",
+    emoji: "🏛️",
+    description: "Kurum hareketleri, protokol/atama duyuruları, ihale ve resmî yanıtlar.",
+  },
+  {
+    id: "vatandas_sesi",
+    title: "Vatandaş Sesi & Şikâyetler",
+    emoji: "🗣️",
+    description: "Şikâyetler, otobüs/ulaşım ücreti, kazı/trafik ve hizmet kesintileri.",
+  },
+  {
+    id: "ilan_duyuru_kultur",
+    title: "İlan, Duyuru & Kültür",
+    emoji: "📢",
+    description: "Personel alımı, festival/kültür etkinlikleri ve bakım/onarım duyuruları.",
+  },
+]);
+
+export const MEDIA_CHANNELS = Object.freeze([
+  "Haber",
+  "Resmi Duyuru",
+  "Sosyal Medya",
+  "Şikâyet / Forum",
+]);
+
+export const MEDIA_TONES = Object.freeze([
+  "Eleştiri / Şikâyet",
+  "Bilgi",
+  "Olumlu",
+]);
+
+export const DISTRICTS = Object.freeze([
+  "Bodrum",
+  "Datça",
+  "Dalaman",
+  "Fethiye",
+  "Kavaklıdere",
+  "Köyceğiz",
+  "Marmaris",
+  "Menteşe",
+  "Milas",
+  "Ortaca",
+  "Seydikemer",
+  "Ula",
+  "Yatağan",
+]);
+
+/** İlçe adı varyantları (yazım/kısa ad). "Muğla merkez" il merkezi olarak Menteşe'ye eşlenir. */
+export const DISTRICT_ALIASES = Object.freeze({
+  mugla: "Menteşe",
+  "mugla merkez": "Menteşe",
+  mentese: "Menteşe",
+  kavaklidere: "Kavaklıdere",
+  bodrum: "Bodrum",
+  datca: "Datça",
+  datça: "Datça",
+  dalaman: "Dalaman",
+  fethiye: "Fethiye",
+  "koycegez": "Köyceğiz",
+  köyceğiz: "Köyceğiz",
+  marmaris: "Marmaris",
+  "milas": "Milas",
+  ortaca: "Ortaca",
+  "seydikemer": "Seydikemer",
+  ula: "Ula",
+  "yatağan": "Yatağan",
+  yatagan: "Yatağan",
+});
+
+/**
+ * Deprem/afet olayı için genişletilmiş coğrafi alan. Datça–Astypalaya arasındaki
+ * sismik alanı tek olay olarak gruplamak için kullanılır; Astypalaya ilçe değil,
+ * olay coğrafyasının parçasıdır.
+ */
+export const EVENT_REGION_ALIASES = Object.freeze({
+  datça: "datça-astypalaya",
+  datca: "datça-astypalaya",
+  astypalaya: "datça-astypalaya",
+  astypalaia: "datça-astypalaya",
+  astypara: "datça-astypalaya",
+  astypalaea: "datça-astypalaya",
+  gökova: "gökova",
+  gokova: "gökova",
+});
+
+export const INSTITUTIONS = Object.freeze([
+  {
+    key: "mugla_buyuksehir_belediyesi",
+    label: "Muğla Büyükşehir Belediyesi",
+    aliases: ["Muğla Büyükşehir Belediyesi", "Büyükşehir Belediyesi", "BMB", "Büyükşehir"],
+    kind: "local_government",
+  },
+  {
+    key: "muski",
+    label: "MUSKİ",
+    aliases: ["MUSKİ", "MUSKI", "Muğla Su ve Kanalizasyon İdaresi", "Muğla Su"],
+    kind: "water_utility",
+  },
+  {
+    key: "muttas",
+    label: "MUTTAŞ",
+    aliases: ["MUTTAŞ", "MUTTAS", "Muğla Tramvay ve Otobüs İşletmesi", "Muğla Tramvay"],
+    kind: "transit",
+  },
+  {
+    key: "adm_elektrik",
+    label: "ADM Elektrik",
+    aliases: ["ADM Elektrik", "ADEDA", "Anadolu Elektrik Dağıtım", "ADM"],
+    kind: "energy_utility",
+  },
+  {
+    key: "mugla_valiligi",
+    label: "Muğla Valiliği",
+    aliases: ["Muğla Valiliği", "Valilik", "Muğla Valisi", "Valim"],
+    kind: "governorate",
+  },
+  {
+    key: "tmmob",
+    label: "TMMOB",
+    aliases: ["TMMOB", "Türkiye Mühendisler Odası", "Mühendisler Odası"],
+    kind: "professional_union",
+  },
+  {
+    key: "ilce_belediyeleri",
+    label: "İlçe Belediyeleri",
+    aliases: ["İlçe Belediyesi", "Ilce Belediyesi", "Belediyesi", "Belediye"],
+    kind: "local_government",
+  },
+  {
+    key: "mugla_universitesi",
+    label: "Muğla Sıtkı Koçman Üniversitesi",
+    aliases: [
+      "Muğla Sıtkı Koçman Üniversitesi",
+      "Muğla Üniversitesi",
+      "MSKÜ",
+      "Muğla Sıtkı Koçman",
+    ],
+    kind: "university",
+  },
+  {
+    key: "il_emniyet_mudurlugu",
+    label: "Muğla İl Emniyet Müdürlüğü",
+    aliases: ["İl Emniyet Müdürlüğü", "Il Emniyet Mudurugu", "Emniyet Müdürlüğü", "Polis"],
+    kind: "security",
+  },
+  {
+    key: "il_jandarma_komutanligi",
+    label: "Muğla İl Jandarma Komutanlığı",
+    aliases: ["İl Jandarma Komutanlığı", "Il Jandarma Komutanligi", "Jandarma"],
+    kind: "security",
+  },
+  {
+    key: "afad_il_mudurlugu",
+    label: "AFAD İl Müdürlüğü",
+    aliases: ["AFAD", "AFAD İl Müdürlüğü", "Afad Il Mudurugu"],
+    kind: "disaster_management",
+  },
+  {
+    key: "orman_genel_mudurlugu",
+    label: "Orman Genel Müdürlüğü",
+    aliases: ["Orman Genel Müdürlüğü", "Orman Genel Mudurugu", "OGM"],
+    kind: "environment",
+  },
+  {
+    key: "dsi",
+    label: "DSİ",
+    aliases: ["DSİ", "DSI", "Devlet Su İşleri"],
+    kind: "water_authority",
+  },
+  {
+    key: "kultur_turizm_il_mudurlugu",
+    label: "Kültür ve Turizm İl Müdürlüğü",
+    aliases: [
+      "Kültür ve Turizm İl Müdürlüğü",
+      "Kultur ve Turizm Il Mudurugu",
+      "Kültür ve Turizm İl Müdürlüğu",
+    ],
+    kind: "culture_tourism",
+  },
+  {
+    key: "tarim_orman_il_mudurlugu",
+    label: "Tarım ve Orman İl Müdürlüğü",
+    aliases: ["Tarım ve Orman İl Müdürlüğü", "Tarim ve Orman Il Mudurugu"],
+    kind: "agriculture",
+  },
+  {
+    key: "cevre_sehirlik_iklim_il_mudurlugu",
+    label: "Çevre, Şehircilik ve İklim Değişikliği İl Müdürlüğü",
+    aliases: [
+      "Çevre, Şehircilik ve İklim Değişikliği İl Müdürlüğü",
+      "Cevre, Sehircilik ve Iklim Degisikligi Il Mudurugu",
+      "Çevre İl Müdürlüğü",
+      "Cevre Il Mudurugu",
+    ],
+    kind: "environment",
+  },
+]);
+
+/**
+ * Kişi ismi değil, görev/rol esaslı izleme listesi. Kişi isimleri yalnızca
+ * `VERIFIED_PROTOCOL_OFFICIALS` (repodaki doğrulanmış seed) üzerinden gelir.
+ */
+export const PUBLIC_PROTOCOL_ROLES = Object.freeze([
+  { key: "mugla_valisi", label: "Muğla Valisi", patterns: ["vali", "valisi", "valim"] },
+  { key: "büyükşehir_belediye_baskanı", label: "Büyükşehir Belediye Başkanı", patterns: ["büyükşehir belediye başkanı", "büyükşehir belediye başkanı", "belediye başkanı"] },
+  { key: "muski_genel_muduru", label: "MUSKİ Genel Müdürü", patterns: ["muski genel müdürü", "muski muduru"] },
+  { key: "muttas_genel_muduru", label: "MUTTAŞ Genel Müdürü", patterns: ["muttas genel müdürü", "muttas muduru"] },
+  { key: "adm_genel_muduru", label: "ADM Elektrik Genel Müdürü", patterns: ["adm elektrik genel müdürü", "adm genel müdürü"] },
+  { key: "il_emniyet_muduru", label: "İl Emniyet Müdürü", patterns: ["il emniyet müdürü", "emniyet müdürü"] },
+  { key: "il_jandarma_komutanı", label: "İl Jandarma Komutanı", patterns: ["il jandarma komutanı", "jandarma komutanı"] },
+  { key: "afad_il_muduru", label: "AFAD İl Müdürü", patterns: ["afad il müdürü", "afad muduru"] },
+  { key: "cumhuriyet_basmsavcisi", label: "Muğla Cumhuriyet Başsavcısı", patterns: ["cumhuriyet başsavcısı", "basmsavci"] },
+  { key: "universite_rektoru", label: "Üniversite Rektörü", patterns: ["rektör", "rektor"] },
+  { key: "ilce_kaymakami", label: "İlçe Kaymakamı", patterns: ["kaymakam"] },
+  { key: "ilce_belediye_baskanı", label: "İlçe Belediye Başkanı", patterns: ["ilçe belediye başkanı", "ilce belediye başkanı", "belediye başkanı"] },
+  { key: "mudur", label: "Müdür", patterns: ["müdür", "mudur"] },
+  { key: "baskan", label: "Başkan", patterns: ["başkan", "baskan"] },
+]);
+
+/**
+ * Repodaki `VERIFIED_PROTOCOL_MEMBERS_SEED` içindeki doğrulanmış isim/rol
+ * eşleşmeleri. Burada yeniden yazılmaz; yalnızca yayına hazır büyütülür.
+ */
+export const VERIFIED_PROTOCOL_OFFICIALS = Object.freeze(
+  VERIFIED_PROTOCOL_MEMBERS_SEED.map((member) => ({
+    name: String(member.isim || "").trim(),
+    title: String(member.unvan || "").trim(),
+    category: String(member.kategori || "").trim(),
+    district: String(member.district || "").trim(),
+  })).filter((member) => member.name && member.title)
+);
+
+export const HIGH_SIGNAL_TOPICS = Object.freeze([
+  {
+    id: "deprem",
+    label: "Deprem / sismik",
+    patterns: ["deprem", "depremli", "sarsıntı", "sarsinti", "earthquake", "seismic", "tsunami"],
+    sections: ["acil_saha_deprem"],
+  },
+  {
+    id: "yangin_sel",
+    label: "Yangın / sel / heyelan",
+    patterns: [
+      "yangın",
+      "yangin",
+      "orman yangını",
+      "orman yangini",
+      "ev yangını",
+      "sel",
+      "taze su",
+      "heyelan",
+      "heyelan",
+      "fugai",
+      "tnf",
+      "yangın çıkarma",
+      "fire",
+      "flood",
+      "landslide",
+    ],
+    sections: ["acil_saha_deprem"],
+  },
+  {
+    id: "acil_saha",
+    label: "Acil sahada gelişme",
+    patterns: [
+      "acil",
+      "can kaybı",
+      "can kaybi",
+      "yaralı",
+      "tahliye",
+      "itfaiye",
+      "jandarma",
+      "emniyet",
+      "afad",
+      "kaza",
+      "trafik kazası",
+      "trafik kazasi",
+      "kim yandi",
+      "yandı",
+    ],
+    sections: ["acil_saha_deprem"],
+  },
+  {
+    id: "su_elektrik_kesintisi",
+    label: "Su / elektrik kesintisi",
+    patterns: [
+      "su kesintisi",
+      "elektrik kesintisi",
+      "kesinti",
+      "şebeke",
+      "şebeke",
+      "trafo",
+      "transformator",
+      "basınç",
+      "basinc",
+      "su boru",
+      "hat bakım",
+      "hat bakimi",
+      "electricity outage",
+      "water outage",
+    ],
+    sections: ["vatandas_sesi", "kurum_protokol"],
+  },
+  {
+    id: "altyapi_kazi",
+    label: "Altyapı / kazı",
+    patterns: [
+      "kazı",
+      "kazi",
+      "altyapı",
+      "altyapi",
+      "inşaat",
+      "asfalt",
+      "yol kapanması",
+      "yol kapanmasi",
+      "kavşak",
+      "kaldırım",
+      "kaldirim",
+      "bağlantı",
+      "baglanti",
+      "temel",
+      "yapı işleri",
+      "yapi isleri",
+      "road works",
+      "construction",
+    ],
+    sections: ["vatandas_sesi", "kurum_protokol"],
+  },
+  {
+    id: "ulasim_ucreti",
+    label: "Ulaşım / otobüs ücreti",
+    patterns: [
+      "otobüs",
+      "otobus",
+      "feribot",
+      "ulaşım",
+      "ulasim",
+      "metrobüs",
+      "dolmuş",
+      "ücret",
+      "ucret",
+      "bilet",
+      "sefer",
+      "güzergâh",
+      "guzergah",
+      "48-10",
+      "shuttle",
+      "fare",
+      "transport",
+      "bus fare",
+    ],
+    sections: ["vatandas_sesi"],
+  },
+  {
+    id: "personel_alimi",
+    label: "Personel alımı / kadro",
+    patterns: [
+      "personel alımı",
+      "personel alimi",
+      "alım",
+      "alim",
+      "kadro",
+      "iş alımı",
+      "is alimi",
+      "ilan",
+      "ilama",
+      "ön görüşme",
+      "on gorusme",
+      "recruitment",
+      "hiring",
+      "job opening",
+    ],
+    sections: ["ilan_duyuru_kultur"],
+  },
+  {
+    id: "ihale",
+    label: "İhale / teklif",
+    patterns: [
+      "ihale",
+      "ihale ilanı",
+      "ekip çalışma",
+      "ekip calisma",
+      "teklif",
+      "pedd",
+      "ihale doğrudan",
+      "direct award",
+    ],
+    sections: ["kurum_protokol"],
+  },
+  {
+    id: "atama_protokol",
+    label: "Atama / protokol / karar",
+    patterns: [
+      "atama",
+      "atanacak",
+      "göreve",
+      "goreve",
+      "protokol değişikliği",
+      "protokol degisikligi",
+      "kararname",
+      "vali",
+      "valisi",
+      "belediye başkanı",
+      "belediye basani",
+      "müdür",
+      "mudur",
+      "başkan",
+      "baskan",
+      "atandı",
+      "atandi",
+      "appointment",
+      "protocol change",
+    ],
+    sections: ["kurum_protokol"],
+  },
+  {
+    id: "dava_cevre",
+    label: "Dava / çevre",
+    patterns: [
+      "dava",
+      "dava açıldı",
+      "dava acildi",
+      "soruşturma",
+      "ceza",
+      "idari dava",
+      "çevre",
+      "cevre",
+      "kirlilik",
+      "atık",
+      "atik",
+      "bertaraf",
+      "orman",
+      "deniz kirliliği",
+      "deniz kirliligi",
+      "lawsuit",
+      "law suit",
+      "lawsuit",
+      "environmental",
+    ],
+    sections: ["kurum_protokol", "vatandas_sesi"],
+  },
+  {
+    id: "kultur_etkinlik",
+    label: "Kültür / festival / etkinlik",
+    patterns: [
+      "festival",
+      "turneba",
+      "konser",
+      "sergi",
+      "etkinlik",
+      "kültür",
+      "kultur",
+      "tatil",
+      "yayla",
+      "damıt",
+      "beach",
+      "culture",
+      "festival",
+      "concert",
+      "exhibition",
+    ],
+    sections: ["ilan_duyuru_kultur"],
+  },
+  {
+    id: "bakim_onarim",
+    label: "Bakım / onarım / planlı çalışma",
+    patterns: [
+      "bakım",
+      "bakim",
+      "onarım",
+      "onarim",
+      "planlı kesinti",
+      "planli kesinti",
+      "yenileme",
+      "taşınmaz",
+      "tasinmaz",
+      "tadilat",
+      "çalışma",
+      "calisma",
+      "maintenance",
+      "repair",
+      "works",
+    ],
+    sections: ["ilan_duyuru_kultur", "kurum_protokol"],
+  },
+]);
+
+/** Resmî kaynak alan adları / domenler. Bu liste haber kaynağı ile resmî duyuruyu ayırır. */
+export const OFFICIAL_SOURCE_PATTERNS = Object.freeze([
+  "gov.tr",
+  "gov.cn",
+  "bel.tr",
+  "bld.gov.tr",
+  "muski.gov.tr",
+  "muttas",
+  "adm",
+  "tmmob.org.tr",
+  "afad.gov.tr",
+  "ogm.gov.tr",
+  "dsi.gov.tr",
+  "mugla.gov.tr",
+  "iusm.edu.tr",
+  "maritim.gov.tr",
+  "env.gov.tr",
+]);
+
+const OFFICIAL_SOURCE_PATTERN_RE = new RegExp(
+  OFFICIAL_SOURCE_PATTERNS.map((p) => p.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|"),
+  "i"
+);
+
+export function isOfficialSource(source = "", url = "") {
+  const rawSource = normalizeMediaText(source);
+  const rawUrl = normalizeMediaText(url);
+  if (OFFICIAL_SOURCE_PATTERN_RE.test(String(url || ""))) return true;
+  if (/(valilik|belediye|büyükşehir|muski|muttas|adm|tmmob|afad|ogm|dsi|il emniyet|jandarma|universite|valilik)/i.test(rawSource)) {
+    return true;
+  }
+  if (/(valilik|belediye|muski|muttas|adm|tmmob|afad|ogm|dsi)/i.test(rawUrl)) return true;
+  return false;
+}
+
+/** Platform bazlı kanal tespiti. Forumlar "Şikâyet / Forum", sosyal ağlar "Sosyal Medya". */
+export function inferChannel({ platform = "", source = "", title = "", url = "" } = {}) {
+  const p = normalizeMediaText(platform);
+  const s = normalizeMediaText(source);
+  const t = normalizeMediaText(title);
+  const u = normalizeMediaText(url);
+
+  if (
+    /(forum|reddit|eksisozluk|hytt|soru-cevap|soru cevap|messageboard|board)/i.test(p) ||
+    /(forum|yorum|tartışma|tartisma|kullanıcı|kullanici|soru soran|soru sorma)/i.test(t)
+  ) {
+    return "Şikâyet / Forum";
+  }
+  if (/(twitter|x|instagram|facebook|threads|youtube|tiktok|telegram|whatsapp|snapchat)/i.test(p)) {
+    return "Sosyal Medya";
+  }
+  if (isOfficialSource(source, url)) return "Resmi Duyuru";
+  if (/(resmî|resmi|duyuru|ilân|ilan|ihale|açıktan|aciktan|karar|atama|protokol)/i.test(t)) {
+    return "Resmi Duyuru";
+  }
+  return "Haber";
+}
+
+const NEGATIVE_SENTIMENT_WORDS = [
+  "şikayet",
+  "sikayet",
+  "şikâyet",
+  "şikayetler",
+  "yakınma",
+  "yakinka",
+  "artık",
+  "artik",
+  "öfke",
+  "ofke",
+  "yetki",
+  "yetkisiz",
+  "ihtar",
+  "dava",
+  "soruşturma",
+  "sorusturma",
+  "fazla ücret",
+  "fazla ucret",
+  "artış",
+  "artis",
+  "arttı",
+  "artti",
+  "kusur",
+];
+
+const POSITIVE_SENTIMENT_WORDS = [
+  "olumlu",
+  "pozitif",
+  "başarılı",
+  "basarili",
+  "başarı",
+  "basari",
+  "gelişti",
+  "gelistti",
+  "doldu",
+  "hizmete girdi",
+  "destekledi",
+  "cozum",
+  "iyi",
+  "güzel",
+  "guzel",
+  "arttı",
+  "artti",
+  "increase",
+  "progress",
+  "opened",
+];
+
+const COMPLAINT_TEXT_RE =
+  /(şikayet|sikayet|şikâyet|yakınma|yakinka|artık|artik|öfke|ofke|yetki|yetkisiz|ihtar|dava|soruşturma|sorusturma|fazla ücret|fazla ucret|artış|artis|kusur|tazminat|shikayet|complaint|grievance)/i;
+
+const POSITIVE_TEXT_RE =
+  /(olumlu|pozitif|başarılı|basarili|başarı|basari|gelişti|gelistti|doldu|hizmete girdi|destekledi|cozum|iyi|guzel|increase|progress|opened)/i;
+
+export function normalizeSentiment(sentiment, score = null) {
+  if (typeof score === "number" && Number.isFinite(score)) {
+    if (score > 0.1) return "positive";
+    if (score < -0.1) return "negative";
+    return "neutral";
+  }
+  const raw = String(sentiment ?? "").trim().toLowerCase();
+  if (!raw) return "neutral";
+  if (/^(positive|olumlu|pozitif|good|up|1)$/.test(raw)) return "positive";
+  if (/^(negative|olumsuz|negatif|bad|down|-1)$/.test(raw)) return "negative";
+  if (/^(neutral|nötr|notr|bilgi|zero|0)$/.test(raw)) return "neutral";
+  const n = Number(raw.replace(",", "."));
+  if (Number.isFinite(n)) return normalizeSentiment(null, n);
+  return "neutral";
+}
+
+export function inferTone({ sentiment = null, score = null, title = "", summary = "", source = "" } = {}) {
+  const normalized = normalizeSentiment(sentiment, score);
+  if (normalized === "negative") return "Eleştiri / Şikâyet";
+  if (normalized === "positive") return "Olumlu";
+
+  const text = `${title} ${summary} ${source}`.trim();
+  if (COMPLAINT_TEXT_RE.test(text)) return "Eleştiri / Şikâyet";
+  if (POSITIVE_TEXT_RE.test(text)) return "Olumlu";
+  return "Bilgi";
+}
+
+export function classifyMediaItem(item = {}) {
+  const title = String(item.title || item.headline || "");
+  const summary = String(item.summary || item.description || item.body || item.content || "");
+  const source = String(item.source || item.author || item.sourceName || item.platform || "");
+  const text = `${title} ${summary} ${source}`;
+
+  const emergency = isEmergencyText(text);
+  const hiring = matchesAny(text, ["personel alımı", "personel alimi", "iş alımı", "is alimi", "kadro", "ilan", "ilama", "ön görüşme", "on gorusme", "recruitment", "hiring"]);
+  const culture = matchesAny(text, ["festival", "turneba", "konser", "sergi", "etkinlik", "kültür", "kultur", "tatil", "yayla", "damıt", "damit", "culture", "festival", "concert", "exhibition"]);
+  const maintenance = matchesAny(text, ["bakım", "bakim", "onarım", "onarim", "planlı kesinti", "planli kesinti", "yenileme", "taşınmaz", "tasinmaz", "tadilat", "maintenance", "repair"]);
+  const appointment = matchesAny(text, ["atama", "atanacak", "göreve", "goreve", "protokol değişikliği", "protokol degisikligi", "kararname", "vali", "valisi", "belediye başkanı", "belediye basani", "müdür", "mudur", "başkan", "baskan", "atandı", "atandi", "appointment", "protocol change"]);
+  const tender = matchesAny(text, ["ihale", "ekip çalışma", "ekip calisma", "teklif", "pedd", "direct award"]);
+  const complaint = COMPLAINT_TEXT_RE.test(text) || /(şikayet|sikayet|yakınma|yakinka|artık|artik|öfke|ofke|fazla ücret|fazla ucret|artış|artis|kusur)/i.test(text);
+  const transport = matchesAny(text, ["otobüs", "otobus", "feribot", "ulaşım", "ulasim", "metrobüs", "dolmuş", "ücret", "ucret", "bilet", "sefer", "güzergâh", "guzergah", "48-10", "shuttle", "fare", "transport", "bus fare"]);
+  const excavation = matchesAny(text, ["kazı", "kazi", "altyapı", "altyapi", "inşaat", "asfalt", "yol kapanması", "yol kapanmasi", "kavşak", "kaldırım", "kaldirim", "bağlantı", "baglanti", "temel", "road works", "construction"]);
+  const utility = matchesAny(text, ["su kesintisi", "elektrik kesintisi", "kesinti", "şebeke", "sebeke", "trafo", "transformator", "basınç", "basinc", "su boru", "hat bakım", "hat bakimi", "water outage", "electricity outage"]);
+  const environment = matchesAny(text, ["çevre", "cevre", "kirlilik", "atık", "atik", "bertaraf", "orman", "dava", "soruşturma", "lawsuit", "environmental"]);
+  const official = isOfficialSource(source, item.url || "") || /(resmî|resmi|duyuru|ilân|ilan|ihale|açıktan|aciktan|karar|atama|protokol)/i.test(text);
+
+  let section;
+  if (emergency) {
+    section = "acil_saha_deprem";
+  } else if (hiring) {
+    section = "ilan_duyuru_kultur";
+  } else if (culture) {
+    section = "ilan_duyuru_kultur";
+  } else if (tender || appointment) {
+    section = "kurum_protokol";
+  } else if (complaint || transport || excavation || utility || environment) {
+    section = "vatandas_sesi";
+  } else if (maintenance) {
+    section = "ilan_duyuru_kultur";
+  } else if (official) {
+    section = "kurum_protokol";
+  } else {
+    section = "kurum_protokol";
+  }
+
+  const channel = inferChannel({ platform: item.platform, source, title, url: item.url || "" });
+  const tone = inferTone({
+    sentiment: item.sentiment,
+    score: item.sentiment_score ?? item.score ?? item.sentimentScore,
+    title,
+    summary,
+    source,
+  });
+
+  return {
+    section,
+    channel,
+    tone,
+    emergency,
+    hiring,
+    culture,
+    maintenance,
+    appointment,
+    tender,
+    complaint,
+    transport,
+    excavation,
+    utility,
+    environment,
+    official,
+  };
+}
+
+/** Gelişme/afet anahtar sözlüğü. "Fırtına" da acil saha başlığı altında tutulur. */
+export function isEmergencyText(text = "") {
+  const compact = normalizeMediaText(text);
+  const emergencyPattern =
+    /\b(?:deprem|earthquake|tsunami|sel|flood|heyelan|landslide|fugai|tnf|yangin|fire|itfaiye|jandarma|emniyet|afad|acil|can kaybi|yarali|tahliye|trafik kazasi|kim yandi|firina|storm|typhoon)\b/;
+  const magnitudePattern = /\bM\s*\d(?:[.,]\d+)?\b/i;
+  return emergencyPattern.test(compact) || magnitudePattern.test(text);
+}
+
+export function matchesAny(text, patterns) {
+  const normalized = normalizeMediaText(text);
+  return patterns.some((pattern) => {
+    const p = normalizeMediaText(pattern);
+    if (!p) return false;
+    if (p.includes(" ")) return normalized.includes(p);
+    return new RegExp(`(^|\\s)${escapeRegExp(p)}(\\s|$)`).test(normalized);
+  });
+}
+
+export function escapeRegExp(value) {
+  return String(value).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+/** Türkçe-bilinçli metin normalizasyonu: küçük harf, Türkçe karakter düşümü, tek boşluk. */
+export function normalizeMediaText(raw) {
+  return String(raw ?? "")
+    .toLocaleLowerCase("tr-TR")
+    .replace(/ı/g, "i")
+    .replace(/ğ/g, "g")
+    .replace(/ü/g, "u")
+    .replace(/ş/g, "s")
+    .replace(/ö/g, "o")
+    .replace(/ç/g, "c")
+    .replace(/[^a-z0-9]+/g, " ")
+    .trim();
+}
+
+export function extractDistricts(text = "") {
+  const normalized = normalizeMediaText(text);
+  const found = new Set();
+  for (const district of DISTRICTS) {
+    const key = normalizeMediaText(district);
+    if (new RegExp(`(^|\\s)${escapeRegExp(key)}(\\s|$)`).test(normalized)) {
+      found.add(district);
+    }
+  }
+  // "Muğla" tek başına il geneli olarak Menteşe'ye yazılmaz; ayrı olarak tutulur.
+  if (/(^|\s)mugla(\s|$)/.test(normalized) && found.size === 0) found.add("Muğla (il geneli)");
+  return [...found];
+}
+
+export function extractInstitutions(text = "") {
+  const normalized = normalizeMediaText(text);
+  const found = new Set();
+  for (const institution of INSTITUTIONS) {
+    const aliases = [institution.label, ...(institution.aliases || [])];
+    if (aliases.some((alias) => {
+      const key = normalizeMediaText(alias);
+      if (!key) return false;
+      if (key.includes(" ")) return normalized.includes(key);
+      return new RegExp(`(^|\\s)${escapeRegExp(key)}(\\s|$)`).test(normalized);
+    })) {
+      found.add(institution.label);
+    }
+  }
+  return [...found];
+}
+
+export function extractEventRegions(text = "") {
+  const normalized = normalizeMediaText(text);
+  const found = new Set();
+  for (const [alias, region] of Object.entries(EVENT_REGION_ALIASES)) {
+    const key = normalizeMediaText(alias);
+    if (key.includes(" ")) {
+      if (normalized.includes(key)) found.add(region);
+    } else if (new RegExp(`(^|\\s)${escapeRegExp(key)}(\\s|$)`).test(normalized)) {
+      found.add(region);
+    }
+  }
+  return [...found];
+}
+
+export function extractMagnitudes(text = "") {
+  const raw = String(text || "");
+  if (!raw) return [];
+  const normalized = raw.toLocaleLowerCase("tr-TR");
+  const isQuakeContext = /(deprem|earthquake|tsunami|sarsıntı|sarsinti|\bm\s*\d|\bmag\b|magnitude)/i.test(normalized);
+  if (!isQuakeContext) return [];
+
+  const magnitudes = new Set();
+  const add = (value) => {
+    const n = Number(String(value).replace(",", "."));
+    if (Number.isFinite(n) && n >= 1 && n <= 9.9) magnitudes.add(Math.round(n * 10) / 10);
+  };
+
+  // M 4.2 / mag 4,2 / magnitude 4.2
+  const prefixed = raw.match(/(?:m|mag|magnitude)\s*(\d+[.,]\d+)/gi);
+  prefixed?.forEach((match) => {
+    const value = match.match(/(\d+[.,]\d+)/i);
+    if (value) add(value[1]);
+  });
+
+  // "4,2–4,6 büyüklüğünde" veya "4.2-4.6"
+  const ranges = raw.match(/(\d+[.,]\d+)\s*(?:[-–—])\s*(\d+[.,]\d+)/g);
+  ranges?.forEach((range) => {
+    const parts = range.match(/\d+[.,]\d+/g) || [];
+    parts.forEach(add);
+  });
+
+  // Tek büyüklük ifadesi: "4,2 büyüklüğünde", "M4.2" (yukarıdaki ile eşleşir)
+  const plain = raw.match(/(\d+[.,]\d+)\s*(?:büyüklüğünde|büyüklük|magnitude|shaking|sarsıntısı|sarsintisi)/gi);
+  plain?.forEach((match) => {
+    const value = match.match(/\d+[.,]\d+/);
+    if (value) add(value[0]);
+  });
+
+  // Bağlam varsa tek basamaklı M5 / 5 büyüklüğünde
+  if (magnitudes.size === 0) {
+    const mInteger = raw.match(/\bM\s*([3-9])(?!\d)/i);
+    if (mInteger) add(mInteger[1]);
+    const plainInteger = raw.match(
+      /(?:^|\s)([3-9])(?:\s*büyüklüğünde|\s*büyüklük|\s*magnitude|\s*shaking)/i
+    );
+    if (plainInteger) add(plainInteger[1]);
+  }
+
+  return [...magnitudes].sort((a, b) => a - b);
+}
+
+/** Türksel ondalık biçimi: 4.2 -> "4,2". */
+export function formatTurkishDecimal(value) {
+  const n = Number(value);
+  if (!Number.isFinite(n)) return String(value ?? "");
+  return n.toFixed(1).replace(".", ",");
+}
+
+/** Birden fazla büyüklük varsa min–max aralığını Türkçe biçimde döndürür. */
+export function formatMagnitudeRange(magnitudes = []) {
+  const values = [...new Set(magnitudes.map(Number).filter((n) => Number.isFinite(n)))].sort(
+    (a, b) => a - b
+  );
+  if (values.length === 0) return "";
+  if (values.length === 1) return formatTurkishDecimal(values[0]);
+  return `${formatTurkishDecimal(values[0])}–${formatTurkishDecimal(values[values.length - 1])}`;
+}
+
+/** İlk/temiz coğrafyayı seçer; Datça–Astypalaya birlikte geçerse birleşik kullanır. */
+export function pickQuakePlace(districts = [], eventRegions = []) {
+  const normalizedDistricts = (Array.isArray(districts) ? districts : []).map(String);
+  const hasAstypalaya = normalizedDistricts.some((d) =>
+    /(astypalaya|astypalaia|astypara)/i.test(d)
+  );
+  const hasDatca = normalizedDistricts.some((d) => /(datça|datca)/i.test(d));
+  if (hasDatca && hasAstypalaya) return "Datça/Astypalaya";
+  if (hasDatca) return "Datça";
+  const specific = normalizedDistricts.filter(
+    (d) => d && d !== "Muğla (il geneli)" && !/^mugla/i.test(d)
+  );
+  if (specific.length > 0) return specific[0];
+  if (eventRegions.includes("datça-astypalaya")) return "Datça/Astypalaya";
+  return "Muğla";
+}
+
+/**
+ * Kümelenmiş olay için başlık üretir. Deprem kümelerinde büyüklük aralığı ve
+ * kaynak sayısı zorunlu olarak başlığa yazılır: ör. "Datça açıklarında
+ * 4,2–4,6 büyüklüğünde deprem (3 kaynak)".
+ */
+export function buildClusterTitle(cluster = {}) {
+  const sources = Array.isArray(cluster.sources) ? cluster.sources : [];
+  const sourceCount = Math.max(
+    1,
+    sources.length || cluster.sourceCount || 1
+  );
+  const magnitudes = cluster.magnitudes || [];
+  const isQuake = cluster.emergency === true || /(deprem|earthquake|tsunami)/i.test(
+    `${cluster.title} ${cluster.summary || ""}`
+  );
+
+  if (isQuake && magnitudes.length > 0) {
+    const place = pickQuakePlace(cluster.districts || [], cluster.eventRegions || []);
+    const mag = formatMagnitudeRange(magnitudes);
+    const suffix = sourceCount > 1 ? ` (${sourceCount} kaynak)` : "";
+    return `${place} açıklarında ${mag} büyüklüğünde deprem${suffix}`;
+  }
+
+  const titles = sources
+    .map((s) => String(s.title || "").trim())
+    .filter(Boolean);
+  const base =
+    titles.sort((a, b) => b.length - a.length)[0] ||
+    String(cluster.title || "").trim() ||
+    "Doğrulanmış gelişme";
+  const suffix = sourceCount > 1 ? ` (${sourceCount} kaynak)` : "";
+  return `${base}${suffix}`;
+}
+
+export const MEDIA_WATCHLIST = Object.freeze({
+  districts: DISTRICTS,
+  districtAliases: DISTRICT_ALIASES,
+  eventRegionAliases: EVENT_REGION_ALIASES,
+  institutions: INSTITUTIONS,
+  publicProtocolRoles: PUBLIC_PROTOCOL_ROLES,
+  verifiedProtocolOfficials: VERIFIED_PROTOCOL_OFFICIALS,
+  topics: HIGH_SIGNAL_TOPICS,
+  channels: MEDIA_CHANNELS,
+  tones: MEDIA_TONES,
+  officialSourcePatterns: OFFICIAL_SOURCE_PATTERNS,
+});

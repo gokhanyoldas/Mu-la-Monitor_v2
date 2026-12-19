@@ -9,6 +9,8 @@
  */
 
 import { SUMMARY_VISIBLE_ALERT_LIMIT } from "./agent-config.mjs";
+import { buildMediaDigest, renderMediaDigestTelegramHtml } from "./mediaDigestEngine.mjs";
+import { isEmergencyText } from "./mediaWatchlist.mjs";
 
 /** Telegram bülten deduplikasyon anahtarı (live_data_cache.data_type). */
 export const TELEGRAM_DIGEST_CACHE_KEY = "telegram_digest_last_sent";
@@ -145,8 +147,35 @@ export function buildAgentTelegramDigestHtml({
   protocolMembers = [],
   protocolChanges = [],
   aiSummaries = [],
+  socialPosts = [],
+  mediaItems = [],
+  mediaMode = false,
   siteUrl,
 } = {}) {
+  const socialPostsList = Array.isArray(socialPosts) ? socialPosts : [];
+  const mediaItemsList = Array.isArray(mediaItems) ? mediaItems : [];
+  const hasEmergencyAlert = (Array.isArray(alerts) ? alerts : []).some((alert) =>
+    isEmergencyText(`${alert?.title || ""} ${alert?.body || ""} ${alert?.description || ""}`)
+  );
+  const useMediaDigest =
+    mediaMode === true ||
+    socialPostsList.length > 0 ||
+    mediaItemsList.length > 0 ||
+    hasEmergencyAlert;
+
+  if (useMediaDigest) {
+    const digest = buildMediaDigest({
+      socialPosts: socialPostsList,
+      mediaItems: mediaItemsList,
+      monitorData,
+      alerts,
+      protocolChanges,
+      now,
+      siteUrl,
+    });
+    return renderMediaDigestTelegramHtml(digest, { now, siteUrl });
+  }
+
   return buildDailyDigestHtml({
     now,
     monitorData,
@@ -229,6 +258,9 @@ export function buildAgentNewsletterEmailHtml({
   protocolMembers = [],
   protocolChanges = [],
   aiSummaries = [],
+  socialPosts = [],
+  mediaItems = [],
+  mediaMode = false,
   subscriberDistricts = [],
   unsubscribeToken = "",
   siteUrl,
@@ -240,6 +272,9 @@ export function buildAgentNewsletterEmailHtml({
     protocolMembers,
     protocolChanges,
     aiSummaries,
+    socialPosts,
+    mediaItems,
+    mediaMode,
     subscriberDistricts,
     unsubscribeToken,
     siteUrl,
