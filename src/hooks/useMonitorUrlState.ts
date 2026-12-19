@@ -32,9 +32,15 @@ export function parseTabFromParams(params: URLSearchParams): {
   }
 
   if ((VALID_DASHBOARD_TABS as readonly string[]).includes(rawTab)) {
+    if (rawTab === "diyagram" && rawView === "network") {
+      return { tab: "diyagram", hubView: "protocol_network" };
+    }
+    if (rawTab === "diyagram" && rawView === "civic") {
+      return { tab: "diyagram", hubView: "civic_live" };
+    }
     return {
       tab: rawTab as DashboardTab,
-      hubView: rawTab === "diyagram" && rawView === "network" ? "protocol_network" : "verification",
+      hubView: "verification",
     };
   }
 

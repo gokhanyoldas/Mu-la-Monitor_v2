@@ -7,7 +7,8 @@ import React, { useState, useEffect, useMemo } from "react";
 import { InvestigationGraph } from "@/components/investigation/InvestigationGraph";
 import { InterrogationRoomConsole } from "@/components/investigation/InterrogationRoomConsole";
 import { MuglaNetworkDiagram } from "@/components/dashboard/MuglaNetworkDiagram";
-import { Radio, Network, FileSearch } from "lucide-react";
+import { LiveCivicGraph } from "@/components/investigation/LiveCivicGraph";
+import { Radio, Network, FileSearch, Share2 } from "lucide-react";
 import { useUnifiedIntelligence } from "@/contexts/UnifiedIntelligenceContext";
 import { useTranslation } from "@/hooks/useTranslation";
 import { PanelHelpTooltip } from "@/components/dashboard/PanelHelpTooltip";
@@ -24,7 +25,7 @@ import {
   type LiveAlertRecord,
 } from "@/services/liveDiagramBuilder";
 
-export type InvestigationHubView = "verification" | "protocol_network";
+export type InvestigationHubView = "verification" | "protocol_network" | "civic_live";
 
 export const InvestigationHub: React.FC<{ initialView?: InvestigationHubView }> = ({
   initialView = "verification",
@@ -37,8 +38,12 @@ export const InvestigationHub: React.FC<{ initialView?: InvestigationHubView }> 
   const socialFeed = useMonitorStore(selectSocialFeed);
   const storeProtocol = useMonitorStore(selectProtocolMembers);
 
-  const [viewMode, setViewMode] = useState<"investigation" | "topology">(
-    initialView === "protocol_network" ? "topology" : "investigation"
+  const [viewMode, setViewMode] = useState<"investigation" | "topology" | "civic">(
+    initialView === "protocol_network"
+      ? "topology"
+      : initialView === "civic_live"
+        ? "civic"
+        : "investigation"
   );
 
   const storeProtocolList = useMemo(
@@ -163,7 +168,7 @@ export const InvestigationHub: React.FC<{ initialView?: InvestigationHubView }> 
         </div>
 
         {/* Görünüm Modu Değiştirici */}
-        <div className="flex items-center gap-1.5 bg-[#121624] p-1 rounded-lg border border-slate-700/80 shrink-0 font-mono text-xs">
+        <div className="flex flex-wrap items-center gap-1.5 bg-[#121624] p-1 rounded-lg border border-slate-700/80 shrink-0 font-mono text-xs">
           <button
             type="button"
             onClick={() => setViewMode("investigation")}
@@ -190,6 +195,20 @@ export const InvestigationHub: React.FC<{ initialView?: InvestigationHubView }> 
           >
             <Network className="w-3.5 h-3.5" />
             <span>{t("13 İlçe Bağlantı Haritası")}</span>
+          </button>
+
+          <button
+            type="button"
+            data-testid="hub-toggle-civic"
+            onClick={() => setViewMode("civic")}
+            className={`px-3 py-1.5 rounded-md font-bold transition-all cursor-pointer flex items-center gap-1.5 ${
+              viewMode === "civic"
+                ? "bg-sky-600 text-white shadow-lg shadow-sky-900/40"
+                : "text-slate-400 hover:text-white"
+            }`}
+          >
+            <Share2 className="w-3.5 h-3.5" />
+            <span>{t("Canlı İlişki Ağı")}</span>
           </button>
         </div>
       </div>
@@ -258,6 +277,8 @@ export const InvestigationHub: React.FC<{ initialView?: InvestigationHubView }> 
             onSelectNode={setSelectedNodeId}
           />
         </div>
+      ) : viewMode === "civic" ? (
+        <LiveCivicGraph />
       ) : (
         <div className="space-y-4">
           <MuglaNetworkDiagram />
