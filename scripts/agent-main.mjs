@@ -35,6 +35,9 @@ import {
 
 import { buildSocialSharePack } from "./agent-format.mjs";
 
+import { MEDIA_WATCHLIST } from "./mediaWatchlist.mjs";
+import { runCivicEntityGraphSync } from "./entityGraphEngine.mjs";
+
 import {
   sendDailyTelegramDigestFromAgent,
   sendDailyNewsletterDigestFromAgent,
@@ -646,6 +649,40 @@ export async function runAutonomousAgent(options = {}) {
     }
   }
 
+  // 11b. Civic Knowledge Graph (Layer 2): protocol watchlist 1.-hop varlıkları +
+  // haber/sosyal metinlerde anılan 2.-hop varlıklar ve kanıt-backed ilişkiler.
+  // Tablolar henüz uygulanmamışsa veya yazım başarısız olursa yalnızca uyarı
+  // eklenir; normal PR #107 bülteni kesintisiz devam eder.
+  let civicGraphResult = {
+    ok: false,
+    fatal: false,
+    source: "watchlist",
+    fallbackUsed: true,
+    entityCount: 0,
+    discoveredEntityCount: 0,
+    relationCount: 0,
+    eligibleForAutoTrack: 0,
+    sync: null,
+    graph: null,
+    warning: "Civic entity graph adımı çalıştırılmadı.",
+  };
+  try {
+    civicGraphResult = await runCivicEntityGraphSync(supabase, recentSocialPosts, MEDIA_WATCHLIST, {
+      dryRun,
+    });
+    if (civicGraphResult.warning) {
+      recordWarning("Civic entity graph", new Error(civicGraphResult.warning));
+    }
+    console.log(
+      `[1. Ajan] Civic entity graph: kaynak=${civicGraphResult.source}, ` +
+        `varlık=${civicGraphResult.entityCount}, keşif=${civicGraphResult.discoveredEntityCount}, ` +
+        `ilgi=${civicGraphResult.relationCount}, otomatik iz=${civicGraphResult.eligibleForAutoTrack}` +
+        (civicGraphResult.sync?.skipped ? " (yazım atlandı)" : "")
+    );
+  } catch (err) {
+    recordWarning("Civic entity graph", err);
+  }
+
   // 12. Telegram günlük Muğla özeti (TELEGRAM_BOT_TOKEN & TELEGRAM_CHAT_ID tanımlıysa ve bugün gönderilmediyse)
   const telegramDigest = await sendDailyTelegramDigestFromAgent({
     supabase,
@@ -732,5 +769,16 @@ export async function runAutonomousAgent(options = {}) {
     telegramDigest,
     newsletterDigest,
     socialSharePack,
+    civicGraph: civicGraphResult.graph,
+    civicGraphSummary: {
+      source: civicGraphResult.source,
+      fallbackUsed: civicGraphResult.fallbackUsed,
+      entityCount: civicGraphResult.entityCount,
+      discoveredEntityCount: civicGraphResult.discoveredEntityCount,
+      relationCount: civicGraphResult.relationCount,
+      eligibleForAutoTrack: civicGraphResult.eligibleForAutoTrack,
+      ok: civicGraphResult.ok,
+      warning: civicGraphResult.warning,
+    },
   };
 }

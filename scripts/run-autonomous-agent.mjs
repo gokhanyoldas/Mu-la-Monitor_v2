@@ -166,6 +166,30 @@ export {
 export { runAutonomousAgent } from "./agent-main.mjs";
 
 // ──────────────────────────────────────────────────────────────────────────────
+// entity-graph-engine — Layer 2 Civic Knowledge Graph (protocol watchlist +
+// 2.-hop co-mention discovery, evidence-backed relations, non-fatal sync)
+// ──────────────────────────────────────────────────────────────────────────────
+
+export {
+  hydrateProtocolWatchlist,
+  buildProtocolEntities,
+  deriveInstitutionFromTitle,
+  normalizeWatchlist,
+  extractEntitiesAndRelations,
+  buildCivicEntityGraph,
+  classifyRelation,
+  detectTone,
+  syncCivicEntityGraph,
+  runCivicEntityGraphSync,
+  isGraphNoiseItem,
+  CIVIC_ENTITY_TYPES,
+  CIVIC_RELATION_TYPES,
+  CIVIC_TONES,
+  CIVIC_SOURCE_ORIGINS,
+  CIVIC_STATUSES,
+} from "./entityGraphEngine.mjs";
+
+// ──────────────────────────────────────────────────────────────────────────────
 // Doğrudan CLI olarak çalıştırıldığında başlat (Vitest importlarında çalışmaz)
 // ──────────────────────────────────────────────────────────────────────────────
 
