@@ -164,16 +164,22 @@ export function buildAgentTelegramDigestHtml({
     hasEmergencyAlert;
 
   if (useMediaDigest) {
-    const digest = buildMediaDigest({
-      socialPosts: socialPostsList,
-      mediaItems: mediaItemsList,
-      monitorData,
-      alerts,
-      protocolChanges,
-      now,
-      siteUrl,
-    });
-    return renderMediaDigestTelegramHtml(digest, { now, siteUrl });
+    try {
+      const digest = buildMediaDigest({
+        socialPosts: socialPostsList,
+        mediaItems: mediaItemsList,
+        monitorData,
+        alerts,
+        protocolChanges,
+        now,
+        siteUrl,
+      });
+      if ((digest?.items?.length || 0) > 0) return renderMediaDigestTelegramHtml(digest, { now, siteUrl });
+      // Yalnızca kirli kayıt varsa legacy'e dönme; temiz/boş medya bülteni ver.
+    } catch (error) {
+      // Kirli kayıt teslimatı durdurmasın: legacy akışa düşülür.
+      console.warn("[Telegram] Medya bülteni oluşturulamadı, legacy akışa düşülüyor");
+    }
   }
 
   return buildDailyDigestHtml({

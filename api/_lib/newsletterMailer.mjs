@@ -404,8 +404,10 @@ export function buildNewsletterEmailContent({
   const socialPostsList = Array.isArray(socialPosts) ? socialPosts : [];
   const mediaItemsList = Array.isArray(mediaItems) ? mediaItems : [];
   const useMediaDigest = mediaMode === true || socialPostsList.length > 0 || mediaItemsList.length > 0;
-  const mediaDigest = useMediaDigest
-    ? buildMediaDigest({
+  let mediaDigest = null;
+  if (useMediaDigest) {
+    try {
+      mediaDigest = buildMediaDigest({
         socialPosts: socialPostsList,
         mediaItems: mediaItemsList,
         monitorData: freshMonitorData,
@@ -413,8 +415,13 @@ export function buildNewsletterEmailContent({
         protocolChanges,
         now,
         siteUrl: safeSiteUrl,
-      })
-    : null;
+      });
+    } catch (error) {
+      // Kirli/bozuk girdi bülteni durdurmasın: legacy akışa düşülür.
+      console.warn("[Bülten] Medya bülteni oluşturulamadı, legacy akışa düşülüyor");
+      mediaDigest = null;
+    }
+  }
 
   const scopeLabel = hasSelectedDistricts
     ? `Öncelikli İlçeler: ${selectedDistricts.join(" · ")}`

@@ -2522,19 +2522,24 @@ export function buildDailyDigestHtml({
   const useMediaDigest =
     mediaMode === true || socialPostsList.length > 0 || mediaItemsList.length > 0;
   if (useMediaDigest) {
-    const mediaDigest = buildMediaDigest({
-      socialPosts: socialPostsList,
-      mediaItems: mediaItemsList,
-      monitorData: freshMonitorData,
-      alerts: freshAlerts,
-      protocolChanges,
-      now: resolvedNow,
-      siteUrl: safeSiteUrl,
-    });
-    return renderMediaDigestTelegramHtml(mediaDigest, {
-      now: resolvedNow,
-      siteUrl: safeSiteUrl,
-    });
+    try {
+      const mediaDigest = buildMediaDigest({
+        socialPosts: socialPostsList,
+        mediaItems: mediaItemsList,
+        monitorData: freshMonitorData,
+        alerts: freshAlerts,
+        protocolChanges,
+        now: resolvedNow,
+        siteUrl: safeSiteUrl,
+      });
+      return renderMediaDigestTelegramHtml(mediaDigest, {
+        now: resolvedNow,
+        siteUrl: safeSiteUrl,
+      });
+    } catch (error) {
+      // Bozuk girdi bülteni durdurmasın: legacy akışa düşülür.
+      console.warn("[Telegram] Medya bülteni oluşturulamadı, legacy akışa düşülüyor");
+    }
   }
 
   const lines = [
