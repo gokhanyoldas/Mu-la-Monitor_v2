@@ -147,8 +147,9 @@ describe("AuthPage satır içi geri bildirim", () => {
 
     const status = await screen.findByRole("status");
     expect(status).toHaveTextContent(
-      "Kayıt oluşturuldu! E-posta adresine gelen doğrulama bağlantısına tıkla."
+      "Doğrulama bağlantısı gönderildi. Bu e-postayla zaten bir hesabın varsa Giriş Yap sekmesini kullan."
     );
+    expect(status).not.toHaveTextContent("Kayıt oluşturuldu");
     expect(onAuthenticated).not.toHaveBeenCalled();
     expect(mocks.signUp).toHaveBeenCalledWith(
       expect.objectContaining({

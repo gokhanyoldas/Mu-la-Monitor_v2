@@ -26,6 +26,7 @@ import { DataQualityDashboard } from "@/components/DataQualityDashboard";
 import { RealtimeAlertBanner } from "@/components/RealtimeAlertBanner";
 import { AuthProvider, useAuth } from "@/hooks/useAuth";
 import { AuthPage } from "@/components/auth/AuthPage";
+import { ResetPasswordPage } from "@/components/auth/ResetPasswordPage";
 import { I18nProvider } from "@/hooks/useTranslation";
 import { AccessibilityProvider } from "@/contexts/AccessibilityContext";
 import { UnifiedIntelligenceProvider } from "@/contexts/UnifiedIntelligenceContext";
@@ -123,6 +124,11 @@ function AppContent() {
 
   if (isLoading) {
     return <PageLoader />;
+  }
+
+  // Şifre sıfırlama sayfası oturum/rol durumundan bağımsız olarak kendi session kontrolünü yapar.
+  if (location.pathname === "/reset-password") {
+    return <ResetPasswordPage />;
   }
 
   const showAuth = showAuthPage || !hasDashboardAccess || location.pathname === "/auth";
