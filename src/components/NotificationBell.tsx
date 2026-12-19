@@ -76,7 +76,7 @@ export const NotificationBell = () => {
   const selectedCount = Object.values(preferences).filter(Boolean).length;
 
   return (
-    <div className="relative" ref={ref}>
+    <div className="relative" data-testid="notification-bell" ref={ref}>
       <button
         type="button"
         onClick={() => setOpen((v) => !v)}
