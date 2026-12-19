@@ -29,6 +29,12 @@ import { InvestigationHub } from "@/components/investigation/InvestigationHub";
 const EconomyOverviewPanel = React.lazy(
   () => import("../components/dashboard/sections/EconomySection").then((m) => ({ default: m.EconomyOverviewPanel }))
 );
+const MetricFreshnessPanel = React.lazy(
+  () =>
+    import("../components/dashboard/sections/MetricFreshnessPanel").then(
+      (m) => ({ default: m.MetricFreshnessPanel }),
+    ),
+);
 import {
   useDamIntelligence,
   useTourismIntelligence,
@@ -56,7 +62,7 @@ export type ColumnLayout = {
 };
 
 export const DEFAULT_COLUMNS: ColumnLayout = {
-  col1: ["traffic_summary"],
+  col1: ["traffic_summary", "metric_freshness"],
   col2: ["economy"],
   col3: ["tourism_general"],
 };
@@ -86,6 +92,15 @@ const PANEL_REGISTRY: Record<string, { title: string; category: string; componen
     component: (
       <Suspense fallback={<div className="h-32 animate-pulse bg-muted/40 rounded-lg" />}>
         <TourismMovementPanel />
+      </Suspense>
+    ),
+  },
+  metric_freshness: {
+    title: "Metrik Tazeliği",
+    category: "system",
+    component: (
+      <Suspense fallback={<div className="h-32 animate-pulse bg-muted/40 rounded-lg" />}>
+        <MetricFreshnessPanel collapsible defaultOpen />
       </Suspense>
     ),
   },
