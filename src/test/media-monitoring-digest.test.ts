@@ -21,7 +21,11 @@ import {
   extractQuakeCoordinates,
   cleanMediaText,
   isForeignOrOutOfRangeQuake,
+  hasMuglaSouthAegeanQuakePlace,
   isInternalCollectorSource,
+  isNonGeographicDeepLevelNoise,
+  isRedundantSummary,
+  isUnrelatedMemeOrTechNoise,
 } from "../../scripts/mediaWatchlist.mjs";
 import {
   fetchOpenSourceRssFallback,
@@ -264,16 +268,24 @@ describe("Medya izleme: 4-bölümlük e-posta (HTML + plain text) ve Telegram", 
       expect(text).toContain(title);
     }
 
-    // 3 kaynaklı deprem kartında üç link de HTML ve Telegram'da bulunur.
+    // 3 kaynaklı deprem kartında e-posta/düz metin tüm linkleri taşır;
+    // Telegram kompakt kuralı gereği tek temsilci linki + "3 kaynak" gösterir.
     for (const url of [
       "https://example.com/afad-datca-42",
       "https://example.com/usgs-datca-43",
       "https://example.com/local-astypalaya-44",
     ]) {
       expect(email.html).toContain(url);
-      expect(telegram).toContain(url);
       expect(text).toContain(url);
     }
+    expect(telegram).toContain("3 kaynak");
+    expect(
+      [
+        "https://example.com/afad-datca-42",
+        "https://example.com/usgs-datca-43",
+        "https://example.com/local-astypalaya-44",
+      ].filter((url) => telegram.includes(url))
+    ).toHaveLength(1);
 
     // Kanal/ton etiketleri vatandaşın okuyabileceği biçimde yer alır.
     expect(email.text).toContain("Kanal: Sosyal Medya");
@@ -302,7 +314,8 @@ describe("Medya izleme: 4-bölümlük e-posta (HTML + plain text) ve Telegram", 
 
     expect(html).toContain("Acil Saha &amp; Deprem");
     expect(html).toContain("Datça açıklarında 4,2–4,4 büyüklüğünde deprem (3 kaynak)");
-    expect((html.match(/example\.com/g) || []).length).toBeGreaterThanOrEqual(3);
+    expect(html).toContain("3 kaynak");
+    expect((html.match(/https:\/\/example\.com\//g) || []).length).toBe(1);
   });
 });
 
@@ -671,7 +684,7 @@ describe("Canlı veri sanitization — PR #105 e-posta ekran görüntüsü", () 
     warnSpy.mockRestore();
   });
 
-  it("koordinat yoksa 'Muğla açıklarında' uydurulmaz", () => {
+  it("koordinat yoksa Muğla/Güney Ege yer adı olmayan deprem elenir; Datça korunur", () => {
     const digest = buildMediaDigest({
       items: [
         {
@@ -682,11 +695,19 @@ describe("Canlı veri sanitization — PR #105 e-posta ekran görüntüsü", () 
           platform: "rss_fallback",
           published_at: "2026-12-19T09:00:00Z",
         },
+        {
+          title: "Datça açıklarında 4,0 büyüklüğünde deprem",
+          summary: "Sarsıntı.",
+          url: "https://example.com/datca-40",
+          source: "AFAD",
+          platform: "rss_fallback",
+          published_at: "2026-12-19T09:01:00Z",
+        },
       ],
       now: NOW,
     });
     expect(digest.items).toHaveLength(1);
-    expect(digest.items[0].title).toContain("4,0 büyüklüğünde deprem");
+    expect(digest.items[0].title).toContain("Datça");
     expect(digest.items[0].title).not.toContain("Muğla açıklarında");
   });
 
@@ -736,5 +757,221 @@ describe("Canlı veri sanitization — PR #105 e-posta ekran görüntüsü", () 
     expect(email.text).toContain("Datça açıklarında 4,2 büyüklüğünde deprem");
     expect(email.text).toContain("Ula 48-10 otobüs ücreti");
     expect(email.text).toContain("Muğla'da LİDEA Girişim Programı");
+  });
+});
+
+describe("16:54 canlı veri kalitesi — strict coğrafya, aynı gün birleştirme, gürültü ve ton", () => {
+  const SITE = "https://muglamonitor.example.com";
+  const item = (overrides = {}) => ({
+    title: "",
+    summary: "",
+    url: "https://example.com/item",
+    source: "Yerel Basın",
+    platform: "web_grounding",
+    published_at: "2026-12-19T16:54:00Z",
+    ...overrides,
+  });
+
+  it("Location:...degS/degE koordinatları ayrıştırılır ve Kimbe/Papua New Guinea depremi elenir", () => {
+    expect(extractQuakeCoordinates("Location:6.1818degS;151.540degE")).toEqual({ lat: -6.1818, lon: 151.54 });
+    const kimbe = item({
+      title: "M 4.5 - 170 km ESE of Kimbe, Papua New Guinea Location:6.1818degS;151.540degE",
+      summary: "USGS earthquake report.",
+      source: "USGS",
+      platform: "rss_fallback",
+    });
+    const datça = item({
+      title: "Datça açıklarında 4,2 büyüklüğünde deprem",
+      summary: "Sarsıntı kıyı bölgesinde hissedildi.",
+      url: "https://example.com/datca-keep",
+      source: "AFAD",
+    });
+    const digest = buildMediaDigest({ items: [kimbe, datça], now: NOW });
+    expect(digest.items.some((entry) => /Kimbe|Papua/.test(entry.title))).toBe(false);
+    expect(digest.items).toHaveLength(1);
+    expect(digest.items[0].title).toContain("Datça");
+  });
+
+  it("bodrum katı/dip nokta anekdotu coğrafi olay sayılmadan elenir", () => {
+    const meme = item({
+      title: "2025'te dip noktaya ulaştığımı düşünüyordum, 2026'da dip noktanın altında bir bodrum katı daha olduğunu keşfettim.",
+      summary: "Bir tarih anekdotu.",
+      source: "Kullanici",
+      platform: "twitter",
+    });
+    const civic = item({
+      title: "Ula 48-10 otobüs ücreti",
+      summary: "Vatandaşlar fazla ücret ödediğini belirtiyor.",
+      source: "Twitter",
+      platform: "twitter",
+      sentiment: "negative",
+    });
+    const digest = buildMediaDigest({ items: [meme, civic], now: NOW });
+    expect(digest.items.some((entry) => /dip nokta|bodrum katı/i.test(entry.title))).toBe(false);
+    expect(digest.items).toHaveLength(1);
+    expect(digest.items[0].title).toContain("Ula 48-10");
+  });
+
+  it("Huawei/iPhone/Samsung spam'i Muğla kurumu/ilçe bağlamı yoksa elenir", () => {
+    const spam = [
+      item({ title: "Huawei Pura X Max 2 katlanma izini azaltabilir", summary: "Yeni telefon özelliği.", source: "Teknoloji Blogu" }),
+      item({ title: "iPhone 17 Pro Max fiyatı düşürüldü", summary: "Süpermarket fiyatı.", source: "Teknoloji Blogu" }),
+      item({ title: "Samsung Galaxy S25 tanıtımı", summary: "Teşhir duyurusu.", source: "Tech Magazine" }),
+    ];
+    const civic = item({
+      title: "Ula 48-10 otobüs ücreti",
+      summary: "Vatandaşlar fazla ücret ödediğini belirtiyor.",
+      source: "Twitter",
+      platform: "twitter",
+      sentiment: "negative",
+    });
+    const digest = buildMediaDigest({ items: [...spam, civic], now: NOW });
+    expect(digest.items.some((entry) => /Huawei|iPhone|Samsung/.test(entry.title))).toBe(false);
+    expect(digest.items).toHaveLength(1);
+
+    const institutional = item({
+      title: "Muğla Büyükşehir Belediyesi Huawei Pura X için ekran koruyucu broşürü",
+      summary: "Belediye dijital hizmet broşürü.",
+      source: "Muğla Büyükşehir Belediyesi",
+    });
+    expect(isUnrelatedMemeOrTechNoise(`${institutional.title} ${institutional.summary}`)).toBe(false);
+    expect(buildMediaDigest({ items: [institutional], now: NOW }).items).toHaveLength(1);
+  });
+
+  it("iki Milli Gazete/Milliyet Datça 4,2 kartı aynı gün tek karta birleşir ve ton Bilgi'dir", () => {
+    const milliGazete = item({
+      title: "Datça açıklarında 4,2 büyüklüğünde deprem (6 kaynak)",
+      summary: "AFAD verisine göre sarsıntı kıyı bölgesinde hissedildi. 6 kaynak aynı olayı bildiriyor.",
+      url: "https://example.com/milli-gazete-datca-42",
+      source: "Milli Gazete",
+      published_at: "2026-12-19T16:50:00Z",
+    });
+    const milliyet = item({
+      title: "Datça açıklarında 4,2 büyüklüğünde deprem (6 kaynak)",
+      summary: "Deprem 6.1818 kuzey, 151.540 doğu kesiminde oldu. 6 kaynak.",
+      url: "https://example.com/milliyet-datca-42",
+      source: "Milliyet",
+      published_at: "2026-12-19T17:10:00Z",
+    });
+    const digest = buildMediaDigest({ items: [milliGazete, milliyet], now: NOW });
+    expect(digest.items).toHaveLength(1);
+    const quake = digest.items[0];
+    expect(quake.title).toBe("Datça açıklarında 4,2 büyüklüğünde deprem (2 kaynak)");
+    expect(quake.tone).toBe("Bilgi");
+    expect(quake.magnitudes).toEqual([4.2]);
+    expect(quake.sources.map((source) => source.source).sort()).toEqual(["Milli Gazete", "Milliyet"]);
+  });
+
+  it("Acil Saha tonu: ihmal/yetersiz/tepki/gecikme/skandal varsa Eleştiri, yoksa Bilgi", () => {
+    const criticized = classifyMediaItem({ title: "Depremde ihmal edildi", summary: "Yardım gecikti.", source: "AFAD" });
+    expect(criticized.section).toBe("acil_saha_deprem");
+    expect(criticized.tone).toBe("Eleştiri / Şikâyet");
+
+    const delayed = classifyMediaItem({ title: "Depremde gecikme yaşandı", summary: "Ekip geç ulaştı.", source: "AFAD" });
+    expect(delayed.tone).toBe("Eleştiri / Şikâyet");
+
+    const neutral = classifyMediaItem({ title: "Deprem sonrası soruşturma başladı", summary: "AFAD açıkladı.", source: "AFAD" });
+    expect(neutral.section).toBe("acil_saha_deprem");
+    expect(neutral.tone).toBe("Bilgi");
+  });
+
+  it("Kurum & Protokol yalnızca kurum/protokol konusuysa kullanılır; generic spor/teknik orada doldurulmaz", () => {
+    expect(classifyMediaItem({ title: "Muğla'da futbol maçı", summary: "Spor takvimi.", source: "Hub" }).section).not.toBe("kurum_protokol");
+    expect(classifyMediaItem({ title: "Samsung Galaxy S25 tanıtımı", summary: "Teşhir.", source: "Tech" }).section).not.toBe("kurum_protokol");
+    expect(isUnrelatedMemeOrTechNoise("Samsung Galaxy S25 tanıtımı")).toBe(true);
+    expect(isUnrelatedMemeOrTechNoise("Muğla Büyükşehir Belediyesi Huawei Pura X broşürü")).toBe(false);
+  });
+
+  it("bölüm cap'i e-posta 5 / Telegram 3 ile uygulanır; ...ve 80 daha üretilmez", () => {
+    const institutions = INSTITUTIONS.slice(0, 12).map((entry) => entry.label);
+    const topics = [
+      "ihalesi",
+      "ataması",
+      "protokol değişikliği",
+      "kararnamesi",
+      "davası",
+      "valiliği görevleri",
+      "müdür atanması",
+      "başkan seçimi",
+      "teklif değerlendirmesi",
+      "protokol imzası",
+      "kararname ilanı",
+      "müdür değişikliği",
+    ];
+    const kurumItems = institutions.map((label, index) =>
+      item({
+        title: `${label} ${topics[index]} ${index + 1}`,
+        summary: `${label} ${topics[index]} duyurusu.`,
+        source: label,
+        published_at: `2026-12-19T10:${String(index).padStart(2, "0")}:00Z`,
+      })
+    );
+    const digest = buildMediaDigest({ items: kurumItems, now: NOW });
+    expect(digest.counts.bySection.kurum_protokol).toBe(12);
+
+    const email = buildMediaMonitoringEmail({ items: kurumItems, now: NOW, siteUrl: SITE });
+    const telegram = buildMediaMonitoringTelegramHtml({ items: kurumItems, now: NOW, siteUrl: SITE });
+    expect(email.text).toContain("ve 7 daha");
+    expect(telegram).toContain("ve 9 daha");
+    expect(email.text).not.toContain("ihalesi 1");
+    expect(telegram).not.toContain("ihalesi 1");
+  });
+
+  it("başlık ile özeti birebir aynı olan kartta özet satırı tekrarlanmaz", () => {
+    const duplicate = item({
+      title: "Atık malzemeler Marmaris'te sanat eserine dönüştü",
+      summary: "Atık malzemeler Marmaris'te sanat eserine dönüştü",
+      source: "Yerel Basın",
+    });
+    expect(isRedundantSummary(duplicate.title, duplicate.summary, duplicate.source)).toBe(true);
+    const digest = buildMediaDigest({ items: [duplicate], now: NOW });
+    expect(digest.items).toHaveLength(1);
+
+    const email = buildMediaMonitoringEmail({ items: [duplicate], now: NOW, siteUrl: SITE });
+    const telegram = buildMediaMonitoringTelegramHtml({ items: [duplicate], now: NOW, siteUrl: SITE });
+    const occurrences = (text) => (text.match(/Atık malzemeler Marmaris'te sanat eserine dönüştü/g) || []).length;
+    expect(occurrences(email.text)).toBe(1);
+    expect(occurrences(telegram)).toBe(1);
+  });
+
+  it("aynı gün farklı Muğla ilçelerindeki 4,2 depremler aynı bölge anahtarıyla birleşir", () => {
+    const datça = item({
+      title: "Datça açıklarında 4,2 büyüklüğünde deprem",
+      summary: "Sarsıntı kıyı bölgesinde hissedildi.",
+      url: "https://example.com/datca-region-42",
+      source: "AFAD",
+      published_at: "2026-12-19T10:00:00Z",
+    });
+    const marmaris = item({
+      title: "Marmaris açıklarında 4,2 büyüklüğünde deprem",
+      summary: "Sarsıntı semiç bölgesinde hissedildi.",
+      url: "https://example.com/marmaris-region-42",
+      source: "Muğla Deprem İletişim",
+      published_at: "2026-12-19T18:00:00Z",
+    });
+    const digest = buildMediaDigest({ items: [datça, marmaris], now: NOW });
+    expect(digest.items).toHaveLength(1);
+    expect(digest.items[0].magnitudes).toEqual([4.2]);
+    expect(digest.items[0].sources).toHaveLength(2);
+  });
+
+  it("yayıncı adı iki kez geçen özet tekrar sayılır", () => {
+    const title = "Datça açıklarında 4,2 büyüklüğünde deprem";
+    const summary = "Milli Gazete Datça açıklarında 4,2 büyüklüğünde deprem Milli Gazete";
+    expect(isRedundantSummary(title, summary, "Milli Gazete")).toBe(true);
+  });
+
+  it("koordinatsız deprem yalnızca Muğla/Güney Ege yer adıyla kabul edilir", () => {
+    expect(hasMuglaSouthAegeanQuakePlace("Astypálaia açıklarında 4,1 deprem")).toBe(true);
+    expect(hasMuglaSouthAegeanQuakePlace("Kimbe, Papua New Guinea")).toBe(false);
+    const digest = buildMediaDigest({
+      items: [
+        item({ title: "M 4.0 deprem — Papua New Guinea", summary: "USGS kaydı.", source: "USGS", platform: "rss_fallback" }),
+        item({ title: "Astypálaia açıklarında 4,1 büyüklüğünde deprem", summary: "Sarsıntı hissedildi.", source: "AFAD" }),
+      ],
+      now: NOW,
+    });
+    expect(digest.items).toHaveLength(1);
+    expect(digest.items[0].title).toContain("Astypalaya");
   });
 });
