@@ -7,6 +7,25 @@ import type { Session } from "@supabase/supabase-js";
 
 type Feedback = { type: "error" | "success"; message: string } | null;
 
+const RECOVERY_GRACE_MS = 3000;
+
+/**
+ * Recovery link'lerin hash/query değerlerini tanıyarak, ilk getSession turu
+ * oturumu kurmadan önce geçersiz bağlantı ekranını göstermeyi engeller.
+ */
+const hasRecoveryLink = (): boolean => {
+  if (typeof window === "undefined") return false;
+  const hash = window.location.hash;
+  if (hash.includes("access_token=") || hash.includes("type=recovery") || hash.includes("code=")) {
+    return true;
+  }
+  try {
+    return new URLSearchParams(window.location.search).has("code");
+  } catch {
+    return false;
+  }
+};
+
 export const ResetPasswordPage = () => {
   const [session, setSession] = useState<Session | null | undefined>(undefined);
   const [password, setPassword] = useState("");
@@ -15,25 +34,76 @@ export const ResetPasswordPage = () => {
   const [feedback, setFeedback] = useState<Feedback>(null);
   const navigate = useNavigate();
   const redirectTimer = useRef<number | null>(null);
+  const sessionFromEventRef = useRef(false);
+  const graceTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
     let active = true;
+    const hasRecoveryLinkAtMount = hasRecoveryLink();
+
+    const clearGrace = () => {
+      if (graceTimerRef.current !== null) {
+        window.clearTimeout(graceTimerRef.current);
+        graceTimerRef.current = null;
+      }
+    };
+
+    const startRecoveryGrace = () => {
+      if (graceTimerRef.current !== null) return;
+      graceTimerRef.current = window.setTimeout(() => {
+        graceTimerRef.current = null;
+        if (active && !sessionFromEventRef.current) setSession(null);
+      }, RECOVERY_GRACE_MS);
+    };
+
     const applySession = (next: Session | null) => {
       if (active) setSession(next);
     };
 
     supabase.auth
       .getSession()
-      .then(({ data: { session } }) => applySession(session ?? null))
-      .catch(() => applySession(null));
+      .then(({ data: { session: initialSession } }) => {
+        if (!active) return;
+        // PASSWORD_RECOVERY olayı bir oturum kurduysa, sonra gelen boş
+        // getSession yanıtı onu ezmez.
+        if (sessionFromEventRef.current) return;
+        if (initialSession) {
+          clearGrace();
+          applySession(initialSession);
+          return;
+        }
+        if (hasRecoveryLinkAtMount) {
+          // Kod/hash değişimi henüz tamamlanmamış olabilir; formu kaydırmaz,
+          // PASSWORD_RECOVERY olayı geleneğinde oturumu uygular.
+          startRecoveryGrace();
+        } else {
+          applySession(null);
+        }
+      })
+      .catch(() => {
+        if (!active || sessionFromEventRef.current) return;
+        if (hasRecoveryLinkAtMount) startRecoveryGrace();
+        else applySession(null);
+      });
 
-    // Recovery link (hashed token) ilk getSession'tan sonra oturum açabilir.
-    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, nextSession) => {
-      if (nextSession) applySession(nextSession);
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((event, nextSession) => {
+      if (!active) return;
+      if (nextSession) {
+        sessionFromEventRef.current = true;
+        clearGrace();
+        applySession(nextSession);
+        return;
+      }
+      if (event === "SIGNED_OUT") {
+        sessionFromEventRef.current = false;
+        clearGrace();
+        applySession(null);
+      }
     });
 
     return () => {
       active = false;
+      clearGrace();
       subscription.unsubscribe();
       if (redirectTimer.current !== null) window.clearTimeout(redirectTimer.current);
     };
@@ -73,7 +143,7 @@ export const ResetPasswordPage = () => {
 
       setFeedback({
         type: "success",
-        message: "Şifreniz güncellendi. Yeni şifrenizle giriş yapabilirsiniz.",
+        message: "Şifren güncellendi. Artık yeni şifrenle giriş yapabilirsin.",
       });
       redirectTimer.current = window.setTimeout(() => {
         navigate("/auth", { replace: true });

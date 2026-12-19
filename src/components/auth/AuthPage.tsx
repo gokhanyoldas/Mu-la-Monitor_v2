@@ -4,6 +4,7 @@ import {
   AUTH_CONFIG_FALLBACK_MESSAGE,
   formatAuthErrorMessage,
   getSafeEmailRedirectOrigin,
+  isValidEmailAddress,
 } from "@/lib/supabase-auth-utils";
 import { Lock, Mail, Eye, EyeOff, Loader2 } from "lucide-react";
 import type { Session } from "@supabase/supabase-js";
@@ -53,6 +54,10 @@ export const AuthPage = ({ onAuth, onAuthenticated }: AuthPageProps) => {
       setFeedback({ type: "error", message: "Lütfen e-posta adresinizi girin." });
       return;
     }
+    if (!isValidEmailAddress(normalizedEmail)) {
+      setFeedback({ type: "error", message: "Geçerli bir e-posta adresi girin." });
+      return;
+    }
 
     setResetLoading(true);
     setFeedback(null);
@@ -68,8 +73,9 @@ export const AuthPage = ({ onAuth, onAuthenticated }: AuthPageProps) => {
 
       // Supabase e-posta varlığını yanıtta açığa vurmamalıdır; nötr durum mesajı gösterilir.
       setFeedback({
-        type: "info",
-        message: "Eğer bu e-posta kayıtlıysa şifre sıfırlama bağlantısı gönderildi.",
+        type: "success",
+        message:
+          "E-posta adresin kayıtlıysa şifre sıfırlama bağlantısı gönderildi. Gelen kutunu ve istenmeyen (spam) klasörünü kontrol et.",
       });
     } catch (err: unknown) {
       setFeedback({ type: "error", message: formatAuthErrorMessage(err) });
@@ -270,8 +276,8 @@ export const AuthPage = ({ onAuth, onAuthenticated }: AuthPageProps) => {
 
             <button
               type="submit"
-              disabled={loading}
-              aria-busy={loading}
+              disabled={loading || resetLoading}
+              aria-busy={loading || resetLoading}
               className="w-full text-[11px] font-mono font-bold py-2.5 rounded-lg bg-primary text-primary-foreground hover:bg-primary/90 transition-colors disabled:opacity-50 flex items-center justify-center gap-2"
             >
               {loading && <Loader2 size={12} className="animate-spin" />}
