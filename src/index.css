@@ -264,12 +264,6 @@
   .recharts-legend-item-text { font-size: 9px !important; }
 }
 
-/* M2.6: DashboardPanel header responsive */
-@media (max-width: 480px) {
-  header.sticky .flex { flex-wrap: wrap; }
-  .district-dropdown { max-height: 50vh; }
-}
-
 /* M2.7: Prevent text overflow in post cards */
 .line-clamp-1 { 
   overflow: hidden;

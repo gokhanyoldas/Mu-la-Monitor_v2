@@ -571,7 +571,7 @@ const Index = () => {
   };
 
   return (
-    <div className="min-h-screen bg-background scanline">
+    <div className="min-h-screen w-full max-w-full min-w-0 overflow-x-clip bg-background scanline">
       <DashboardHeader
         activeTab={activeTab}
         onTabChange={setActiveTab}

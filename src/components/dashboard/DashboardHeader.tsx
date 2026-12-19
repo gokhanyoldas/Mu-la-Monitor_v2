@@ -146,7 +146,7 @@ export const DashboardHeader = ({
             <div className="min-w-0">
               <h1 className="font-mono text-xs sm:text-sm font-bold tracking-wider whitespace-nowrap">
                 <span className="text-primary">MUĞLA</span>
-                <span className="text-muted-foreground ml-1 sm:ml-1.5">
+                <span className="text-muted-foreground ml-1 hidden sm:ml-1.5 sm:inline">
                   {lang === "en" ? "MONITOR" : "MONİTÖR"}
                 </span>
               </h1>
@@ -169,7 +169,7 @@ export const DashboardHeader = ({
           </div>
         </div>
 
-        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+        <div className="flex flex-wrap min-w-0 max-w-full items-center justify-end gap-1.5 sm:gap-2">
           {/* Görünüm menüsü (Sade/Uzman, A-/A+, Yüksek Kontrast) */}
           <AccessibilityToolbar />
 
@@ -184,7 +184,7 @@ export const DashboardHeader = ({
             data-testid="header-telegram-link"
             aria-label={lang === "en" ? "Telegram Briefing" : "Telegram Bülteni"}
             title={lang === "en" ? "Follow daily Muğla updates on Telegram" : "Günlük Muğla özetini Telegram kanalından takip et"}
-            className="inline-flex items-center gap-1.5 px-2 py-1.5 rounded-md border border-border/50 bg-muted/15 hover:bg-primary/15 hover:border-primary/40 hover:text-primary text-[10px] font-mono text-muted-foreground transition-colors whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+            className="hidden sm:inline-flex items-center gap-1.5 px-2 py-1.5 rounded-md border border-border/50 bg-muted/15 hover:bg-primary/15 hover:border-primary/40 hover:text-primary text-[10px] font-mono text-muted-foreground transition-colors whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
           >
             <Send size={11} className="text-primary shrink-0" aria-hidden="true" />
             <span className="hidden lg:inline">
@@ -195,8 +195,11 @@ export const DashboardHeader = ({
           {/* Hesap durumu, günlük bülten tercihi ve tek tıkla çıkış */}
           <AccountMenu />
 
-          {/* Tarayıcı bildirimleri */}
-          <NotificationBell />
+          {/* Tarayıcı bildirimleri — mobilde yalnızca uygulama içi bildirim merkezi (AlertPanel) gösterilir;
+            ikisi de çan simgesi taşıdığı için mobilde tek işlevsel çan bırakılır. */}
+          <div className="hidden sm:block">
+            <NotificationBell />
+          </div>
 
           {/* Şehir bildirim merkezi */}
           <AlertPanel />
@@ -208,14 +211,14 @@ export const DashboardHeader = ({
               data-testid="header-management-link"
               aria-label={t("Yönetim Paneli")}
               title={t("Kurumsal yönetim paneline git")}
-              className="inline-flex items-center gap-1.5 px-2 py-1.5 rounded-md border border-destructive/30 bg-destructive/10 text-destructive hover:bg-destructive/20 hover:border-destructive/50 text-[10px] font-mono transition-colors whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-destructive"
+              className="hidden sm:inline-flex items-center gap-1.5 px-2 py-1.5 rounded-md border border-destructive/30 bg-destructive/10 text-destructive hover:bg-destructive/20 hover:border-destructive/50 text-[10px] font-mono transition-colors whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-destructive"
             >
               <Shield className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
               <span className="hidden lg:inline">{t("Yönetim Paneli")}</span>
             </a>
           )}
 
-          <div className="hidden md:block text-right pl-1 border-l border-border/40">
+          <div className="hidden lg:block text-right pl-1 border-l border-border/40">
             <div className="text-[11px] sm:text-xs font-mono tabular-nums-stat text-foreground font-medium whitespace-nowrap">
               {formatTime(time)}
             </div>
