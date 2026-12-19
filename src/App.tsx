@@ -126,7 +126,9 @@ function AppContent() {
     return <PageLoader />;
   }
 
-  // Şifre sıfırlama sayfası oturum/rol durumundan bağımsız olarak kendi session kontrolünü yapar.
+  // /reset-password, /auth redirect guard'ının önünde tek başına değerlendirilir:
+  // PASSWORD_RECOVERY oturumu bir oturumdur ama kullanıcı uygulama ana ekranına
+  // yönlendirilmemeli; sayfa kendi session kontrolünü yapar.
   if (location.pathname === "/reset-password") {
     return <ResetPasswordPage />;
   }

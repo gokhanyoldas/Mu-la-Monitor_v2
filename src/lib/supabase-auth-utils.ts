@@ -36,6 +36,14 @@ export function getSafeEmailRedirectOrigin(originInput?: string): string | undef
 }
 
 /**
+ * Basit ama güvenli e-posta doğrulaması: boşluk/@/tüm nokta kontrolü.
+ * Supabase'in validateEmail hatasını kullanıcıya göndermeden önce erken yakalar.
+ */
+export function isValidEmailAddress(value: string): boolean {
+  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value.trim());
+}
+
+/**
  * Supabase Auth hatalarını anlaşılır Türkçe mesajlara dönüştürür.
  * URL/yol veya bağlantı kaynaklı ham İngilizce hataları kullanıcı dostu açıklamaya çevirir.
  */
