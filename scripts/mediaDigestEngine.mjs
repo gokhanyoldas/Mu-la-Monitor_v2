@@ -27,7 +27,10 @@ import {
   isForeignOrOutOfRangeQuake,
   isInternalCollectorSource,
   isInternalSnapshotOrScannerItem,
+  isNonGeographicDeepLevelNoise,
   isQuakeText,
+  isRedundantSummary,
+  isUnrelatedMemeOrTechNoise,
   matchesAny,
   normalizeMediaText,
   pickQuakePlace,
@@ -255,9 +258,13 @@ export function normalizeMediaItems(rawItems = [], options = {}) {
       const districts = new Set(extractDistricts(`${title} ${summary} ${district}`));
       if (district) districts.add(district);
       const text = `${title} ${summary} ${source}`;
-      // Strict geography: yabancı/bounds dışı depremler (Alaska, CA, koordinat
-      // 35.0–38.2 / 26.0–30.5 dışı) sessizce elenir; "Muğla açıklarında"
-      // etiketi asla yanlış coğrafyaya yazılmaz.
+      // Meme/tek-teşhis "bodrum katı" / "dip nokta" ve Muğla kurumu-olmayan
+      // teknoloji spam'i (Huawei Pura X, iPhone, Samsung) bültenlenmez.
+      if (isNonGeographicDeepLevelNoise(text)) continue;
+      if (isUnrelatedMemeOrTechNoise(text)) continue;
+      // Strict geography: yabancı/bounds dışı depremler (Alaska, CA, Kimbe,
+      // koordinat 35.0–38.2 / 26.0–30.5 dışı, koordinatsız yabancı yer) sessizce
+      // elenir; "Muğla açıklarında" etiketi asla yanlış coğrafyaya yazılmaz.
       if (isQuakeText(text) && isForeignOrOutOfRangeQuake(text)) continue;
       const institutions = extractInstitutions(text);
       const eventRegions = extractEventRegions(text);
@@ -345,6 +352,8 @@ export function sanitizeMediaItems(rawItems = []) {
         raw.text
       )}`
     );
+    if (isNonGeographicDeepLevelNoise(text)) continue;
+    if (isUnrelatedMemeOrTechNoise(text)) continue;
     if (isQuakeText(text) && isForeignOrOutOfRangeQuake(text)) continue;
     clean.push(raw);
   }
@@ -397,6 +406,34 @@ function quakeRegionGroup(item) {
   return null;
 }
 
+/** Yerel (Türkiye) takvim günü; aynı gün birleştirme anahtarıdır. */
+function quakeDayKey(dateString) {
+  const date = new Date(dateString);
+  if (Number.isNaN(date.getTime())) return null;
+  try {
+    const parts = new Intl.DateTimeFormat("en-CA", {
+      timeZone: "Europe/Istanbul",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+    }).formatToParts(date);
+    const get = (type) => parts.find((part) => part.type === type)?.value;
+    return `${get("year")}-${get("month")}-${get("day")}`;
+  } catch {
+    return date.toISOString().slice(0, 10);
+  }
+}
+
+/** Büyüklük kutusu: en küçük/temsili büyüklüğü 0,5'e yuvarlar. */
+function magnitudeBucket(magnitudes = []) {
+  const values = (Array.isArray(magnitudes) ? magnitudes : [])
+    .map(Number)
+    .filter((value) => Number.isFinite(value) && value > 0);
+  if (values.length === 0) return null;
+  const primary = values[0];
+  return Math.round(primary * 2) / 2;
+}
+
 function timeGapHours(a, b) {
   const ta = Date.parse(a?.publishedAt || 0);
   const tb = Date.parse(b?.publishedAt || 0);
@@ -406,20 +443,26 @@ function timeGapHours(a, b) {
 
 function canMerge(item, cluster, windowHours = 24) {
   if (!item || !cluster) return false;
-  if (timeGapHours(item, cluster) > windowHours) return false;
 
-  // Depremler: 24 saat + büyüklük kutusu (±0.5) + Muğla/Güney Ege bölgesi.
-  // Aynı Datça 4.2 kaydı Datça/Menteşe/ajan kanallarında tek karta girer;
-  // yabancı/bounds dışı kayıtlar daha önce normalize adımında elenmiştir.
+  // Depremler: aynı Muğla/Güney Ege bölgesi + (aynı gün ve 0,5 büyüklük
+  // kutusu) veya 24 saat içinde ±0.5 büyüklük. Aynı olayın farklı yayıncı
+  // kopyaları ("6 kaynak" notları, koordinatlı USGS metinleri) tek karta girer.
   const itemQuake = isQuakeText(`${item.title} ${item.summary}`);
   const clusterQuake = isQuakeText(`${cluster.title} ${cluster.summary}`);
   if (itemQuake && clusterQuake && item.magnitudes.length > 0 && cluster.magnitudes.length > 0) {
-    if (!magnitudesBucketClose(item.magnitudes, cluster.magnitudes, 0.5)) return false;
     const itemRegion = quakeRegionGroup(item);
     const clusterRegion = quakeRegionGroup(cluster);
-    if (itemRegion && clusterRegion) return itemRegion === clusterRegion;
-    return false;
+    if (!itemRegion || !clusterRegion || itemRegion !== clusterRegion) return false;
+
+    const sameDay = quakeDayKey(item.publishedAt) === quakeDayKey(cluster.publishedAt);
+    const itemBucket = magnitudeBucket(item.magnitudes);
+    const clusterBucket = magnitudeBucket(cluster.magnitudes);
+    if (sameDay && itemBucket !== null && clusterBucket !== null && itemBucket === clusterBucket) return true;
+    if (timeGapHours(item, cluster) > windowHours) return false;
+    return magnitudesBucketClose(item.magnitudes, cluster.magnitudes, 0.5);
   }
+
+  if (timeGapHours(item, cluster) > windowHours) return false;
 
   const similarity = titleSimilarity(`${item.title} ${item.summary}`, `${cluster.title} ${cluster.summary}`);
   const itemEmergency = Boolean(item.emergency) || isEmergencyText(`${item.title} ${item.summary}`);
@@ -826,6 +869,19 @@ function sourceListText(item) {
     .join(" | ");
 }
 
+function sourceListHtml(item, max = 6) {
+  return (item.sources || [])
+    .slice(0, max)
+    .map((source) => {
+      const label = escapeHtml(source.source || source.platform || "Kaynak");
+      const url = safeLink(source.url);
+      return url
+        ? `${label} — <a href="${escapeHtml(url)}" style="color:#34d399;text-decoration:underline;">↗</a>`
+        : label;
+    })
+    .join(" · ");
+}
+
 function itemMetaText(item) {
   const parts = [`Kanal: ${item.channel}`, `Ton: ${item.tone}`];
   if (item.district) parts.push(`İlçe: ${item.district}`);
@@ -862,16 +918,6 @@ function renderMediaDigestSectionsHtml(digest, options = {}) {
     .filter((section) => section.items?.length > 0)
     .map((section) => {
       const cards = section.items.slice(0, maxPerSection).map((item) => {
-        const sources = (item.sources || []).slice(0, 6);
-        const sourceRows = sources
-          .map((source) => {
-            const url = safeLink(source.url);
-            const label = escapeHtml(source.source || source.platform || "Kaynak");
-            return url
-              ? `<li>${label} — <a href="${escapeHtml(url)}" style="color:#34d399;text-decoration:underline;">Kaynak ↗</a></li>`
-              : `<li>${label}</li>`;
-          })
-          .join("");
         return `
           <tr>
             <td style="padding:11px 12px;background:#111b29;border:1px solid #1e293b;border-radius:8px;">
@@ -880,9 +926,13 @@ function renderMediaDigestSectionsHtml(digest, options = {}) {
                 <span style="color:#94a3b8;font-size:11px;">Kanal: ${escapeHtml(item.channel)} · Ton: ${escapeHtml(item.tone)}</span>
               </div>
               <div style="display:block;margin-top:5px;font-size:14px;line-height:1.5;color:#f8fafc;font-weight:600;">${escapeHtml(item.title)}</div>
-              ${item.summary ? `<div style="font-size:12px;line-height:1.55;color:#cbd5e1;margin-top:4px;">${escapeHtml(item.summary)}</div>` : ""}
+              ${
+                item.summary && !isRedundantSummary(item.title, item.summary, item.source)
+                  ? `<div style="font-size:12px;line-height:1.55;color:#cbd5e1;margin-top:4px;">${escapeHtml(item.summary)}</div>`
+                  : ""
+              }
               <div style="font-size:11px;line-height:1.5;color:#94a3b8;margin-top:6px;">${escapeHtml(itemMetaText(item))}</div>
-              ${sourceRows ? `<ul style="margin:6px 0 0;padding-left:16px;color:#cbd5e1;font-size:11px;line-height:1.5;">${sourceRows}</ul>` : ""}
+              <div style="font-size:11px;line-height:1.5;color:#94a3b8;margin-top:2px;">${sourceListHtml(item)}</div>
             </td>
           </tr>
           <tr style="height:6px;"><td style="font-size:0;line-height:0;"> </td></tr>`;
@@ -917,14 +967,20 @@ function renderMediaDigestSectionsText(digest, options = {}) {
     lines.push(`${section.emoji} ${section.title}`);
     section.items.slice(0, maxPerSection).forEach((item, index) => {
       lines.push(`${index + 1}. ${item.title}`);
-      if (item.summary) lines.push(`   ${truncate(item.summary, 500)}`);
+      if (item.summary && !isRedundantSummary(item.title, item.summary, item.source)) {
+        lines.push(`   ${truncate(item.summary, 500)}`);
+      }
       lines.push(`   ${itemMetaText(item)}`);
       const sources = (item.sources || []).slice(0, 6);
       if (sources.length > 0) {
-        for (const source of sources) {
-          const url = safeLink(source.url);
-          lines.push(`   - ${source.source || source.platform || "Kaynak"}${url ? ` — ${url}` : ""}`);
-        }
+        const sourceLine = sources
+          .map((source) => {
+            const label = source.source || source.platform || "Kaynak";
+            const url = safeLink(source.url);
+            return url ? `${label} — ${url}` : label;
+          })
+          .join(" · ");
+        lines.push(`   Kaynaklar: ${sourceLine}`);
       }
       if (item.sourceCount > sources.length) {
         lines.push(`   ... ve ${item.sourceCount - sources.length} diğer kaynak`);
@@ -994,23 +1050,23 @@ export function renderMediaDigestHtml(digest, options = {}) {
 </html>`;
 }
 
-function telegramItemLines(item, maxSources = 4, summaryMax = 260) {
+function telegramItemLines(item, summaryMax = 200) {
   const lines = [`• <b>${escapeTelegram(item.title)}</b>`];
-  if (item.summary) lines.push(`  ${escapeTelegram(truncate(item.summary, summaryMax))}`);
-  lines.push(`  <i>${escapeTelegram(itemMetaText(item))}</i>`);
-  const sources = (item.sources || []).slice(0, maxSources);
-  for (const source of sources) {
-    const url = safeLink(source.url);
-    const label = escapeTelegram(source.source || source.platform || "Kaynak");
-    lines.push(
-      url
-        ? `  - <a href="${escapeTelegram(url)}">${label} ↗</a>`
-        : `  - ${label}`
-    );
+  if (item.summary && !isRedundantSummary(item.title, item.summary, item.source)) {
+    lines.push(`  ${escapeTelegram(truncate(item.summary, summaryMax))}`);
   }
-  if (item.sourceCount > sources.length) {
-    lines.push(`  ... ve ${item.sourceCount - sources.length} diğer kaynak`);
-  }
+
+  // Tek kompakt kaynak satırı: temsilci kaynağın tek linki + kanal/ton/ilçe
+  // meta verisi. Çok kaynaklı kümelerde "N kaynak" satırında belirtilir.
+  const sources = item.sources || [];
+  const primary = sources[0];
+  const sourceLabel = primary?.source || primary?.platform || "Kaynak";
+  const sourceUrl = safeLink(primary?.url);
+  const metaParts = [itemMetaText(item)];
+  const sourceSuffix = sourceUrl
+    ? ` · <a href="${escapeTelegram(sourceUrl)}">${escapeTelegram(sourceLabel)} ↗</a>`
+    : ` · ${escapeTelegram(sourceLabel)}`;
+  lines.push(`  <i>${escapeTelegram(metaParts.join(" · "))}${sourceSuffix}</i>`);
   return lines;
 }
 
@@ -1056,7 +1112,7 @@ export function renderMediaDigestTelegramHtml(digest, options = {}) {
   // Son çare: yalnızca başlık + en yeni tek öğe.
   const single = digest?.sections?.find((section) => section.items?.length > 0)?.items?.[0];
   const fallback = single
-    ? `📍 <b>Muğla Monitör — Medya İzleme</b>\n• <b>${escapeTelegram(single.title)}</b>\n${telegramItemLines(single, 3).join("\n")}\n🔗 <a href="${escapeTelegram(siteUrl)}">Canlı Panel</a>`
+    ? `📍 <b>Muğla Monitör — Medya İzleme</b>\n• <b>${escapeTelegram(single.title)}</b>\n${telegramItemLines(single).join("\n")}\n🔗 <a href="${escapeTelegram(siteUrl)}">Canlı Panel</a>`
     : `📍 <b>Muğla Monitör — Medya İzleme</b>\n🔗 <a href="${escapeTelegram(siteUrl)}">Canlı Panel</a>`;
   return fallback.length <= maxLength ? fallback : `${fallback.slice(0, Math.max(0, maxLength - 40))}…`;
 }

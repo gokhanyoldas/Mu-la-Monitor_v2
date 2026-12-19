@@ -615,7 +615,7 @@ export function buildNewsletterEmailContent({
               ? renderMediaDigestSectionsHtml(mediaDigest, {
                   now,
                   siteUrl: safeSiteUrl,
-                  maxPerSection: 8,
+                  maxPerSection: 5,
                 })
               : `${buildDunMuğlaEmailHtml(dunItems)}
             ${buildBugunSokagaCikamadanEmailHtml(bugunItems)}
@@ -674,7 +674,7 @@ export function buildNewsletterEmailContent({
     textParts.push(
       ...(summaryPlain ? ["GÜNÜN ÖZETİ", summaryPlain, ""] : [])
     );
-    textParts.push(renderMediaDigestSectionsText(mediaDigest, { now, siteUrl: safeSiteUrl, maxPerSection: 8 }));
+    textParts.push(renderMediaDigestSectionsText(mediaDigest, { now, siteUrl: safeSiteUrl, maxPerSection: 5 }));
   } else {
     if (dunItems.length > 0) {
       textParts.push("DÜN MUĞLA'DA");
