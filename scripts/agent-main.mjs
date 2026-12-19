@@ -21,6 +21,7 @@ import {
   createSupabaseRestClient,
   callGeminiSearchGrounding,
   fetchOpenSourceRssFallback,
+  readExtraRssFeeds,
   fetchMuttasTransitOverrides,
   buildGroundingPrompt,
   isRateLimitMessage,
@@ -339,11 +340,13 @@ export async function runAutonomousAgent(options = {}) {
     }
   }
 
-  if (quotaFallbackUsed && options.skipOpenRssFallback !== true) {
+  const hasExtraRssFeeds = readExtraRssFeeds(rawEnv).length > 0;
+  if ((quotaFallbackUsed || hasExtraRssFeeds) && options.skipOpenRssFallback !== true) {
     const rssItems = await fetchOpenSourceRssFallback(group, fetchImpl, now);
     if (rssItems.length > 0) {
       console.log(
-        `[1. Ajan] Ücretsiz RSS yedeğinden ${rssItems.length} güncel Muğla başlığı senteze eklendi.`
+        `[1. Ajan] Ücretsiz RSS yedeğinden ${rssItems.length} güncel Muğla başlığı senteze eklendi.` +
+          (hasExtraRssFeeds ? " (EXTRA_RSS_FEEDS dahil)" : "")
       );
       recentSocialPosts = [...recentSocialPosts, ...rssItems];
     }
@@ -653,6 +656,7 @@ export async function runAutonomousAgent(options = {}) {
     fallbackAlerts: allAlertRows,
     fallbackProtocolMembers: bridgePayloads.protocolMemberRows,
     fallbackAiSummaries: bridgePayloads.aiSummaryRows,
+    fallbackSocialPosts: recentSocialPosts,
     recordWarning,
   });
 
@@ -666,6 +670,7 @@ export async function runAutonomousAgent(options = {}) {
     fallbackAlerts: allAlertRows,
     fallbackProtocolMembers: bridgePayloads.protocolMemberRows,
     fallbackAiSummaries: bridgePayloads.aiSummaryRows,
+    fallbackSocialPosts: recentSocialPosts,
     recordWarning,
   });
 

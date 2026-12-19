@@ -9,6 +9,8 @@
 // 4. "Mutfak-Salon" ayrımını uygular: dahili senkronizasyon/düğüm/0-sinyal ifadelerini vatandaş bülteninden temizler.
 // 5. Protokol doğruluk koruması: yalnızca aktif Muğla protokol kayıtlarını alır, güncel Vali bilgisini doğrular.
 
+import { buildMediaDigest, renderMediaDigestTelegramHtml } from "../../scripts/mediaDigestEngine.mjs";
+
 export const TELEGRAM_MAX_MESSAGE_LENGTH = 3900;
 const ALERT_MAX_VISIBLE_LENGTH = 140;
 const SUMMARY_MAX_VISIBLE_LENGTH = 680;
@@ -2482,6 +2484,9 @@ export function buildDailyDigestHtml({
   protocolMembers = [],
   protocolChanges = [],
   aiSummaries = [],
+  socialPosts = [],
+  mediaItems = [],
+  mediaMode = false,
   siteUrl,
 } = {}) {
   const resolvedNow = now ?? parseTurkishDateHeader(dateHeader) ?? new Date();
@@ -2509,6 +2514,28 @@ export function buildDailyDigestHtml({
   );
   const freshMonitorData = filterRowsByFreshness(monitorData, ["created_at", "updated_at"], resolvedNow);
   const freshAiSummaries = filterRowsByFreshness(aiSummaries, ["generated_at", "created_at", "date"], resolvedNow);
+
+  // 4-bölümlük medya izleme modu: social_posts/monitor_data/alerts/protocol_changes
+  // bir araya getirilir, kümelenir ve yalnızca dolu 4 bölüm Telegram HTML'inde yer alır.
+  const socialPostsList = Array.isArray(socialPosts) ? socialPosts : [];
+  const mediaItemsList = Array.isArray(mediaItems) ? mediaItems : [];
+  const useMediaDigest =
+    mediaMode === true || socialPostsList.length > 0 || mediaItemsList.length > 0;
+  if (useMediaDigest) {
+    const mediaDigest = buildMediaDigest({
+      socialPosts: socialPostsList,
+      mediaItems: mediaItemsList,
+      monitorData: freshMonitorData,
+      alerts: freshAlerts,
+      protocolChanges,
+      now: resolvedNow,
+      siteUrl: safeSiteUrl,
+    });
+    return renderMediaDigestTelegramHtml(mediaDigest, {
+      now: resolvedNow,
+      siteUrl: safeSiteUrl,
+    });
+  }
 
   const lines = [
     `<b>📍 MUĞLA MONİTÖR</b>`,

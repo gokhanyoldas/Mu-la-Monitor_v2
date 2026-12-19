@@ -1,0 +1,967 @@
+/**
+ * Muğla Monitör v2 — Medya İzleme Motoru: Dedup / Kümeleme / Sınıflandırma / 4-bölümlük bülten
+ *
+ * Bu modül tamamen deterministik ve framework'tir (Supabase, HTTP, React yok).
+ * Ajan, e-posta ve Telegram renderer'ları bu modüldeki fonksiyonları kullanır.
+ *
+ * Kritik kurallar:
+ * - Aynı olay 24 saat içinde, büyüklük/ilçe/gerçeklik örtüşmesiyle birleşir.
+ * - 3 kopyalanan Datça/Astypalaya depremi 1 öğe + 3 kaynak link olarak görünür.
+ * - Her öğe bölüm (section), kanal (channel) ve ton (tone) etiketi taşır.
+ * - Boş bölümler çıktıda hiç yazılmaz (yalnızca gerçekten boşsa).
+ */
+
+import {
+  MEDIA_SECTIONS,
+  MEDIA_TONES,
+  classifyMediaItem,
+  extractDistricts,
+  extractEventRegions,
+  extractInstitutions,
+  extractMagnitudes,
+  buildClusterTitle,
+  formatMagnitudeRange,
+  formatTurkishDecimal,
+  isEmergencyText,
+  matchesAny,
+  normalizeMediaText,
+  pickQuakePlace,
+} from "./mediaWatchlist.mjs";
+
+export { MEDIA_SECTIONS, MEDIA_TONES, classifyMediaItem };
+
+const STOP_WORDS = new Set(
+  (
+    "ve ile için içinin veja mi mı mu mü bir birer bu şu o su buğu olan olarak gibi gibiyle sonra önce arası arasındaki nedeni nedir neddi birini birer birlikte hakkında hakkinda icin icinun icinde icindeki uzerine uzerineki icin sekiz üçü altı yedi sekiz yirmi bin lira tl km sa saat dk gün güncel yeni yeniysa yoksa da veve mi"
+  )
+    .split(" ")
+    .map((s) => s.trim())
+    .filter(Boolean)
+);
+
+const SEVERITY_RANK = { kritik: 4, critical: 4, yüksek: 3, high: 3, normal: 2, medium: 2, low: 1, bilgi: 1 };
+
+function compareNewestFirst(a, b) {
+  const aTime = a?.publishedAt ? Date.parse(a.publishedAt) : 0;
+  const bTime = b?.publishedAt ? Date.parse(b.publishedAt) : 0;
+  if (bTime !== aTime) return bTime - aTime;
+  return String(a?.title || "").localeCompare(String(b?.title || ""), "tr");
+}
+
+function compareOldestFirst(a, b) {
+  const aTime = a?.publishedAt ? Date.parse(a.publishedAt) : 0;
+  const bTime = b?.publishedAt ? Date.parse(b.publishedAt) : 0;
+  return aTime - bTime;
+}
+
+function stableHash(value) {
+  let hash = 2166136261;
+  const text = String(value ?? "");
+  for (let i = 0; i < text.length; i += 1) {
+    hash ^= text.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  return (hash >>> 0).toString(16).padStart(8, "0");
+}
+
+function deterministicId(namespace, key) {
+  return `${namespace}_${stableHash(`${namespace}::${key}`).slice(0, 16)}`;
+}
+
+function sanitizeHttpUrl(raw) {
+  if (typeof raw !== "string") return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol === "https:" || parsed.protocol === "http:") return parsed.toString();
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+function parseDate(value, fallback = new Date()) {
+  if (value instanceof Date) return Number.isNaN(value.getTime()) ? fallback : value;
+  if (typeof value === "number" && Number.isFinite(value)) {
+    const fromMs = new Date(value);
+    if (!Number.isNaN(fromMs.getTime())) return fromMs;
+  }
+  if (typeof value === "string" && value.trim()) {
+    const parsed = new Date(value);
+    if (!Number.isNaN(parsed.getTime())) return parsed;
+  }
+  return fallback;
+}
+
+function normalizeSentimentValue(value, score) {
+  if (typeof score === "number" && Number.isFinite(score)) {
+    return score > 0.1 ? "positive" : score < -0.1 ? "negative" : "neutral";
+  }
+  const raw = String(value ?? "").trim().toLowerCase();
+  if (!raw) return "neutral";
+  if (/^(positive|olumlu|pozitif|good|up|1)$/.test(raw)) return "positive";
+  if (/^(negative|olumsuz|negatif|bad|down|-1)$/.test(raw)) return "negative";
+  if (/^(neutral|nötr|notr|bilgi|zero|0)$/.test(raw)) return "neutral";
+  const n = Number(raw.replace(",", "."));
+  if (Number.isFinite(n)) return normalizeSentimentValue(null, n);
+  return "neutral";
+}
+
+function pickString(...values) {
+  for (const value of values) {
+    if (typeof value === "string" && value.trim()) return value.trim();
+  }
+  return "";
+}
+
+function truncate(text, max) {
+  const value = String(text ?? "").replace(/\s+/g, " ").trim();
+  if (value.length <= max) return value;
+  const slice = value.slice(0, max - 1);
+  const boundary = slice.lastIndexOf(" ");
+  return `${boundary > 40 ? slice.slice(0, boundary) : slice}…`;
+}
+
+function uniqueByUrl(sources) {
+  const seen = new Set();
+  return sources.filter((source) => {
+    const key = source?.url || `${source?.source || ""}::${source?.title || ""}`;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
+function extractTopics(text) {
+  const topics = [];
+  const normalized = normalizeMediaText(text);
+  for (const topic of [
+    "deprem",
+    "yangin_sel",
+    "acil_saha",
+    "su_elektrik_kesintisi",
+    "altyapi_kazi",
+    "ulasim_ucreti",
+    "personel_alimi",
+    "ihale",
+    "atama_protokol",
+    "dava_cevre",
+    "kultur_etkinlik",
+    "bakim_onarim",
+  ]) {
+    if (topic === "deprem" && /deprem|earthquake|tsunami|sars/i.test(normalized)) topics.push(topic);
+    if (topic === "yangin_sel" && /yangin|sel|heyelan|fugai|tnf|fire|flood|landslide/i.test(normalized)) topics.push(topic);
+    if (topic === "acil_saha" && /acil|can kaybi|yarali|tahliye|itfaiye|jandarma|emniyet|afad|kaza|trafik kazasi/i.test(normalized)) topics.push(topic);
+    if (topic === "su_elektrik_kesintisi" && /kesinti|sebeke|trafo|transformator|basinc|su boru|hat bakimi|water outage|electricity outage/i.test(normalized)) topics.push(topic);
+    if (topic === "altyapi_kazi" && /kazi|altyapi|insaat|asfalt|yol kapanmasi|kavsak|kaldirim|baglanti|temel|road works|construction/i.test(normalized)) topics.push(topic);
+    if (topic === "ulasim_ucreti" && /otobus|otobüs|feribot|ulasim|metrobus|dolusmus|ucret|bilet|sefer|guzergah|48-10|shuttle|fare/i.test(normalized)) topics.push(topic);
+    if (topic === "personel_alimi" && /personel alimi|is alimi|kadro|ilan|ilama|on gorusme|recruitment|hiring/i.test(normalized)) topics.push(topic);
+    if (topic === "ihale" && /ihale|ekip calisma|teklif|pedd|direct award/i.test(normalized)) topics.push(topic);
+    if (topic === "atama_protokol" && /atama|atanacak|goreve|protokol degisikligi|kararname|vali|valisi|belediye basani|mudur|baskan|atandi|appointment|protocol change/i.test(normalized)) topics.push(topic);
+    if (topic === "dava_cevre" && /dava|sorusturma|ceza|cevre|kirlilik|atik|bertaraf|orman|lawsuit|environmental/i.test(normalized)) topics.push(topic);
+    if (topic === "kultur_etkinlik" && /festival|turneba|konser|sergi|etkinlik|kultur|tatil|yayla|damin|beach|culture|concert|exhibition/i.test(normalized)) topics.push(topic);
+    if (topic === "bakim_onarim" && /bakim|onarim|planli kesinti|yenileme|tasinmaz|tadilat|calisma|maintenance|repair|works/i.test(normalized)) topics.push(topic);
+  }
+  return [...new Set(topics)];
+}
+
+function toSourceRecord(item) {
+  const title = pickString(item.title, item.headline, item.content, "Doğrulanmış gelişme");
+  return {
+    title: truncate(title, 240),
+    source: pickString(item.source, item.author, item.sourceName, item.platform, "Yerel Basın"),
+    platform: pickString(item.platform, "unknown"),
+    url: sanitizeHttpUrl(item.url || item.source_url || item.link),
+    publishedAt: item.publishedAt ? new Date(item.publishedAt).toISOString() : null,
+  };
+}
+
+/**
+ * Farklı kaynak şekillerini (social_posts, monitor_data, alert_events, RSS,
+ * protocol_changes) ortak medya öğe şekline dönüştürür.
+ */
+export function normalizeMediaItems(rawItems = [], options = {}) {
+  const now = options.now instanceof Date ? options.now : new Date();
+  const items = Array.isArray(rawItems) ? rawItems : [];
+  const normalized = [];
+
+  for (const raw of items) {
+    if (!raw || typeof raw !== "object") continue;
+    const title = pickString(raw.title, raw.headline, raw.summary_title, raw.content, raw.description, raw.body);
+    if (!title) continue;
+
+    const summary = pickString(
+      raw.summary,
+      raw.description,
+      raw.body,
+      raw.contentSnippet,
+      raw.content,
+      raw.text
+    );
+    const content = title && summary && title !== summary ? `${title} — ${summary}` : title || summary;
+    const source = pickString(
+      raw.source,
+      raw.sourceName,
+      raw.author,
+      raw.platform,
+      raw.raw_metadata?.source_name,
+      "Yerel Basın"
+    );
+    const platform = pickString(raw.platform, "unknown");
+    const url = sanitizeHttpUrl(raw.url || raw.source_url || raw.link || raw.raw_metadata?.source_url);
+    const district = pickString(raw.district, raw.region, raw.district_name, raw.ilce);
+    const districts = new Set(extractDistricts(`${title} ${summary} ${district}`));
+    if (district) districts.add(district);
+    const text = `${title} ${summary} ${source}`;
+    const institutions = extractInstitutions(text);
+    const eventRegions = extractEventRegions(text);
+    const magnitudes = extractMagnitudes(text);
+    const publishedAt = parseDate(
+      raw.published_at ||
+        raw.publishedAt ||
+        raw.published_date ||
+        raw.pubDate ||
+        raw.occurred_at ||
+        raw.created_at ||
+        raw.collected_at ||
+        raw.updated_at,
+      now
+    );
+    const collectedAt = parseDate(raw.collected_at || raw.analyzed_at || now, now);
+    const sentiment = normalizeSentimentValue(
+      raw.sentiment,
+      raw.sentiment_score ?? raw.score ?? raw.sentimentScore
+    );
+
+    normalized.push({
+      id: pickString(raw.id) || deterministicId("media", `${title}|${url || source}|${publishedAt.toISOString()}`),
+      title: truncate(title, 260),
+      summary: truncate(summary, 900),
+      content: truncate(content, 1400),
+      url,
+      source,
+      platform,
+      district: district || null,
+      districts: [...districts],
+      institutions,
+      eventRegions,
+      topics: extractTopics(text),
+      magnitudes,
+      emergency: isEmergencyText(text),
+      severity: pickString(raw.severity, raw.priority).toLowerCase() || "normal",
+      sentiment,
+      sentimentScore:
+        typeof raw.sentiment_score === "number"
+          ? raw.sentiment_score
+          : typeof raw.score === "number"
+            ? raw.score
+            : typeof raw.sentimentScore === "number"
+              ? raw.sentimentScore
+              : null,
+      publishedAt: publishedAt.toISOString(),
+      collectedAt: collectedAt.toISOString(),
+      raw: {
+        type: raw.type || null,
+        category: raw.category || null,
+        keywords_matched: Array.isArray(raw.keywords_matched) ? raw.keywords_matched : [],
+        raw_metadata: raw.raw_metadata || raw.metadata || null,
+      },
+      sourceRecord: toSourceRecord({ ...raw, title, summary, source, platform, url, publishedAt }),
+    });
+  }
+
+  return normalized;
+}
+
+function tokenSet(text) {
+  const tokens = normalizeMediaText(text)
+    .split(" ")
+    .filter((token) => token.length >= 3 && !STOP_WORDS.has(token) && !/^\d+$/.test(token));
+  return new Set(tokens);
+}
+
+function titleSimilarity(a, b) {
+  const aTokens = tokenSet(a);
+  const bTokens = tokenSet(b);
+  if (aTokens.size === 0 || bTokens.size === 0) return 0;
+  let intersection = 0;
+  for (const token of aTokens) if (bTokens.has(token)) intersection += 1;
+  const union = new Set([...aTokens, ...bTokens]).size;
+  return intersection / union;
+}
+
+function sharedValues(a = [], b = []) {
+  const setB = new Set(b.map((v) => String(v)));
+  return a.filter((value) => setB.has(String(value)));
+}
+
+function magnitudesClose(a = [], b = []) {
+  if (a.length === 0 || b.length === 0) return true;
+  return a.some((ma) => b.some((mb) => Math.abs(ma - mb) <= 0.7));
+}
+
+function timeGapHours(a, b) {
+  const ta = Date.parse(a?.publishedAt || 0);
+  const tb = Date.parse(b?.publishedAt || 0);
+  if (!Number.isFinite(ta) || !Number.isFinite(tb)) return 0;
+  return Math.abs(ta - tb) / 36e5;
+}
+
+function canMerge(item, cluster, windowHours = 24) {
+  if (!item || !cluster) return false;
+  if (timeGapHours(item, cluster) > windowHours) return false;
+
+  const similarity = titleSimilarity(`${item.title} ${item.summary}`, `${cluster.title} ${cluster.summary}`);
+  const itemEmergency = Boolean(item.emergency) || isEmergencyText(`${item.title} ${item.summary}`);
+  const clusterEmergency = Boolean(cluster.emergency) || isEmergencyText(`${cluster.title} ${cluster.summary}`);
+  const bothEmergency = itemEmergency && clusterEmergency;
+  const magClose = magnitudesClose(item.magnitudes, cluster.magnitudes);
+  const sharedDistrict = sharedValues(item.districts || [], cluster.districts || []).length > 0;
+  const sharedEventRegion = sharedValues(item.eventRegions || [], cluster.eventRegions || []).length > 0;
+  const sharedInstitution = sharedValues(item.institutions || [], cluster.institutions || []).length > 0;
+  const sharedTopic = sharedValues(item.topics || [], cluster.topics || []).length > 0;
+
+  // Farklı büyüklükteki depremler (örn. M4.2 ile M6.1) aynı olay değildir.
+  if (item.magnitudes.length > 0 && cluster.magnitudes.length > 0 && !magClose) return false;
+
+  if (similarity >= 0.62) return true;
+
+  if (bothEmergency) {
+    if (magClose && (sharedDistrict || sharedEventRegion || sharedInstitution)) return true;
+    // Büyüklük bilgisi yoksa da yer/kayıt örtüşmesi güçlüyü birleştir.
+    if (item.magnitudes.length === 0 && cluster.magnitudes.length === 0 && similarity >= 0.35) return true;
+    if (similarity >= 0.72) return true;
+  }
+
+  if (sharedInstitution && sharedTopic && similarity >= 0.45) return true;
+  if (sharedDistrict && sharedTopic && similarity >= 0.5) return true;
+  if (sharedEventRegion && sharedTopic && similarity >= 0.5) return true;
+
+  return false;
+}
+
+function mergeItemIntoCluster(cluster, item) {
+  const source = item.sourceRecord || toSourceRecord(item);
+  const alreadyPresent = cluster.sources.some(
+    (existing) =>
+      (existing.url && source.url && existing.url === source.url) ||
+      (!existing.url && !source.url && existing.source === source.source && existing.title === source.title)
+  );
+  if (!alreadyPresent) cluster.sources.push(source);
+
+  cluster.magnitudes = [...new Set([...(cluster.magnitudes || []), ...(item.magnitudes || [])])].sort(
+    (a, b) => a - b
+  );
+  cluster.districts = [...new Set([...(cluster.districts || []), ...(item.districts || [])])];
+  cluster.institutions = [
+    ...new Set([...(cluster.institutions || []), ...(item.institutions || [])]),
+  ];
+  cluster.eventRegions = [...new Set([...(cluster.eventRegions || []), ...(item.eventRegions || [])])];
+  cluster.topics = [...new Set([...(cluster.topics || []), ...(item.topics || [])])];
+
+  cluster.emergency = Boolean(cluster.emergency) || Boolean(item.emergency);
+  cluster.title = [cluster.title, item.title].filter(Boolean).sort((a, b) => b.length - a.length)[0];
+  cluster.summary = [cluster.summary, item.summary].filter(Boolean).sort((a, b) => b.length - a.length)[0];
+  cluster.district = cluster.districts.find((d) => d !== "Muğla (il geneli)") || cluster.district || item.district || null;
+
+  if (item.publishedAt && (!cluster.publishedAt || Date.parse(item.publishedAt) > Date.parse(cluster.publishedAt))) {
+    cluster.publishedAt = item.publishedAt;
+  }
+  if (item.collectedAt && (!cluster.collectedAt || Date.parse(item.collectedAt) > Date.parse(cluster.collectedAt))) {
+    cluster.collectedAt = item.collectedAt;
+  }
+
+  const itemRank = SEVERITY_RANK[item.severity] ?? 2;
+  const clusterRank = SEVERITY_RANK[cluster.severity] ?? 2;
+  if (itemRank > clusterRank) cluster.severity = item.severity;
+
+  // En yeni kaynağın duyu/kaynak bilgisini temsilci yap; ton/şikâyet kaybı olmasın.
+  if (item.collectedAt && (!cluster.representativeCollectedAt || Date.parse(item.collectedAt) >= Date.parse(cluster.representativeCollectedAt))) {
+    cluster.representativeCollectedAt = item.collectedAt;
+    cluster.sentiment = item.sentiment;
+    cluster.sentimentScore = item.sentimentScore;
+    cluster.platform = item.platform;
+    cluster.source = item.source;
+    cluster.url = item.url;
+  }
+  cluster.sourceCount = Math.max(cluster.sources.length, cluster.sourceCount || 1);
+  return cluster;
+}
+
+function finalizeCluster(cluster) {
+  const title = buildClusterTitle({
+    title: cluster.title,
+    summary: cluster.summary,
+    sources: cluster.sources,
+    magnitudes: cluster.magnitudes,
+    districts: cluster.districts,
+    eventRegions: cluster.eventRegions,
+    emergency: cluster.emergency,
+    sourceCount: cluster.sources.length,
+  });
+
+  const representative =
+    cluster.sources
+      .map((source) => ({
+        ...source,
+        publishedAt: source.publishedAt || cluster.publishedAt,
+      }))
+      .sort((a, b) => compareNewestFirst(a, b))[0] || {};
+
+  const classification = classifyMediaItem({
+    title,
+    summary: cluster.summary || "",
+    source: representative.source || cluster.source || "Yerel Basın",
+    platform: representative.platform || cluster.platform || "unknown",
+    url: representative.url || cluster.url,
+    sentiment: cluster.sentiment,
+    sentiment_score: cluster.sentimentScore,
+    severity: cluster.severity,
+  });
+
+  const first = cluster.sources[0] || {};
+  return {
+    id: deterministicId("media_cluster", `${title}|${cluster.publishedAt}`),
+    title,
+    summary: cluster.summary || "",
+    content: [title, cluster.summary].filter(Boolean).join(" — ").slice(0, 1400),
+    url: representative.url || cluster.url || first.url || null,
+    source: representative.source || cluster.source || "Yerel Basın",
+    platform: representative.platform || cluster.platform || "unknown",
+    district: cluster.district,
+    districts: cluster.districts || [],
+    institutions: cluster.institutions || [],
+    eventRegions: cluster.eventRegions || [],
+    topics: cluster.topics || [],
+    magnitudes: cluster.magnitudes || [],
+    emergency: cluster.emergency,
+    severity: cluster.severity || "normal",
+    sentiment: cluster.sentiment || "neutral",
+    sentimentScore: cluster.sentimentScore ?? null,
+    publishedAt: cluster.publishedAt,
+    collectedAt: cluster.collectedAt || new Date().toISOString(),
+    section: classification.section,
+    channel: classification.channel,
+    tone: classification.tone,
+    sourceCount: cluster.sources.length,
+    sources: cluster.sources.map((source) => ({
+      title: source.title,
+      source: source.source,
+      platform: source.platform,
+      url: source.url,
+      publishedAt: source.publishedAt || cluster.publishedAt,
+    })),
+    firstPublishedAt: cluster.sources
+      .map((source) => source.publishedAt)
+      .filter(Boolean)
+      .sort(compareOldestFirst)[0] || cluster.publishedAt,
+    lastPublishedAt: cluster.publishedAt,
+    raw: cluster.raw || null,
+  };
+}
+
+function buildCluster(item) {
+  return {
+    title: item.title,
+    summary: item.summary,
+    url: item.url,
+    source: item.source,
+    platform: item.platform,
+    district: item.district,
+    districts: item.districts || [],
+    institutions: item.institutions || [],
+    eventRegions: item.eventRegions || [],
+    topics: item.topics || [],
+    magnitudes: item.magnitudes || [],
+    emergency: item.emergency,
+    severity: item.severity || "normal",
+    sentiment: item.sentiment || "neutral",
+    sentimentScore: item.sentimentScore ?? null,
+    publishedAt: item.publishedAt,
+    collectedAt: item.collectedAt,
+    sources: [item.sourceRecord || toSourceRecord(item)],
+    representativeCollectedAt: item.collectedAt,
+  };
+}
+
+/**
+ * Aynı olayları 24 saatlik pencerede tek öğeye eşler. Kaynaklar URL/title bazında
+ * tekilleştirilir ve her birinin linki korunur.
+ */
+export function clusterMediaItems(rawItems = [], options = {}) {
+  const now = options.now instanceof Date ? options.now : new Date();
+  const windowHours = Number.isFinite(Number(options.windowHours))
+    ? Number(options.windowHours)
+    : 24;
+  const normalized = normalizeMediaItems(rawItems, { now });
+  const clusters = [];
+
+  for (const item of [...normalized].sort(compareNewestFirst)) {
+    let target = null;
+    for (const cluster of clusters) {
+      if (canMerge(item, cluster, windowHours)) {
+        if (!target || cluster.sources.length < target.sources.length) target = cluster;
+      }
+    }
+    if (target) mergeItemIntoCluster(target, item);
+    else clusters.push(buildCluster(item));
+  }
+
+  return clusters.map(finalizeCluster).sort(compareNewestFirst);
+}
+
+/** Aliased deterministic dedupe API. */
+export function deduplicateMediaItems(rawItems = [], options = {}) {
+  return clusterMediaItems(rawItems, options);
+}
+
+function protocolChangeToItem(change = {}) {
+  const title = pickString(
+    change.title,
+    change.change_title,
+    change.headline,
+    change.name,
+    change.description
+  );
+  if (!title) return null;
+  return {
+    title,
+    summary: pickString(change.description, change.summary, change.body, change.details),
+    source: pickString(change.source, change.source_name, "Muğla Valiliği / Protokol"),
+    platform: "protocol_scrape",
+    url: sanitizeHttpUrl(change.url || change.source_url),
+    district: change.district || null,
+    publishedAt:
+      change.effective_date ||
+      change.published_at ||
+      change.publishedAt ||
+      change.updated_at ||
+      change.created_at ||
+      new Date().toISOString(),
+    severity: pickString(change.severity, "normal"),
+    sentiment: "neutral",
+  };
+}
+
+function flattenInputs(inputs = {}) {
+  const items = [];
+  if (Array.isArray(inputs.items)) items.push(...inputs.items);
+  if (Array.isArray(inputs.mediaItems)) items.push(...inputs.mediaItems);
+  if (Array.isArray(inputs.socialPosts)) items.push(...inputs.socialPosts);
+  if (Array.isArray(inputs.monitorData)) items.push(...inputs.monitorData);
+  if (Array.isArray(inputs.alerts)) items.push(...inputs.alerts);
+  if (Array.isArray(inputs.protocolChanges)) {
+    for (const change of inputs.protocolChanges) {
+      const item = protocolChangeToItem(change);
+      if (item) items.push(item);
+    }
+  }
+  if (Array.isArray(inputs.protocolMembers)) {
+    // Protokol üyelerini statik rozet olarak doldurmazsak da, atama/değişiklik
+    // kayıtları yukarıdaki protocolChanges kanalından gelir. Üyeler yalnızca
+    // doğrudan "atama/görev" alanı olanlara indirgenir.
+    for (const member of inputs.protocolMembers) {
+      if (!member) continue;
+      const text = `${member.unvan || ""} ${member.kategori || ""}`;
+      if (/(atama|atandı|atandi|görev|değişiklik|degisiklik)/i.test(text)) {
+        items.push({
+          title: `${member.isim || "Protokol üyesi"} — ${member.unvan || "görev"}`,
+          summary: member.kategori || "",
+          source: "Muğla Valiliği / Protokol",
+          platform: "protocol_scrape",
+          publishedAt: member.updated_at || new Date().toISOString(),
+        });
+      }
+    }
+  }
+  return items;
+}
+
+/**
+ * Ham inputlardan 4 bölümlük, tekilleştirilmiş medya bülteni üretir.
+ * `socialPosts`, `monitorData`, `alerts`, `protocolChanges` birlikte verilebilir.
+ */
+export function buildMediaDigest(inputs = {}) {
+  const now = inputs.now instanceof Date ? inputs.now : new Date();
+  const rawItems = flattenInputs(inputs);
+  const normalized = normalizeMediaItems(rawItems, { now });
+  const clusters = clusterMediaItems(normalized, { now });
+  const items = clusters
+    .map((cluster) => ({
+      ...cluster,
+      section: classifyMediaItem(cluster).section,
+      channel: classifyMediaItem(cluster).channel,
+      tone: classifyMediaItem(cluster).tone,
+    }))
+    .sort((a, b) => {
+      const sectionRank = { acil_saha_deprem: 0, kurum_protokol: 1, vatandas_sesi: 2, ilan_duyuru_kultur: 3 };
+      const rankDiff = sectionRank[a.section] - sectionRank[b.section];
+      if (rankDiff !== 0) return rankDiff;
+      const severityDiff = (SEVERITY_RANK[b.severity] ?? 2) - (SEVERITY_RANK[a.severity] ?? 2);
+      if (severityDiff !== 0) return severityDiff;
+      return compareNewestFirst(a, b);
+    });
+
+  const sections = MEDIA_SECTIONS.map((definition) => ({
+    ...definition,
+    items: items.filter((item) => item.section === definition.id),
+  }));
+
+  const bySection = Object.fromEntries(
+    MEDIA_SECTIONS.map((definition) => [definition.id, sections.find((s) => s.id === definition.id)?.items.length ?? 0])
+  );
+
+  return {
+    generatedAt: now.toISOString(),
+    items,
+    sections,
+    counts: {
+      total: items.length,
+      sources: items.reduce((sum, item) => sum + item.sourceCount, 0),
+      duplicatesMerged: Math.max(0, normalized.length - items.length),
+      bySection,
+    },
+  };
+}
+
+function formatDigestDate(now = new Date()) {
+  try {
+    return new Intl.DateTimeFormat("tr-TR", {
+      timeZone: "Europe/Istanbul",
+      day: "numeric",
+      month: "long",
+      year: "numeric",
+      weekday: "long",
+    }).format(now);
+  } catch {
+    return now.toISOString().slice(0, 10);
+  }
+}
+
+function escapeHtml(value) {
+  return String(value ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+function escapeTelegram(value) {
+  return String(value ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;");
+}
+
+function safeLink(url) {
+  if (!url) return null;
+  try {
+    const parsed = new URL(url);
+    return parsed.protocol === "https:" || parsed.protocol === "http:" ? parsed.toString() : null;
+  } catch {
+    return null;
+  }
+}
+
+function sourceListText(item) {
+  return (item.sources || [])
+    .map((source) => {
+      const label = source.source || source.platform || "Kaynak";
+      const url = safeLink(source.url);
+      return url ? `${label} — ${url}` : label;
+    })
+    .join(" | ");
+}
+
+function itemMetaText(item) {
+  const parts = [`Kanal: ${item.channel}`, `Ton: ${item.tone}`];
+  if (item.district) parts.push(`İlçe: ${item.district}`);
+  if (item.sourceCount > 1) parts.push(`${item.sourceCount} kaynak`);
+  if (item.magnitudes?.length) parts.push(`Büyüklük: ${formatMagnitudeRange(item.magnitudes)}`);
+  return parts.join(" · ");
+}
+
+/**
+ * Düz metin (e-posta plain text / Telegram ön cevap) sürümü.
+ * Boş bölümler atlanır; her öğede kaynak linkleri yer alır.
+ */
+export function renderMediaDigestText(digest, options = {}) {
+  const now = options.now instanceof Date ? options.now : new Date(digest?.generatedAt || Date.now());
+  const siteUrl = safeLink(options.siteUrl) || "https://muglamonitor.vercel.app";
+  const body = renderMediaDigestSectionsText(digest, options);
+  const lines = [
+    "Muğla Monitör — Medya İzleme Özeti",
+    formatDigestDate(now),
+    "",
+    body,
+    "",
+    `Canlı Panel: ${siteUrl}`,
+    "Saha gözlemlerinizi ve yerel bildirimlerinizi Muğla Monitör üzerinden iletebilirsiniz.",
+  ];
+  return lines.filter((line, index, array) => !(line === "" && array[index - 1] === "")).join("\n").trim();
+}
+
+function renderMediaDigestSectionsHtml(digest, options = {}) {
+  const maxPerSection = Number.isFinite(Number(options.maxPerSection))
+    ? Number(options.maxPerSection)
+    : 8;
+  const sectionsHtml = (digest?.sections || [])
+    .filter((section) => section.items?.length > 0)
+    .map((section) => {
+      const cards = section.items.slice(0, maxPerSection).map((item) => {
+        const sources = (item.sources || []).slice(0, 8);
+        const sourceRows = sources
+          .map((source) => {
+            const url = safeLink(source.url);
+            const label = escapeHtml(source.source || source.platform || "Kaynak");
+            return url
+              ? `<li>${label} — <a href="${escapeHtml(url)}" style="color:#34d399;text-decoration:underline;">Kaynak ↗</a></li>`
+              : `<li>${label}</li>`;
+          })
+          .join("");
+        return `
+          <tr>
+            <td style="padding:11px 12px;background:#111b29;border:1px solid #1e293b;border-radius:8px;">
+              <div style="font-size:12px;line-height:1.5;color:#f1f5f9;">
+                <span style="display:inline-block;padding:1px 7px;border-radius:4px;background:#064e3b;border:1px solid #10b981;color:#6ee7b7;font-size:10px;font-weight:700;margin-right:6px;">${escapeHtml(section.emoji)} ${escapeHtml(section.title)}</span>
+                <span style="color:#94a3b8;font-size:11px;">Kanal: ${escapeHtml(item.channel)} · Ton: ${escapeHtml(item.tone)}</span>
+              </div>
+              <div style="display:block;margin-top:5px;font-size:14px;line-height:1.5;color:#f8fafc;font-weight:600;">${escapeHtml(item.title)}</div>
+              ${item.summary ? `<div style="font-size:12px;line-height:1.55;color:#cbd5e1;margin-top:4px;">${escapeHtml(item.summary)}</div>` : ""}
+              <div style="font-size:11px;line-height:1.5;color:#94a3b8;margin-top:6px;">${escapeHtml(itemMetaText(item))}</div>
+              ${sourceRows ? `<ul style="margin:6px 0 0;padding-left:16px;color:#cbd5e1;font-size:11px;line-height:1.5;">${sourceRows}</ul>` : ""}
+            </td>
+          </tr>
+          <tr style="height:6px;"><td style="font-size:0;line-height:0;">&nbsp;</td></tr>`;
+      }).join("");
+
+      return `
+        <tr>
+          <td style="padding:16px 24px 4px;">
+            <h2 style="margin:0 0 10px;font-size:15px;font-weight:700;color:#f8fafc;border-left:3px solid #10b981;padding-left:10px;">
+              ${escapeHtml(section.emoji)} ${escapeHtml(section.title)}
+            </h2>
+            <table role="presentation" width="100%" cellspacing="0" cellpadding="0">
+              ${cards}
+            </table>
+          </td>
+        </tr>`;
+    })
+    .join("");
+
+  return sectionsHtml;
+}
+
+function renderMediaDigestSectionsText(digest, options = {}) {
+  const maxPerSection = Number.isFinite(Number(options.maxPerSection))
+    ? Number(options.maxPerSection)
+    : 8;
+  const lines = [];
+
+  for (const section of digest?.sections || []) {
+    if (!section.items?.length) continue;
+    lines.push(`${section.emoji} ${section.title}`);
+    section.items.slice(0, maxPerSection).forEach((item, index) => {
+      lines.push(`${index + 1}. ${item.title}`);
+      if (item.summary) lines.push(`   ${truncate(item.summary, 500)}`);
+      lines.push(`   ${itemMetaText(item)}`);
+      const sources = (item.sources || []).slice(0, 10);
+      if (sources.length > 0) {
+        for (const source of sources) {
+          const url = safeLink(source.url);
+          lines.push(`   - ${source.source || source.platform || "Kaynak"}${url ? ` — ${url}` : ""}`);
+        }
+      }
+      if (item.sourceCount > sources.length) {
+        lines.push(`   ... ve ${item.sourceCount - sources.length} diğer kaynak`);
+      }
+    });
+    if (section.items.length > maxPerSection) {
+      lines.push(`   ... ve ${section.items.length - maxPerSection} daha`);
+    }
+    lines.push("");
+  }
+
+  return lines.join("\n").trim();
+}
+
+/**
+ * E-posta HTML sürümü. Koyu/zümrüt uyumlu, tek bir 620px kart içinde
+ * 4 bölüm; yalnızca dolu bölümler yazılır.
+ */
+export function renderMediaDigestHtml(digest, options = {}) {
+  const now = options.now instanceof Date ? options.now : new Date(digest?.generatedAt || Date.now());
+  const siteUrl = safeLink(options.siteUrl) || "https://muglamonitor.vercel.app";
+  const dateLabel = escapeHtml(formatDigestDate(now));
+  const sectionsHtml = renderMediaDigestSectionsHtml(digest, options);
+
+  return `<!doctype html>
+<html lang="tr">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta name="color-scheme" content="dark" />
+    <title>Muğla Monitör — Medya İzleme Özeti</title>
+  </head>
+  <body style="margin:0;padding:0;background-color:#090d12;color:#f1f5f9;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;-webkit-font-smoothing:antialiased;">
+    <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background-color:#090d12;padding:20px 10px;">
+      <tr>
+        <td align="center">
+          <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:640px;background-color:#0f1722;border:1px solid #1e293b;border-radius:14px;overflow:hidden;">
+            <tr>
+              <td style="background-color:#0c1a16;border-bottom:1px solid #134e4a;padding:22px 24px;">
+                <div style="font-size:11px;font-weight:700;letter-spacing:2px;text-transform:uppercase;color:#34d399;">Muğla Monitör · Medya İzleme</div>
+                <h1 style="margin:6px 0 4px;font-size:22px;line-height:1.25;font-weight:800;color:#ffffff;">4-Bölümlük Bülten</h1>
+                <div style="font-size:13px;color:#94a3b8;">${dateLabel}</div>
+              </td>
+            </tr>
+            ${sectionsHtml || `<tr><td style="padding:20px 24px;font-size:13px;color:#a7f3d0;">Bu dönem için gösterilebilir medya kaydı bulunmuyor.</td></tr>`}
+            <tr>
+              <td style="padding:16px 24px 0;">
+                <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background:#08241d;border:1px solid #10b981;border-radius:10px;">
+                  <tr>
+                    <td style="padding:12px 16px;font-size:12px;line-height:1.6;color:#d1fae5;">
+                      Kaynak bağlantıları ilgili yayına/gönderiye yönlendirir. Bu özet yalnızca doğrulanmış veya gelen kanaldaki kayıtları içerir.
+                    </td>
+                  </tr>
+                </table>
+              </td>
+            </tr>
+            <tr>
+              <td align="center" style="padding:22px 24px 24px;">
+                <a href="${escapeHtml(siteUrl)}" style="display:inline-block;background-color:#10b981;color:#052e16;font-size:14px;font-weight:700;text-decoration:none;padding:12px 24px;border-radius:8px;">Muğla Monitör Canlı Paneli Aç</a>
+              </td>
+            </tr>
+          </table>
+        </td>
+      </tr>
+    </table>
+  </body>
+</html>`;
+}
+
+function telegramItemLines(item, maxSources = 8) {
+  const lines = [`• <b>${escapeTelegram(item.title)}</b>`];
+  if (item.summary) lines.push(`  ${escapeTelegram(truncate(item.summary, 420))}`);
+  lines.push(`  <i>${escapeTelegram(itemMetaText(item))}</i>`);
+  const sources = (item.sources || []).slice(0, maxSources);
+  for (const source of sources) {
+    const url = safeLink(source.url);
+    const label = escapeTelegram(source.source || source.platform || "Kaynak");
+    lines.push(
+      url
+        ? `  - <a href="${escapeTelegram(url)}">${label} ↗</a>`
+        : `  - ${label}`
+    );
+  }
+  if (item.sourceCount > sources.length) {
+    lines.push(`  ... ve ${item.sourceCount - sources.length} diğer kaynak`);
+  }
+  return lines;
+}
+
+function buildTelegramMessage(digest, options, maxPerSection) {
+  const now = options.now instanceof Date ? options.now : new Date(digest?.generatedAt || Date.now());
+  const siteUrl = safeLink(options.siteUrl) || "https://muglamonitor.vercel.app";
+  const parts = [
+    `📍 <b>Muğla Monitör — Medya İzleme</b>`,
+    `<i>${escapeTelegram(formatDigestDate(now))}</i>`,
+    "",
+  ];
+
+  for (const section of digest?.sections || []) {
+    if (!section.items?.length) continue;
+    parts.push(`${section.emoji} <b>${escapeTelegram(section.title)}</b>`);
+    section.items.slice(0, maxPerSection).forEach((item) => {
+      parts.push(...telegramItemLines(item));
+    });
+    if (section.items.length > maxPerSection) {
+      parts.push(`... ve ${section.items.length - maxPerSection} daha`);
+    }
+    parts.push("");
+  }
+
+  parts.push(`🔗 <a href="${escapeTelegram(siteUrl)}">Muğla Monitör Canlı Panel</a>`);
+  parts.push("Saha gözlemlerinizi ve yerel bildirimlerinizi iletebilir, bülteni paylaşabilirsiniz.");
+  return parts.join("\n");
+}
+
+/** Telegram HTML (`parse_mode: HTML`) sürümü. Uzunluk sınırına göre öğe keser, etiket yarım kalmaz. */
+export function renderMediaDigestTelegramHtml(digest, options = {}) {
+  const maxLength = Number.isFinite(Number(options.maxLength))
+    ? Number(options.maxLength)
+    : 3900;
+  const siteUrl = safeLink(options.siteUrl) || "https://muglamonitor.vercel.app";
+  const now = options.now instanceof Date ? options.now : new Date(digest?.generatedAt || Date.now());
+
+  for (let maxPerSection = 8; maxPerSection >= 1; maxPerSection -= 1) {
+    const message = buildTelegramMessage(digest, { ...options, now, siteUrl }, maxPerSection);
+    if (message.length <= maxLength) return message;
+  }
+
+  // Son çare: yalnızca başlık + en yeni tek öğe.
+  const single = digest?.sections?.find((section) => section.items?.length > 0)?.items?.[0];
+  const fallback = single
+    ? `📍 <b>Muğla Monitör — Medya İzleme</b>\n• <b>${escapeTelegram(single.title)}</b>\n${telegramItemLines(single, 3).join("\n")}\n🔗 <a href="${escapeTelegram(siteUrl)}">Canlı Panel</a>`
+    : `📍 <b>Muğla Monitör — Medya İzleme</b>\n🔗 <a href="${escapeTelegram(siteUrl)}">Canlı Panel</a>`;
+  return fallback.length <= maxLength ? fallback : `${fallback.slice(0, Math.max(0, maxLength - 40))}…`;
+}
+
+/** E-posta için { subject, html, text, counts } üretir. */
+export function buildMediaDigestEmail(inputsOrDigest, options = {}) {
+  const digest = inputsOrDigest && Array.isArray(inputsOrDigest.sections) ? inputsOrDigest : buildMediaDigest(inputsOrDigest || {});
+  const now = options.now instanceof Date ? options.now : new Date(digest?.generatedAt || Date.now());
+  const siteUrl = safeLink(options.siteUrl) || "https://muglamonitor.vercel.app";
+  const unsubscribeUrl = options.unsubscribeUrl || `${siteUrl}/?newsletter_manage=1`;
+  const html = renderMediaDigestHtml(digest, { ...options, now, siteUrl });
+  const text = renderMediaDigestText(digest, { ...options, now, siteUrl });
+  return {
+    subject: "Muğla Monitör — Medya İzleme Özeti",
+    html,
+    text,
+    unsubscribeUrl,
+    counts: digest?.counts || null,
+  };
+}
+
+/**
+ * Ajan/dispatcher için pratik sarmalar. `buildAgentTelegramDigestHtml` ve
+ * `buildAgentNewsletterEmailHtml` bu sarmalları kullanır.
+ */
+export function buildMediaMonitoringDigest(inputs = {}) {
+  return buildMediaDigest(inputs);
+}
+
+export function buildMediaMonitoringTelegramHtml(inputs = {}) {
+  const digest = buildMediaDigest(inputs);
+  return renderMediaDigestTelegramHtml(digest, {
+    now: inputs.now,
+    siteUrl: inputs.siteUrl,
+  });
+}
+
+export function buildMediaMonitoringEmail(inputs = {}) {
+  const digest = buildMediaDigest(inputs);
+  return buildMediaDigestEmail(digest, {
+    now: inputs.now,
+    siteUrl: inputs.siteUrl,
+    unsubscribeUrl: inputs.unsubscribeUrl,
+  });
+}
+
+export function buildMediaMonitoringText(inputs = {}) {
+  const digest = buildMediaDigest(inputs);
+  return renderMediaDigestText(digest, { now: inputs.now, siteUrl: inputs.siteUrl });
+}
+
+export {
+  extractDistricts,
+  extractInstitutions,
+  extractMagnitudes,
+  isEmergencyText,
+  matchesAny,
+  normalizeMediaText,
+  renderMediaDigestSectionsHtml,
+  renderMediaDigestSectionsText,
+};

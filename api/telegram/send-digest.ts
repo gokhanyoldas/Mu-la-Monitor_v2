@@ -267,36 +267,44 @@ export async function sendDailyTelegramDigest(options?: {
   // Veri tazeliği: yalnızca son 48 saat içindeki kayıtlar sorgulanır.
   const freshnessCutoff = getFreshnessCutoffIso(now);
 
-  const [monitorData, alerts, protocolMembers, aiSummaries] = await Promise.all([
-    supabaseRestGet<MonitorDataRow>(
-      supabaseUrl,
-      supabaseKey,
-      "monitor_data",
-      `select=source,district_name,content,sentiment,category,created_at&created_at=gte.${freshnessCutoff}&order=created_at.desc&limit=30`,
-      fetchImpl
-    ),
-    supabaseRestGet<AlertEventRow>(
-      supabaseUrl,
-      supabaseKey,
-      "alert_events",
-      `select=*&created_at=gte.${freshnessCutoff}&order=created_at.desc&limit=15`,
-      fetchImpl
-    ),
-    supabaseRestGet<ProtocolMemberRow>(
-      supabaseUrl,
-      supabaseKey,
-      "protocol_members",
-      "select=*&order=updated_at.desc&limit=500",
-      fetchImpl
-    ),
-    supabaseRestGet<AiSummaryRow>(
-      supabaseUrl,
-      supabaseKey,
-      "ai_summaries",
-      `select=*&generated_at=gte.${freshnessCutoff}&order=date.desc&limit=5`,
-      fetchImpl
-    ),
-  ]);
+  const [monitorData, alerts, protocolMembers, aiSummaries, socialPosts] =
+    await Promise.all([
+      supabaseRestGet<MonitorDataRow>(
+        supabaseUrl,
+        supabaseKey,
+        "monitor_data",
+        `select=source,district_name,content,sentiment,category,created_at&created_at=gte.${freshnessCutoff}&order=created_at.desc&limit=30`,
+        fetchImpl
+      ),
+      supabaseRestGet<AlertEventRow>(
+        supabaseUrl,
+        supabaseKey,
+        "alert_events",
+        `select=*&created_at=gte.${freshnessCutoff}&order=created_at.desc&limit=15`,
+        fetchImpl
+      ),
+      supabaseRestGet<ProtocolMemberRow>(
+        supabaseUrl,
+        supabaseKey,
+        "protocol_members",
+        "select=*&order=updated_at.desc&limit=500",
+        fetchImpl
+      ),
+      supabaseRestGet<AiSummaryRow>(
+        supabaseUrl,
+        supabaseKey,
+        "ai_summaries",
+        `select=*&generated_at=gte.${freshnessCutoff}&order=date.desc&limit=5`,
+        fetchImpl
+      ),
+      supabaseRestGet(
+        supabaseUrl,
+        supabaseKey,
+        "social_posts",
+        `select=id,platform,author,content,sentiment,region,url,keywords_matched,raw_metadata,published_at,collected_at&or=(published_at.gte.${freshnessCutoff},collected_at.gte.${freshnessCutoff})&order=collected_at.desc&limit=100`,
+        fetchImpl
+      ),
+    ]);
 
   const resolvedSiteUrl = env.PUBLIC_APP_URL
     ? String(env.PUBLIC_APP_URL)
@@ -310,6 +318,7 @@ export async function sendDailyTelegramDigest(options?: {
     alerts,
     protocolMembers,
     aiSummaries,
+    socialPosts,
     siteUrl: resolvedSiteUrl,
   });
 

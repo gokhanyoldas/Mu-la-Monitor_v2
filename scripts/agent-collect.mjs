@@ -55,6 +55,10 @@ function isXmlWellFormed(xml) {
  * yeniden deneyen fetch sarmalayıcı. Node.js 20+ yerleşik `fetch` ve
  * `AbortSignal.timeout` kullanır.
  */
+function redactUrlsInLog(message) {
+  return String(message ?? "").replace(/https?:\/\/\S+/g, "[REDACTED_URL]");
+}
+
 export async function fetchWithRetry(fetchFn, url, init = {}, retryOpts = {}) {
   const maxRetries = Number.isInteger(retryOpts.maxRetries) ? retryOpts.maxRetries : 2;
   const baseDelayMs = Number.isFinite(retryOpts.retryDelayMs) ? retryOpts.retryDelayMs : 800;
@@ -87,7 +91,9 @@ export async function fetchWithRetry(fetchFn, url, init = {}, retryOpts = {}) {
       if (attempt < maxRetries) {
         const delay = baseDelayMs * (attempt + 1);
         console.warn(
-          `[1. Ajan] [${label}] Geçici ağ hatası (deneme ${attempt + 1}/${maxRetries + 1}): ${err?.message || err} — ${delay}ms sonra tekrar deneniyor...`
+          `[1. Ajan] [${label}] Geçici ağ hatası (deneme ${attempt + 1}/${maxRetries + 1}): ${redactUrlsInLog(
+            err?.message || err
+          )} — ${delay}ms sonra tekrar deneniyor...`
         );
         await sleep(delay);
         continue;
@@ -564,15 +570,57 @@ export function buildGroundingPrompt(group, now = new Date()) {
 // ──────────────────────────────────────────────────────────────────────────────
 
 /**
+ * İsteğe bağlı ek RSS/Atom feed'leri için ortam değişkenini okur.
+ *
+ * `EXTRA_RSS_FEEDS` yalnızca virgül (veya satır sonu) ayraçlı http/https URL'leri
+ * kabul eder, tekrarlari temizler ve en fazla 20 feed'e indirger.
+ * URL'ler hiçbir log/hatalı mesajda yazdırılmaz; yalnızca sayısı kullanılır.
+ */
+export function readExtraRssFeeds(env = process.env) {
+  const raw = typeof env?.EXTRA_RSS_FEEDS === "string" ? env.EXTRA_RSS_FEEDS : "";
+  const urls = raw
+    .split(/[\n,]+/)
+    .map((value) => value.trim())
+    .filter(Boolean);
+  const valid = [];
+  const seen = new Set();
+  for (const value of urls) {
+    if (seen.has(value)) continue;
+    try {
+      const parsed = new URL(value);
+      if (parsed.protocol !== "http:" && parsed.protocol !== "https:") continue;
+      seen.add(value);
+      valid.push(value);
+      if (valid.length >= 20) break;
+    } catch {
+      // Geçersiz/kırık feed URL'si sessizce atlanır (URL loglanmaz).
+    }
+  }
+  return valid;
+}
+
+/**
  * Google News RSS/Atom yedeği: Gemini kota tükenmesi durumunda Muğla başlıklarını
  * ücretsiz açık kaynaklardan sentezler.
  * feedsmith v3.x kullanarak RSS 2.0, Atom 1.0 ve JSON Feed'i standartlaştırır.
+ *
+ * `EXTRA_RSS_FEEDS` ortam değişkeni tanımlandığında Talkwalker/Google Alerts gibi
+ * ücretsiz RSS akışları da bu yedeye eklenir. Değişken boşsa davranış tamamen
+ * eskisiyle aynıdır.
  */
-export async function fetchOpenSourceRssFallback(group, fetchImpl = globalThis.fetch, now = new Date()) {
+export async function fetchOpenSourceRssFallback(
+  group,
+  fetchImpl = globalThis.fetch,
+  now = new Date(),
+  extraFeeds = readExtraRssFeeds()
+) {
   if (typeof fetchImpl !== "function") return [];
   const districts = Array.isArray(group?.districts) ? group.districts : ["Muğla"];
 
   // Multiple RSS/Atom sources for better coverage (Google News + optional local sources)
+  const extra = (Array.isArray(extraFeeds) ? extraFeeds : readExtraRssFeeds())
+    .map((url, index) => ({ label: "EXTRA_RSS_FEED", url, extra: true, index }));
+
   const rssSources = [
     {
       label: "Google News (Muğla Genel)",
@@ -582,6 +630,7 @@ export async function fetchOpenSourceRssFallback(group, fetchImpl = globalThis.f
       label: "Google News (İlçe Odaklı)",
       url: `https://news.google.com/rss/search?q=${encodeURIComponent(districts.slice(0, 4).join(" OR "))}&hl=tr&gl=TR&ceid=TR:tr`,
     },
+    ...extra,
   ];
 
   const limit = pLimitDefault;
@@ -617,9 +666,15 @@ export async function fetchOpenSourceRssFallback(group, fetchImpl = globalThis.f
   const rssCutoffMs = Date.parse(getFreshnessCutoffIso(now));
 
   for (const { source, xml, error } of results) {
+    const sourceTag = source.extra ? "EXTRA RSS" : `RSS ${source.label}`;
     if (error || !xml || typeof xml !== "string") {
       if (error) {
-        console.warn(`[1. Ajan] [RSS ${source.label}] Atlandı: ${error}`);
+        // Ek feed URL'leri/log mesajları asla yazdırılmaz.
+        console.warn(
+          source.extra
+            ? "[1. Ajan] [EXTRA RSS] Atlandı (ağlı hata)."
+            : `[1. Ajan] [${sourceTag}] Atlandı: ${error}`
+        );
       }
       continue;
     }
@@ -627,7 +682,7 @@ export async function fetchOpenSourceRssFallback(group, fetchImpl = globalThis.f
     // XML well-formedness kontrolü: feedsmith bozuk XML'leri de parse edebilir,
     // ama eksik kapanış etiketleri veri kaybına yol açabilir.
     if (!isXmlWellFormed(xml)) {
-      console.warn(`[1. Ajan] [RSS ${source.label}] Parse hatası (bozuk XML: eksik kapanış etiketleri), kaynak atlanıyor`);
+      console.warn(`[1. Ajan] [${sourceTag}] Parse hatası (bozuk XML: eksik kapanış etiketleri), kaynak atlanıyor`);
       continue;
     }
 
@@ -637,7 +692,11 @@ export async function fetchOpenSourceRssFallback(group, fetchImpl = globalThis.f
     try {
       result = parseFeed(xml, { url: source.url });
     } catch (parseErr) {
-      console.warn(`[1. Ajan] [RSS ${source.label}] Parse hatası, kaynak atlanıyor: ${parseErr?.message || parseErr}`);
+      console.warn(
+        source.extra
+          ? "[1. Ajan] [EXTRA RSS] Parse hatası, kaynak atlanıyor."
+          : `[1. Ajan] [${sourceTag}] Parse hatası, kaynak atlanıyor: ${parseErr?.message || parseErr}`
+      );
       continue;
     }
 
@@ -731,7 +790,11 @@ export async function fetchOpenSourceRssFallback(group, fetchImpl = globalThis.f
         region: districts[0] || "Muğla",
         url: sanitizeHttpUrl(rawLink),
         keywords_matched: districts.slice(0, 2),
-        raw_metadata: { origin: `google_news_rss_fallback:${source.label}` },
+        raw_metadata: {
+          origin: source.extra
+            ? `extra_rss_feed:${source.index}`
+            : `google_news_rss_fallback:${source.label}`,
+        },
         published_at: parsedDate,
         collected_at: now.toISOString(),
       });
