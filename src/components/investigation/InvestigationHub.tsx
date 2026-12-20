@@ -8,7 +8,8 @@ import { InvestigationGraph } from "@/components/investigation/InvestigationGrap
 import { InterrogationRoomConsole } from "@/components/investigation/InterrogationRoomConsole";
 import { MuglaNetworkDiagram } from "@/components/dashboard/MuglaNetworkDiagram";
 import { LiveCivicGraph } from "@/components/investigation/LiveCivicGraph";
-import { Radio, Network, FileSearch, Share2 } from "lucide-react";
+import { Radio, Network, FileSearch, Share2, Sparkles } from "lucide-react";
+import { ContentStudio } from "@/components/content/ContentStudio";
 import { useUnifiedIntelligence } from "@/contexts/UnifiedIntelligenceContext";
 import { useTranslation } from "@/hooks/useTranslation";
 import { PanelHelpTooltip } from "@/components/dashboard/PanelHelpTooltip";
@@ -25,10 +26,26 @@ import {
   type LiveAlertRecord,
 } from "@/services/liveDiagramBuilder";
 
-export type InvestigationHubView = "verification" | "protocol_network" | "civic_live";
+export type InvestigationHubView = "verification" | "protocol_network" | "civic_live" | "studio";
 
-export const InvestigationHub: React.FC<{ initialView?: InvestigationHubView }> = ({
+export interface InvestigationHubProps {
+  initialView?: InvestigationHubView;
+  /** Strict admin-only: the studio view/button is rendered only for admins. */
+  canAccessStudio?: boolean;
+  onViewChange?: (view: InvestigationHubView) => void;
+}
+
+const VIEW_TO_MODE: Record<InvestigationHubView, "investigation" | "topology" | "civic" | "studio"> = {
+  verification: "investigation",
+  protocol_network: "topology",
+  civic_live: "civic",
+  studio: "studio",
+};
+
+export const InvestigationHub: React.FC<InvestigationHubProps> = ({
   initialView = "verification",
+  canAccessStudio = false,
+  onViewChange,
 }) => {
   const { dynamicDossiers, activeDynamicDossierId, setActiveDynamicDossierId } =
     useUnifiedIntelligence();
@@ -38,13 +55,29 @@ export const InvestigationHub: React.FC<{ initialView?: InvestigationHubView }> 
   const socialFeed = useMonitorStore(selectSocialFeed);
   const storeProtocol = useMonitorStore(selectProtocolMembers);
 
-  const [viewMode, setViewMode] = useState<"investigation" | "topology" | "civic">(
+  const [viewMode, setViewMode] = useState<"investigation" | "topology" | "civic" | "studio">(
     initialView === "protocol_network"
       ? "topology"
       : initialView === "civic_live"
         ? "civic"
-        : "investigation"
+        : initialView === "studio"
+          ? "studio"
+          : "investigation"
   );
+
+  // URL → görünüm senkronu. Doğrudan ?view=studio admin değilse verification'a düşer.
+  useEffect(() => {
+    if (initialView === "studio" && !canAccessStudio) {
+      setViewMode("investigation");
+      return;
+    }
+    setViewMode(VIEW_TO_MODE[initialView]);
+  }, [initialView, canAccessStudio]);
+
+  const updateView = (next: InvestigationHubView) => {
+    setViewMode(VIEW_TO_MODE[next]);
+    onViewChange?.(next);
+  };
 
   const storeProtocolList = useMemo(
     () => (Array.isArray(storeProtocol) ? storeProtocol : []),
@@ -200,7 +233,7 @@ export const InvestigationHub: React.FC<{ initialView?: InvestigationHubView }> 
           <button
             type="button"
             data-testid="hub-toggle-civic"
-            onClick={() => setViewMode("civic")}
+            onClick={() => updateView("civic_live")}
             className={`px-3 py-1.5 rounded-md font-bold transition-all cursor-pointer flex items-center gap-1.5 ${
               viewMode === "civic"
                 ? "bg-sky-600 text-white shadow-lg shadow-sky-900/40"
@@ -210,6 +243,22 @@ export const InvestigationHub: React.FC<{ initialView?: InvestigationHubView }> 
             <Share2 className="w-3.5 h-3.5" />
             <span>{t("Canlı İlişki Ağı")}</span>
           </button>
+
+          {canAccessStudio && (
+            <button
+              type="button"
+              data-testid="hub-toggle-studio"
+              onClick={() => updateView("studio")}
+              className={`px-3 py-1.5 rounded-md font-bold transition-all cursor-pointer flex items-center gap-1.5 ${
+                viewMode === "studio"
+                  ? "bg-emerald-600 text-white shadow-lg shadow-emerald-900/40"
+                  : "text-slate-400 hover:text-white"
+              }`}
+            >
+              <Sparkles className="w-3.5 h-3.5" />
+              <span>{t("İçerik Stüdyosu")}</span>
+            </button>
+          )}
         </div>
       </div>
 
@@ -258,7 +307,9 @@ export const InvestigationHub: React.FC<{ initialView?: InvestigationHubView }> 
       )}
 
       {/* ── MOD A: CANLI HABER DOĞRULAMA & İLİŞKİ AĞI ── */}
-      {viewMode === "investigation" ? (
+      {viewMode === "studio" && canAccessStudio ? (
+        <ContentStudio />
+      ) : viewMode === "investigation" ? (
         <div className="space-y-4">
           <InterrogationRoomConsole
             dataset={liveDataset}

@@ -38,6 +38,9 @@ export function parseTabFromParams(params: URLSearchParams): {
     if (rawTab === "diyagram" && rawView === "civic") {
       return { tab: "diyagram", hubView: "civic_live" };
     }
+    if (rawTab === "diyagram" && rawView === "studio") {
+      return { tab: "diyagram", hubView: "studio" };
+    }
     return {
       tab: rawTab as DashboardTab,
       hubView: "verification",
@@ -125,11 +128,26 @@ export function useMonitorUrlState() {
     [searchParams, setSearchParams, setStoreDistrict]
   );
 
+  const setHubView = useCallback(
+    (nextView: InvestigationHubView) => {
+      const next = new URLSearchParams(searchParams);
+      if (next.get("tab") !== "diyagram") next.set("tab", "diyagram");
+      if (nextView === "studio") next.set("view", "studio");
+      else if (nextView === "protocol_network") next.set("view", "network");
+      else if (nextView === "civic_live") next.set("view", "civic");
+      else next.delete("view");
+      if (next.toString() === searchParams.toString()) return;
+      setSearchParams(next, { replace: false });
+    },
+    [searchParams, setSearchParams]
+  );
+
   return {
     activeTab,
     hubInitialView,
     activeDistrict,
     setActiveTab,
     setActiveDistrict,
+    setHubView,
   };
 }
