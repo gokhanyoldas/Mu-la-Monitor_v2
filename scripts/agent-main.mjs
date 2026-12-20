@@ -373,6 +373,26 @@ export async function runAutonomousAgent(options = {}) {
 
   const findings = normalizeAgentFindings(parsedJson || {}, group, groundingChunks);
 
+  // 4b (backfill): findings.posts boşsa zaten yüklü olan son 48 saatteki
+  // Muğla-verified social_posts kayıtlarını tarar (deduped backfill).
+  // Her çalışmada [1. Ajan] Otomatik Güncellenen Veriler loglanır (sıfır yeni satır olsa bile).
+  let metricFreshnessBackfillUsed = false;
+  if (!Array.isArray(findings.posts) || findings.posts.length === 0) {
+    const freshnessFindings = runMetricFreshnessEngine(recentSocialPosts, now);
+    if (freshnessFindings.posts && freshnessFindings.posts.length > 0) {
+      findings.posts = freshnessFindings.posts;
+      findings.new_keywords = [
+        ...(findings.new_keywords || []),
+        ...freshnessFindings.new_keywords,
+      ];
+      metricFreshnessBackfillUsed = true;
+    }
+  }
+  console.log(
+    `[1. Ajan] Otomatik Güncellenen Veriler | findings.posts=${findings.posts?.length ?? 0} ` +
+      `| metric_freshness_backfill=${metricFreshnessBackfillUsed} | social_posts_loaded=${recentSocialPosts.length}`
+  );
+
   const { keywordRows, postRows, alertRows, cacheRows } = buildSupabasePayloads({
     findings,
     group,

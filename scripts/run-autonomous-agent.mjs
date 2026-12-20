@@ -64,6 +64,7 @@ export {
   resolveValidDistrictName,
   sanitizeHttpUrl,
   normalizeTextForMatch,
+  GEMINI_MODEL_FALLBACK_CHAIN,
 } from "./agent-config.mjs";
 
 // ──────────────────────────────────────────────────────────────────────────────
