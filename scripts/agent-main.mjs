@@ -35,6 +35,11 @@ import {
 
 import { buildSocialSharePack } from "./agent-format.mjs";
 
+import {
+  runMetricFreshnessEngine,
+  stageCandidates,
+} from "./metricFreshnessEngine.mjs";
+
 import { MEDIA_WATCHLIST } from "./mediaWatchlist.mjs";
 import { runCivicEntityGraphSync } from "./entityGraphEngine.mjs";
 
@@ -451,6 +456,31 @@ export async function runAutonomousAgent(options = {}) {
     } catch (err) {
       recordStepError("social_posts yazma", err, "social_posts");
     }
+  }
+
+  // 4b. Metrik tazelik denetimi: toplanan Muğla-geçerli makalelerden
+  // metric_update_proposals adayları üretir ve (tablo/kimlik mevcutsa) kuyruğa yazar.
+  // Adım asla fatal değildir: tablo yoksa veya kimlik eksikse yalnızca uyarı loglar.
+  try {
+    const freshnessArticles = (findings.posts || []).map((post) => ({
+      title: post.title,
+      content: post.content,
+      source_name: post.sourceName,
+      source_url: post.url,
+      published_at: post.publishedAt,
+    }));
+    if (freshnessArticles.length > 0) {
+      const freshness = await runMetricFreshnessEngine(freshnessArticles, {
+        now,
+        dryRun: false,
+        supabaseClient: supabase,
+      });
+      console.log(
+        `[1. Ajan] Otomatik Güncellenen Veriler | tarandı=${freshness.articlesScanned} aday=${freshness.candidatesExtracted} eşsiz=${freshness.uniqueCandidates} kuyraya=${freshness.staged} otomatikOnay=${freshness.autoApprovedCount} bekleyen=${freshness.pendingCount} çiftDüşen=${freshness.droppedDuplicates}`
+      );
+    }
+  } catch (err) {
+    recordWarning("Metrik tazelik denetimi", err);
   }
 
   // 5. alert_events tablosuna yüksek öncelikli uyarıları yaz (Gemini + social_posts acil sinyalleri)

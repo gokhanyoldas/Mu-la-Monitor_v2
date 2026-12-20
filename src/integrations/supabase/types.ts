@@ -764,6 +764,66 @@ export type Database = {
         }
         Relationships: []
       }
+      metric_update_proposals: {
+        Row: {
+          auto_approval_reason: string | null
+          created_at: string
+          detected_at: string
+          distinct_source_count: number
+          evidence_excerpt: string | null
+          id?: string | number
+          metric_id: string
+          period: string
+          previous_value: string | null
+          proposed_value: string
+          reviewed_at: string | null
+          reviewed_by: string | null
+          source_name: string
+          source_url: string | null
+          status: string
+          tab_key: string
+          unit: string | null
+        }
+        Insert: {
+          auto_approval_reason?: string | null
+          created_at?: string
+          detected_at?: string
+          distinct_source_count?: number
+          evidence_excerpt?: string | null
+          id?: string | number
+          metric_id: string
+          period: string
+          previous_value?: string | null
+          proposed_value: string
+          reviewed_at?: string | null
+          reviewed_by?: string | null
+          source_name: string
+          source_url?: string | null
+          status?: string
+          tab_key: string
+          unit?: string | null
+        }
+        Update: {
+          auto_approval_reason?: string | null
+          created_at?: string
+          detected_at?: string
+          distinct_source_count?: number
+          evidence_excerpt?: string | null
+          id?: string | number
+          metric_id?: string
+          period?: string
+          previous_value?: string | null
+          proposed_value?: string
+          reviewed_at?: string | null
+          reviewed_by?: string | null
+          source_name?: string
+          source_url?: string | null
+          status?: string
+          tab_key?: string
+          unit?: string | null
+        }
+        Relationships: []
+      }
       districts: {
         Row: {
           id: number
