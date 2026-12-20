@@ -18,6 +18,7 @@ import {
   getDynamicQueryYears,
   buildSectorTopicQueries,
   selectTopicsForGroup,
+  GEMINI_MODEL_FALLBACK_CHAIN,
 } from "./agent-config.mjs";
 
 import {
@@ -143,7 +144,7 @@ function isRateLimitMessage(errOrText) {
   );
 }
 
-export { sleep, isRetryableHttpStatus, isRateLimitMessage };
+export { sleep, isRetryableHttpStatus, isRateLimitMessage, GEMINI_MODEL_FALLBACK_CHAIN };
 
 function sleep(ms) {
   if (!ms || ms <= 0) return Promise.resolve();
@@ -267,7 +268,65 @@ export function createSupabaseRestClient({
  * Node.js 20+ üzerinde ek paket olmadan yerleşik `fetch` ile çalışır;
  * `@google/genai` yüklüyse (ve özel `fetchImpl` enjekte edilmediyse) SDK üzerinden de çağırabilir.
  */
+/**
+ * Gemini Search Grounding çağrısı.
+ * Node.js 20+ üzerinde ek paket olmadan yerleşik `fetch` ile çalışır;
+ * `@google/genai` yüklüyse (ve özel `fetchImpl` enjekte edilmediyse) SDK üzerinden de çağırabilir.
+ *
+ * Model zinciri (fallback): `GEMINI_MODEL_FALLBACK_CHAIN` sabiti (veya
+ * `GEMINI_MODEL_FALLBACK_CHAIN` ortam değişkeni) ile tanımlanır. Varsayılan:
+ * gemini-3.5-flash-lite → gemini-3.1-flash-lite → gemini-3.8-flash → gemini-4-hydrogen.
+ * HTTP 429 (RESOURCE_EXHAUSTED) veya 400/404 model hatası alınması durumunda
+ * zincirdeki sıradaki modele geçilir; hiçbiri başarılı olursa son hatta fırlatılır.
+ */
 export async function callGeminiSearchGrounding({
+  apiKey,
+  model = AGENT_MODEL,
+  prompt,
+  fetchImpl = globalThis.fetch,
+  preferNativeFetch = false,
+  retryDelayMs = 1000,
+  timeoutMs = 45000,
+  modelFallbackChain = GEMINI_MODEL_FALLBACK_CHAIN,
+}) {
+  // Zincir: kullanıcının belirttiği `model` başta, ardından varsayılan fallback listesi.
+  const chain = [];
+  if (model && model !== AGENT_MODEL) chain.push(model);
+  for (const m of modelFallbackChain) {
+    if (!chain.includes(m)) chain.push(m);
+  }
+
+  let lastError = null;
+  for (const modelName of chain) {
+    try {
+      return await callGeminiSingleModel({
+        apiKey,
+        model: modelName,
+        prompt,
+        fetchImpl,
+        preferNativeFetch,
+        retryDelayMs,
+        timeoutMs,
+      });
+    } catch (err) {
+      lastError = err;
+      const status = readGeminiErrorStatus(err);
+      // 429 (kota/hız limiti) veya 400/404 (model tanınmadı/geçersiz) → sıradaki modele geç.
+      if (status === 429 || status === 400 || status === 404) {
+        reportGeminiModelFailure("[1. Ajan] [Gemini Fallback]", modelName, status, err?.message || err);
+        continue;
+      }
+      continue;
+    }
+  }
+  throw lastError || new Error("Gemini Search Grounding: tüm fallback modelleri denendi, hiçbiri başarılı olmadı.");
+}
+
+/**
+ * Tek bir Gemini modeli için Search Grounding çağrısı (SDK veya native REST).
+ * Model zinciri dışında, bu işlev tek modelden sorumludur.
+ */
+async function callGeminiSingleModel({
   apiKey,
   model = AGENT_MODEL,
   prompt,

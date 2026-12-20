@@ -10,6 +10,7 @@
 // 5. Protokol doğruluk koruması: yalnızca aktif Muğla protokol kayıtlarını alır, güncel Vali bilgisini doğrular.
 
 import { buildMediaDigest, renderMediaDigestTelegramHtml } from "../../scripts/mediaDigestEngine.mjs";
+import { isMuğlaRelevant } from "../../scripts/muglaRelevance.mjs";
 
 export const TELEGRAM_MAX_MESSAGE_LENGTH = 3900;
 const ALERT_MAX_VISIBLE_LENGTH = 140;
@@ -1444,6 +1445,30 @@ export function isMicroEarthquake(alert) {
 export function extractStructuredAlerts(alerts, maxAlerts = 4) {
   const list = Array.isArray(alerts) ? alerts : [];
 
+  // Strict Muğla allowlist: yabancı (Muğla sınırları dışında) depremler ve
+  // Muğla/ilçe referansı içermeyen uyarılar REDDEDilir. Ülke kara listesi YOK;
+  // sadece coğrafi sınır (lat 35.0–38.2, lon 26.0–30.5) ve metin allowlist'i kullanılır.
+  const MUGLA_DISTRICT_SET = new Set([
+    "Bodrum", "Datça", "Dalaman", "Fethiye", "Kavaklıdere", "Köyceğiz",
+    "Marmaris", "Menteşe", "Milas", "Ortaca", "Seydikemer", "Ula", "Yatağan",
+  ]);
+  const muglaFilteredList = list.filter((alert) => {
+    if (!alert || typeof alert !== "object") return false;
+    // District alanı Muğla ilçesiyle doğrulanmışsa kabul et
+    const district = String(alert?.district || "").trim();
+    if (district && MUGLA_DISTRICT_SET.has(district)) return true;
+    const text = [
+      alert.title,
+      alert.description,
+      alert.summary,
+      alert.body,
+      alert.message,
+    ]
+      .filter((value) => typeof value === "string" && value.trim())
+      .join(" ");
+    return isMuğlaRelevant(text);
+  });
+
   const readSeverity = (alert) => {
     const sev = String(alert?.severity || "").toLowerCase();
     return sev === "critical" || sev === "kritik"
@@ -1471,7 +1496,7 @@ export function extractStructuredAlerts(alerts, maxAlerts = 4) {
   // yoğunluk) ve o ilçenin trafik kaydının ilk görülme konumunu belirle.
   const bestTrafficByDistrict = new Map();
   const firstTrafficIndexByDistrict = new Map();
-  list.forEach((alert, index) => {
+  muglaFilteredList.forEach((alert, index) => {
     if (isSuppressedDigestAlert(alert)) return;
     const { rawTitle, rawBody } = readText(alert);
     if (!rawTitle) return;
@@ -1497,7 +1522,7 @@ export function extractStructuredAlerts(alerts, maxAlerts = 4) {
   // sıradan uyarılar özgün sırasını korur. Böylece en güçlü trafik uyarısı `maxAlerts`
   // sınırı uygulanmadan önce listeye girer, eski depo kayıtları onu dışarı itemez.
   const preparedAlerts = [];
-  list.forEach((alert, index) => {
+  muglaFilteredList.forEach((alert, index) => {
     if (isSuppressedDigestAlert(alert)) return;
     const { rawTitle, rawBody } = readText(alert);
     if (!rawTitle) return;

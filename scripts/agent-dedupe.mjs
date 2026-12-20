@@ -1785,6 +1785,12 @@ export function buildBridgeTablePayloads({
   }
   const dailySummaryText = keptSummarySections.join(" ");
 
+  // [agent-dedupe] — her çalışmada (sıfır yeni kayıt olsa bile) loglanır.
+  console.log(
+    `[agent-dedupe] posts=${signals.totalPostsAnalyzed} (poz:${signals.positiveCount} neg:${signals.negativeCount} ntr:${signals.neutralCount}) ` +
+      `alerts_derived=${signals.urgentAlertCandidates.length} daily_summary_len=${dailySummaryText.length} date=${dateOnly}`
+  );
+
   const pulseSummaryText = [
     `Öne çıkan ilçeler: ${topDistrictNames}.`,
     visibleAlertTotal > 0

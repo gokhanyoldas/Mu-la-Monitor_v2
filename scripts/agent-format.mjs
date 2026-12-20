@@ -11,6 +11,7 @@
 import { SUMMARY_VISIBLE_ALERT_LIMIT } from "./agent-config.mjs";
 import { buildMediaDigest, renderMediaDigestTelegramHtml } from "./mediaDigestEngine.mjs";
 import { isEmergencyText } from "./mediaWatchlist.mjs";
+import { isMuğlaRelevant } from "./muglaRelevance.mjs";
 
 /** Telegram bülten deduplikasyon anahtarı (live_data_cache.data_type). */
 export const TELEGRAM_DIGEST_CACHE_KEY = "telegram_digest_last_sent";
@@ -205,7 +206,15 @@ export function buildAgentTelegramDigestHtml({
  * Kaynak: yalnızca `dailyBrief` (doğrulanmış günlük şehir özeti).
  */
 export function buildSocialSharePack({ dailyBrief, dateKey, siteUrl, now = new Date() } = {}) {
-  const brief = String(dailyBrief ?? "").replace(/\s+/g, " ").trim();
+  // Strict Muğla allowlist: yabancı içerik (örn. Japonya depremi) paylaşım metnine
+  // sızasın. Sadece Muğla/ilçe referanslı cümleler korunur; ülke kara listesi YOK.
+  let brief = String(dailyBrief ?? "").replace(/\s+/g, " ").trim();
+  if (brief) {
+    const sentences = brief.split(/(?<=[.!?])\s+/).filter((s) => s.trim());
+    const muglaSentences = sentences.filter((s) => isMuğlaRelevant(s));
+    brief = muglaSentences.length > 0 ? muglaSentences.join(" ") : "";
+  }
+
   const safeSite = sanitizePublicSiteUrl(siteUrl);
   const resolvedDateKey = dateKey || getIstanbulDateKey(now);
   const generatedAt = (now instanceof Date ? now : new Date()).toISOString();
