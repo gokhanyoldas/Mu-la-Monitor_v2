@@ -134,6 +134,7 @@ const Index = () => {
     activeDistrict,
     setActiveTab,
     setActiveDistrict,
+    setHubView,
   } = useMonitorUrlState();
 
   // Internal panels (diyagram / protokol) and admin-only footer actions are
@@ -472,6 +473,10 @@ const Index = () => {
   };
 
   const isGenel = activeTab === "genel";
+  // Admin dışı (analyst/user/guest) doğrudan ?view=studio girişini temiz biçimde
+  // Diyagram'ın varsayılan verification görünümüne indirger.
+  const effectiveHubView =
+    hubInitialView === "studio" && !canRunAdminActions ? "verification" : hubInitialView;
 
   // Bağımsız Gösterge Kutucuğu Render Fonksiyonu
   const renderWidget = (
@@ -754,7 +759,11 @@ const Index = () => {
           ) : (activeTab === "diyagram" && isAuthorized) ? (
             <div className="space-y-5">
               <Suspense fallback={<div className="h-64 animate-pulse bg-muted/40 rounded-lg" />}>
-                <InvestigationHub initialView={hubInitialView} />
+                <InvestigationHub
+                  initialView={effectiveHubView}
+                  canAccessStudio={canRunAdminActions}
+                  onViewChange={setHubView}
+                />
               </Suspense>
             </div>
           ) : (activeTab === "protokol" && isAuthorized) ? (
