@@ -102,7 +102,7 @@ export const FireRiskIndicator = () => {
           <div className="grid grid-cols-2 gap-2 mb-2">
             {[
               { icon: <Thermometer size={10} />, label: t("Sıcaklık"), value: `${data.temperature}°C` },
-              { icon: <Droplets size={10} />,    label: t("Nem"),       value: `${data.relative_humidity}%` },
+              { icon: <Droplets size={10} />,    label: t("Nem (FWI modeli)"), value: `${data.relative_humidity}%` },
               { icon: <Wind size={10} />,        label: t("Rüzgar"),    value: `${data.wind_speed} km/h` },
               { icon: <Droplets size={10} />,    label: t("Yağış"),     value: `${data.precipitation} mm` },
             ].map(m => (

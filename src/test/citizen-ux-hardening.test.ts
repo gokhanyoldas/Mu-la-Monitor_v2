@@ -41,12 +41,11 @@ describe("P1 citizen UX — MultimodalRoutePlanner geocoding / GPS / walking mod
 
 describe("P1 data-honesty — Economy/Tourism/Security sections", () => {
   it("EconomySection and TourismSection use REFERANS VERİ and never CANLI VERİ", () => {
-    for (const f of [
-      "src/components/dashboard/sections/EconomySection.tsx",
-      "src/components/dashboard/sections/TourismSection.tsx",
-    ]) {
-      const src = read(f);
-      expect(src).toContain('<DataOriginBadge origin="reference" className="mb-2" />');
+    const economySrc = read("src/components/dashboard/sections/EconomySection.tsx");
+    const tourismSrc = read("src/components/dashboard/sections/TourismSection.tsx");
+    expect(economySrc).toContain('<DataOriginBadge origin="reference" className="mb-2" />');
+    for (const src of [economySrc, tourismSrc]) {
+      expect(src).toContain("REFERANS VERİ");
       expect(src).not.toContain("CANLI VERİ");
     }
   });

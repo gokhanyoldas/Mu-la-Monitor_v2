@@ -79,8 +79,8 @@ describe("10 Sekme Ekran Tutarlılık ve Boş Alan Düzeltmeleri", () => {
     expect(text).toContain("7.4");
     expect(text).toContain("142.8");
     // Turizm
-    expect(text).toContain("3.74M");
-    expect(text).toContain("9.9M");
+    expect(text).toContain("3,74 Mn");
+    expect(text).toContain("9,9 Mn");
     expect(text).toContain("218");
     expect(text).toContain("242K");
     expect(text).toContain("68");

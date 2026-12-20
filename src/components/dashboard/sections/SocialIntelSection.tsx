@@ -14,6 +14,7 @@ import {
 } from "@/services/social-intel-service";
 import { useUnifiedIntelligence } from "@/contexts/UnifiedIntelligenceContext";
 import { useTranslation } from "@/hooks/useTranslation";
+import { formatNumber } from "@/lib/format";
 import { formatRelativeTime } from "@/lib/time-utils";
 import {
   useMonitorStore,
@@ -126,7 +127,9 @@ export const SocialIntelSection = () => {
         <div className="grid grid-cols-2 gap-2 mb-3">
           <StatCard
             label="Toplam Paylaşım"
-            value={totalMentions >= 1000 ? `${(totalMentions / 1000).toFixed(1)}K` : String(totalMentions)}
+            value={totalMentions >= 1000
+              ? `${formatNumber(totalMentions / 1000, isEn ? "en" : "tr", { maximumFractionDigits: 1 })}K`
+              : formatNumber(totalMentions, isEn ? "en" : "tr")}
             change={totalMentions > 0 ? Math.max(1, Math.min(25, Math.round(totalMentions / 20))) : undefined}
             variant="primary"
             icon={<MessageCircle size={12} />}

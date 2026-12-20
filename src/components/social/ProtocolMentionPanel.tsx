@@ -2,6 +2,7 @@ import { useMemo, useState, useEffect } from "react";
 import { Users, TrendingUp, ChevronDown, ChevronUp, ExternalLink } from "lucide-react";
 import { PROTOCOL_DATA, type ProtocolMember } from "@/data/protocol-data";
 import { supabase } from "@/integrations/supabase/client";
+import { useTranslation } from "@/hooks/useTranslation";
 
 // ── Types ──────────────────────────────────────────────────────────────────
 interface AnalysisItem {
@@ -130,6 +131,8 @@ export function mentionsMember(content: string, searchName: string): boolean {
 
 // ── Component ──────────────────────────────────────────────────────────────
 export const ProtocolMentionPanel = ({ analyses, onMemberFilter }: Props) => {
+  const { lang } = useTranslation();
+  const isEn = lang === "en";
   const [members, setMembers] = useState<ProtocolMember[]>(PROTOCOL_DATA);
   const [expanded, setExpanded] = useState(false);
   const [selected, setSelected] = useState<string | null>(null);
@@ -209,6 +212,12 @@ export const ProtocolMentionPanel = ({ analyses, onMemberFilter }: Props) => {
   const totalMentions = results.reduce((s, r) => s + r.mentions.length, 0);
   const displayList = expanded ? results : results.slice(0, 8);
 
+  const displayCategory = (raw: string) => {
+    const first = raw.split(",")[0].trim();
+    if (first === "T.B.M.M ÜYELERİ") return "TBMM Üyeleri";
+    return first;
+  };
+
   const handleSelect = (member: ProtocolMember) => {
     const searchName = extractSearchName(member.isim);
     if (selected === member.isim) {
@@ -236,7 +245,7 @@ export const ProtocolMentionPanel = ({ analyses, onMemberFilter }: Props) => {
       <div className="flex items-center justify-between text-[9px] font-mono text-muted-foreground px-0.5">
         <span>
           <span className="text-foreground font-bold">{totalMentionedMembers}</span> üye basında anılıyor <span className="opacity-60">({members.length} protokol üyesi tarandı)</span> ·{" "}
-          <span className="text-foreground font-bold">{totalMentions}</span> mention
+          <span className="text-foreground font-bold">{totalMentions}</span> {isEn ? "mentions" : "anılma"}
         </span>
         {selected && (
           <button
@@ -279,7 +288,7 @@ export const ProtocolMentionPanel = ({ analyses, onMemberFilter }: Props) => {
                 {/* Title + Category */}
                 <div className="text-[9px] font-mono text-muted-foreground truncate mt-0.5">
                   {r.member.unvan}
-                  {r.member.kategori ? ` · ${r.member.kategori.split(",")[0].trim()}` : ""}
+                  {r.member.kategori ? ` · ${displayCategory(r.member.kategori)}` : ""}
                 </div>
                 {/* Sentiment bar */}
                 <div className="flex h-1 rounded-full overflow-hidden mt-1.5 gap-px">
@@ -342,7 +351,7 @@ export const ProtocolMentionPanel = ({ analyses, onMemberFilter }: Props) => {
       <div className="pt-2 border-t border-border/20 flex items-center justify-between text-[8px] font-mono text-muted-foreground/70 px-0.5">
         <span>Sistem {members.length} protokol üyesini tarar (yalnızca basında anılanlar listelenir)</span>
         <a href="/?tab=protokol" className="text-primary hover:underline font-semibold">
-          412 Üyenin Tamamı →
+          {members.length} Üyenin Tamamı →
         </a>
       </div>
     </div>

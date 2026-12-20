@@ -1,5 +1,5 @@
 import { useState, useRef, useEffect } from "react";
-import { Bell, BellOff, BellRing, Mail, X } from "lucide-react";
+import { Bell, BellOff, SlidersHorizontal, Mail, X } from "lucide-react";
 import { useNotifications, type NotificationPreferences } from "@/hooks/useNotifications";
 import { useTranslation } from "@/hooks/useTranslation";
 import { useAuth } from "@/hooks/useAuth";
@@ -91,10 +91,7 @@ export const NotificationBell = () => {
         {isDenied ? (
           <BellOff size={14} className="text-muted-foreground/50" aria-hidden="true" />
         ) : hasActive ? (
-          <>
-            <BellRing size={14} className="text-primary" aria-hidden="true" />
-            <span className="absolute top-0.5 right-0.5 w-1.5 h-1.5 rounded-full bg-green-500 animate-pulse" />
-          </>
+          <SlidersHorizontal size={14} className="text-primary" aria-hidden="true" />
         ) : (
           <Bell size={14} aria-hidden="true" />
         )}

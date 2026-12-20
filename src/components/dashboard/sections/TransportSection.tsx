@@ -115,6 +115,21 @@ export const TrafficSummaryPanel = () => {
   const fetchedAt = typeof trafficData?.fetched_at === "string"
     ? trafficData.fetched_at
     : typeof trafficData?.updated_at === "string" ? trafficData.updated_at : null;
+  const fetchedTime = fetchedAt ? new Date(fetchedAt).getTime() : Number.NaN;
+  const isTrafficFresh = Number.isFinite(fetchedTime) && Date.now() - fetchedTime <= 2 * 60 * 60 * 1000;
+  const trafficIsLive = trafficStatus === "live" && isTrafficFresh;
+  // Panel rozeti ile kaynak satırı + tazelik rozeti aynı durumdan türetilir:
+  // bayat veri asla "CANLI" / "TomTom ... canlı" olarak gösterilmez.
+  const trafficBadge = trafficIsLive
+    ? "CANLI"
+    : trafficStatus === "partial"
+    ? (isEn ? "PARTIAL DATA" : "KISMİ VERİ")
+    : trafficStatus === "cached"
+    ? (isEn ? "CACHED" : "ÖNBELLEK")
+    : isTrafficFresh
+    ? (isEn ? "REFERENCE" : "REFERANS")
+    : "TAHMİNİ";
+  const trafficMode = trafficIsLive ? "Canlı" : trafficStatus === "cached" ? "Önbellek" : "Tahmini";
   const hasRoadWorks = projects.length > 0 || topicIncidents.length > 0;
   const latestTopic = topicIncidents[0];
   const latestTopicDate = latestTopic ? formatShortTurkishDate(latestTopic.publishedAt) : "";
@@ -123,8 +138,8 @@ export const TrafficSummaryPanel = () => {
     <DashboardPanel
       title="Ulaşım & Trafik Akışı"
       icon={<Car size={14} />}
-      badge={trafficStatus === "partial" ? (isEn ? "PARTIAL DATA" : "KISMİ VERİ") : trafficStatus === "cached" ? (isEn ? "CACHED" : "ÖNBELLEK") : trafficStatus === "live" ? "CANLI" : (isEn ? "REFERENCE" : "REFERANS")}
-      badgeVariant={trafficStatus === "live" ? "live" : trafficStatus === "partial" ? "warning" : "info"}
+      badge={trafficBadge}
+      badgeVariant={trafficIsLive ? "live" : trafficStatus === "partial" ? "warning" : "info"}
       count={(hasLiveTraffic ? 1 : 0) + trafficAlerts.length + projects.length + topicIncidents.length}
     >
       <button
@@ -143,7 +158,8 @@ export const TrafficSummaryPanel = () => {
           <DataFreshnessBadge
             source="TomTom"
             lastUpdated={fetchedAt ?? null}
-            mode={trafficStatus === "live" ? "Canlı" : trafficStatus === "cached" ? "Önbellek" : "Tahmini"}
+            mode={trafficMode}
+            className="mb-2"
           />
         </div>
       <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 mb-3">
@@ -153,13 +169,13 @@ export const TrafficSummaryPanel = () => {
           unit="%"
           variant="primary"
           info={
-            hasLiveTraffic
+            trafficIsLive
               ? isEn
                 ? "From live TomTom traffic flow (13-district average)"
                 : "TomTom canlı akışından (13 ilçe ortalaması)"
               : isEn
-              ? "No live traffic feed available yet"
-              : "Canlı veri yok; panoya bağlanamadı"
+              ? "No fresh live traffic feed; cached or estimated data shown"
+              : "Canlı ve taze trafik verisi yok; önbellek/tahmini veri gösteriliyor"
           }
         />
         <StatCard
@@ -186,11 +202,11 @@ export const TrafficSummaryPanel = () => {
       </div>
       <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 mb-2 text-[8px] font-mono text-muted-foreground">
         <span>
-          {isEn ? "Traffic source" : "Trafik kaynağı"}: {String(trafficData?.source ?? (trafficStatus === "reference" ? (isEn ? "District reference data" : "İlçe referans verisi") : "TomTom Traffic Flow"))}
+          {isEn ? "Traffic source" : "Trafik kaynağı"}: {String(trafficData?.source ?? (trafficIsLive ? "TomTom Traffic Flow" : trafficStatus === "reference" ? (isEn ? "District reference data" : "İlçe referans verisi") : "TomTom önbellek / tahmini"))}
         </span>
         <span>
           {fetchedAt && !Number.isNaN(new Date(fetchedAt).getTime())
-            ? `${isEn ? "Fetched" : "Alındı"}: ${toIstanbul(fetchedAt).toLocaleString(isEn ? "en-US" : "tr-TR")}`
+            ? `${isEn ? "Fetched" : "Alındı"}: ${toIstanbul(fetchedAt).toLocaleString(isEn ? "en-US" : "tr-TR")}${isTrafficFresh ? "" : ` · ${isEn ? "stale" : "bayat"}`}`
             : (isEn ? "Fetch time unavailable" : "Alınma zamanı bilinmiyor")}
         </span>
       </div>

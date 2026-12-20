@@ -7,7 +7,6 @@ import { Plane, Hotel, UtensilsCrossed, Loader2 } from "lucide-react";
 import { useOptionalUnifiedIntelligence } from "@/contexts/UnifiedIntelligenceContext";
 import { useTranslation } from "@/hooks/useTranslation";
 import { useTourismIntelligence, formatShortTurkishDate } from "@/services/topicGroundingService";
-import { DataOriginBadge } from "../DataOriginBadge";
 import { useMonitorStore, selectTourismOverride, selectMonitorTabs } from "@/store/useMonitorStore";
 import { formatRelativeTime } from "@/lib/time-utils";
 import {
@@ -15,6 +14,30 @@ import {
   readMonitorTabMetricNumber,
   readMonitorTabMetricString,
 } from "@/data/officialReferenceData";
+import { formatCompact, formatNumber } from "@/lib/format";
+
+/** "4.2M" / "9.9M" / "242K" gibi API metinlerini TR/EN tam sayı biçimine çevirir. */
+const formatCompactValue = (
+  value: string | number | null | undefined,
+  lang: "tr" | "en"
+): string => {
+  if (value === null || value === undefined) return "—";
+  if (typeof value === "number") return formatCompact(value, lang);
+  const raw = String(value).trim();
+  const match = raw.match(/^([\d.,]+)\s*(M|Mn|mil|bin|K)?$/i);
+  if (!match) return raw;
+  const numeric = Number(match[1].replace(",", "."));
+  if (!Number.isFinite(numeric)) return raw;
+  const suffix = (match[2] ?? "").toLowerCase();
+  const multiplier = suffix === "m" || suffix === "mn" || suffix === "mil" ? 1_000_000 : suffix === "bin" || suffix === "k" ? 1_000 : 1;
+  return formatCompact(numeric * multiplier, lang);
+};
+
+const isWithinLastHours = (iso: string | undefined, hours: number): boolean => {
+  if (!iso) return false;
+  const ts = new Date(iso).getTime();
+  return Number.isFinite(ts) && Date.now() - ts <= hours * 60 * 60 * 1000;
+};
 
 const touristDataTr = [
   { name: "Oca", value: 45 }, { name: "Şub", value: 52 }, { name: "Mar", value: 78 },
@@ -78,16 +101,18 @@ export const TourismMovementPanel = () => {
   const resolvedCruiseShips =
     cruiseShips ?? tabCruiseShips ?? OFFICIAL_TOURISM_REFERENCE.cruiseShips;
 
+  const tourismIsLive =
+    hasVerifiedLiveData && isWithinLastHours(latestMeasuredAt, 24);
+
   return (
     <DashboardPanel
       title="Turizm"
       icon={<Plane size={14} />}
-      badge={hasVerifiedLiveData ? "GÜNCEL" : "REFERANS VERİ"}
-      badgeVariant={hasVerifiedLiveData ? "active" : "info"}
+      badge={tourismIsLive ? "GÜNCEL" : "REFERANS VERİ"}
+      badgeVariant={tourismIsLive ? "active" : "info"}
       count={headlines.length > 0 ? headlines.length : undefined}
     >
-      <DataOriginBadge origin="reference" className="mb-2" />
-      {isLoading && !hasVerifiedLiveData && (
+      {isLoading && !tourismIsLive && (
         <Loader2 size={10} className="animate-spin text-muted-foreground mb-1" />
       )}
       {tourismRisks.length > 0 && (
@@ -101,7 +126,7 @@ export const TourismMovementPanel = () => {
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 mb-3">
         <StatCard
           label="Yıllık Turist"
-          value={resolvedAnnualTourists}
+          value={formatCompactValue(resolvedAnnualTourists, isEn ? "en" : "tr")}
           variant="primary"
           info={
             annualTourists
@@ -121,7 +146,7 @@ export const TourismMovementPanel = () => {
         />
         <StatCard
           label="Havalimanı Yolcu"
-          value={resolvedAirportPassengers}
+          value={formatCompactValue(resolvedAirportPassengers, isEn ? "en" : "tr")}
           info={
             airportPassengers
               ? isEn
@@ -220,15 +245,17 @@ export const AccommodationPanel = () => {
   const resolvedTotalBeds =
     totalBedsK ?? tabTotalBeds ?? OFFICIAL_TOURISM_REFERENCE.totalBedsK;
 
+  const occupancyIsLive =
+    hasVerifiedOccupancy && isWithinLastHours(latestMeasuredAt, 24);
+
   return (
     <DashboardPanel
       title="Konaklama"
       icon={<Hotel size={14} />}
-      badge={tourismRisks.length > 0 ? "ŞANTİYE RİSKİ" : hasVerifiedOccupancy ? "GÜNCEL" : "REFERANS VERİ"}
-      badgeVariant={tourismRisks.length > 0 ? "warning" : hasVerifiedOccupancy ? "active" : "info"}
+      badge={tourismRisks.length > 0 ? "ŞANTİYE RİSKİ" : occupancyIsLive ? "GÜNCEL" : "REFERANS VERİ"}
+      badgeVariant={tourismRisks.length > 0 ? "warning" : occupancyIsLive ? "active" : "info"}
     >
-      <DataOriginBadge origin="reference" className="mb-2" />
-      {isLoading && !hasVerifiedOccupancy && (
+      {isLoading && !occupancyIsLive && (
         <Loader2 size={10} className="animate-spin text-muted-foreground mb-1" />
       )}
       <div className="flex items-center justify-around gap-3 mb-3">

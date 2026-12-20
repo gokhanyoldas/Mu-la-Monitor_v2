@@ -347,7 +347,7 @@ const DistrictPage = () => {
 
           {/* Protokol — Kaymakam & Belediye Başkanı (valilik listesi + Aktif Saha Gündemi bağlantısı) */}
           {(() => {
-            const lookupName = district.name === "Kavaklidere" ? "Kavaklıdere" : district.name === "Muğla Merkez" ? "Menteşe" : district.name;
+            const lookupName = district.name === "Muğla Merkez" ? "Menteşe" : district.name;
             const liveProtocolList = resolveProtocolMembers(
               PROTOCOL_DATA,
               protocolOverride.roleOverrides

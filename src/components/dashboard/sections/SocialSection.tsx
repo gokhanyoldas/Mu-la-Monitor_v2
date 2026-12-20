@@ -5,6 +5,7 @@ import { Gauge } from "../Gauge";
 import { Users, GraduationCap, HeartPulse, Scale, Loader2 } from "lucide-react";
 import { useLiveData } from "@/hooks/useLiveData";
 import { useTranslation } from "@/hooks/useTranslation";
+import { formatNumber } from "@/lib/format";
 
 export const DemographicsPanel = () => {
   const { lang, translate } = useTranslation();
@@ -20,7 +21,7 @@ export const DemographicsPanel = () => {
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 mb-3">
         <StatCard
           label="Muğla Nüfusu"
-          value={demo.population ?? "1.066.736"}
+          value={formatNumber(demo.population ?? 1066736, isEn ? "en" : "tr")}
           change={demo.population_growth ?? 1.5}
           variant="primary"
           info={isEn ? "TurkStat 2024 official population register" : "TÜİK 2024 ADNKS Resmi Sonuçları"}

@@ -116,8 +116,8 @@ export const NewsletterSignupWidget = () => {
 
   return (
     <DashboardPanel
-      title="Günlük Muğla Bülteni"
-      subtitle="E-Posta & Telegram · Her sabah 07:15"
+      title={t("Günlük Muğla Bülteni")}
+      subtitle={t("E-Posta & Telegram · Her sabah 07:15")}
       badge="KVKK / İYS"
       badgeVariant="info"
       icon={<Mail size={14} />}
@@ -250,38 +250,34 @@ export const NewsletterSignupWidget = () => {
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
               <ShieldCheck size={18} className="text-primary" />
-              {t("KVKK / İYS Aydınlatma Metni")}
+              {t("privacy.title")}
             </DialogTitle>
-            <DialogDescription>{t("Sürüm")} {CONSENT_VERSION}</DialogDescription>
+            <DialogDescription>{t("privacy.version")} {CONSENT_VERSION}</DialogDescription>
           </DialogHeader>
           <div
             className="max-h-[55vh] overflow-y-auto pr-1 space-y-3 text-[11px] leading-relaxed text-muted-foreground"
             tabIndex={0}
             role="region"
-            aria-label={t("KVKK aydınlatma metni içeriği")}
+            aria-label={t("privacy.contentLabel")}
           >
+            <p>{t("privacy.intro")}</p>
             <p>
-              {t("Bu bülten, Muğla Monitör tarafından 6698 sayılı Kişisel Verilerin Korunması Kanunu (KVKK) ve Ticari İletişim ve Ticari Elektronik İletiler Hakkında Yönetmelik (İYS) kapsamında sunulur.")}
+              <span className="text-foreground font-semibold">{t("privacy.processedDataLabel")}</span>{" "}
+              {t("privacy.processedData")}
             </p>
             <p>
-              <span className="text-foreground font-semibold">{t("İşlenen veriler:")}</span>{" "}
-              {t("Yalnızca e-posta adresiniz, seçtiğiniz ilçeler ve onay anının tarih/saat ile IP/user-agent kaydı (denetim kanıtı).")}
+              <span className="text-foreground font-semibold">{t("privacy.purposeLabel")}</span>{" "}
+              {t("privacy.purpose")}
             </p>
             <p>
-              <span className="text-foreground font-semibold">{t("İşleme amacı:")}</span>{" "}
-              {t("Günlük şehir bülteni göndermek ve çift onaylı abonelik kaydını yürütmek.")}
+              <span className="text-foreground font-semibold">{t("privacy.retentionLabel")}</span>{" "}
+              {t("privacy.retention")}
             </p>
             <p>
-              <span className="text-foreground font-semibold">{t("Saklama süresi:")}</span>{" "}
-              {t("Onay kanıtı, ispat yükümlülüğü nedeniyle 3 yıl boyunca saklanır.")}
+              <span className="text-foreground font-semibold">{t("privacy.rightsLabel")}</span>{" "}
+              {t("privacy.rights")}
             </p>
-            <p>
-              <span className="text-foreground font-semibold">{t("Haklarınız:")}</span>{" "}
-              {t("Her e-postanın altındaki 'Çıkış' bağlantısıyla veya aydınlatma metnindeki iletişim kanallarıyla aboneliğinizi tek tıkla sonlandırabilirsiniz.")}
-            </p>
-            <p>
-              {t("Abone olmadan önce çift onay gerekir: kaydınızı e-posta ile doğrulayana kadar bülten gönderilmez.")}
-            </p>
+            <p>{t("privacy.doubleOptIn")}</p>
           </div>
         </DialogContent>
       </Dialog>

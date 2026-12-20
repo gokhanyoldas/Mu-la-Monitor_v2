@@ -257,8 +257,8 @@ describe("Sectoral Grounding v2: Ekonomi (Bütçe/MUSKİ), Turizm (Doluluk/Yolcu
       expect(screen.getByTestId("tourism-occupancy-source-note").textContent).toContain("25 Kas");
     });
     const text = container.textContent ?? "";
-    expect(text).toContain("5.8M");
-    expect(text).toContain("4.3M");
+    expect(text).toContain("5,8 Mn");
+    expect(text).toContain("4,3 Mn");
     expect(text).toContain("74");
     expect(screen.getByTestId("tourism-headlines").textContent).toContain("Dalaman Havalimanı");
   });

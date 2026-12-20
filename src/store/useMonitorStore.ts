@@ -162,6 +162,8 @@ export interface CitizenAlert {
   timestamp: number;
   sourceUrl?: string;
   sourceLabel?: string;
+  /** Optional stable source key used to prevent duplicate earthquake alerts. */
+  refId?: string;
   dismissed: boolean;
 }
 
@@ -970,6 +972,9 @@ export const useMonitorStore = create<MonitorStoreState>((set) => ({
   // Citizen Alerts (Notification Center) actions
   addCitizenAlert: (alert) =>
     set((state) => {
+      if (alert.refId && state.citizenAlerts.items.some((a) => a.refId === alert.refId)) {
+        return state;
+      }
       const newAlert: CitizenAlert = {
         ...alert,
         id: `citizen-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`,
