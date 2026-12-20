@@ -30,13 +30,7 @@ import { DashboardPanel } from "../DashboardPanel";
 import { StatCard } from "../StatCard";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import {
-  METRIC_REGISTRY,
-  findMetricsByTab,
-  findMetricById,
-  isMetricStale,
-  type MetricEntry,
-} from "@/data/metricRegistry";
+import { findMetricById } from "@/data/metricRegistry";
 import type { Database } from "@/integrations/supabase/types";
 
 type Proposal = Database["public"]["Tables"]["metric_update_proposals"]["Row"];
@@ -76,8 +70,8 @@ export function MetricFreshnessPanel({
   collapsible = false,
   defaultOpen = true,
 }: MetricFreshnessPanelProps = {}) {
-  const { t, lang } = useTranslation();
-  const { isAdmin, canManageData, role } = useAuth();
+  const { t } = useTranslation();
+  const { isAdmin, canManageData } = useAuth();
   const { toast } = useToast();
 
   const [proposals, setProposals] = useState<Proposal[]>([]);
@@ -120,52 +114,6 @@ export function MetricFreshnessPanel({
     const interval = setInterval(fetchProposals, refreshIntervalMs);
     return () => clearInterval(interval);
   }, [fetchProposals, refreshIntervalMs]);
-
-  // ─────────────────────────────────────────────────────────────
-  // Freshness summary (citizen-facing, read-only)
-  // ─────────────────────────────────────────────────────────────
-  const tabKeys = [
-    "genel",
-    "ekonomi",
-    "cevre",
-    "turizm",
-    "ulasim",
-    "sosyal",
-    "guvenlik",
-    "enerji",
-    "ilceler",
-  ] as const;
-
-  const freshnessByTab = tabKeys.map((tabKey) => {
-    const metrics = findMetricsByTab(tabKey);
-    let fresh = 0;
-    let stale = 0;
-    for (const m of metrics) {
-      // Use the latest proposal detected_at as a proxy for measuredAt when no
-      // live measurement is stored yet; registry itself has no timestamps so
-      // we treat registry entries as fresh if a recent proposal exists.
-      const latest = proposals
-        .filter((p) => p.metric_id === m.id)
-        .sort((a, b) => (a.detected_at < b.detected_at ? 1 : -1))[0];
-      const measuredAt = latest?.detected_at ?? null;
-      if (isMetricStale(m, measuredAt)) stale += 1;
-      else fresh += 1;
-    }
-    const pending = proposals.filter(
-      (p) => p.tab_key === tabKey && p.status === "pending",
-    ).length;
-    const autoApproved = proposals.filter(
-      (p) => p.tab_key === tabKey && p.status === "auto_approved",
-    ).length;
-    return {
-      tabKey,
-      total: metrics.length,
-      fresh,
-      stale,
-      pending,
-      autoApproved,
-    };
-  });
 
   const totalPending = proposals.filter((p) => p.status === "pending").length;
 
@@ -225,48 +173,9 @@ export function MetricFreshnessPanel({
   // Render
   // ─────────────────────────────────────────────────────────────
 
-  // Citizen (guest/user) presentation: read-only freshness cards only.
-  if (!canManageData) {
-    return (
-      <DashboardPanel
-        title="Metrik Tazeliği Özeti"
-        subtitle="Tüm 9 sekmedeki KPI tazelik durumu (salt-okunur)"
-        badge="SALT-OKUNUR"
-        badgeVariant="info"
-        collapsible={collapsible}
-        defaultOpen={defaultOpen}
-      >
-        {loading && (
-          <div className="flex items-center justify-center py-4">
-            <Loader2 className="w-4 h-4 animate-spin text-muted-foreground" />
-          </div>
-        )}
-        {!loading && (
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
-            {freshnessByTab.map((tab) => (
-              <StatCard
-                key={tab.tabKey}
-                label={tab.tabKey}
-                value={`${tab.fresh}/${tab.total}`}
-                info={
-                  tab.stale > 0
-                    ? `${tab.stale} tazeliği geçmiş, ${tab.pending} bekleyen öneri`
-                    : `Tüm metrikler güncel (${tab.autoApproved} otomatik onaylandı)`
-                }
-                variant={tab.stale > 0 ? "warning" : "default"}
-              />
-            ))}
-          </div>
-        )}
-        {totalPending > 0 && (
-          <p className="mt-2 text-[10px] font-mono text-muted-foreground">
-            {t("Bekleyen güncelleme önerileri:")} {totalPending}
-            {role === "admin" ? " (yönetici onayı beliyor)" : ""}
-          </p>
-        )}
-      </DashboardPanel>
-    );
-  }
+  // Citizen (guest/plain user) views render nothing: keep Genel Bakış clean.
+  // MetricFreshnessPanel is only shown for admin/analyst.
+  if (!canManageData) return null;
 
   // Expert (admin/analyst) presentation: full proposal queue.
   return (
