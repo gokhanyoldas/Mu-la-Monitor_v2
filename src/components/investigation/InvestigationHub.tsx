@@ -1,16 +1,18 @@
 // src/components/investigation/InvestigationHub.tsx
-// Muğla Haber Doğrulama & Canlı İlişki Diyagramı Merkezi
+// Muğla Haber Doğrulama Merkezi
 // Yalnızca gerçek Supabase (`social_posts`, `protocol_members`, `alert_events`) ve
 // merkezi store verilerini kullanır; hiçbir sahte DEMO içerik barındırmaz.
+//
+// Modlar: Haber Doğrulama (kanıt kartları + çapraz kontrol) ve Canlı İlişki Ağı.
+// Eski "13 İlçe Bağlantı Haritası" (topology) modu ve node-box grafi kaldırıldı;
+// eski URL'ler verification'a düşer (useMonitorUrlState).
 
 import React, { useState, useEffect, useMemo } from "react";
-import { InvestigationGraph } from "@/components/investigation/InvestigationGraph";
+import { InvestigationEvidenceCards } from "@/components/investigation/InvestigationEvidenceCards";
 import { InterrogationRoomConsole } from "@/components/investigation/InterrogationRoomConsole";
-import { MuglaNetworkDiagram } from "@/components/dashboard/MuglaNetworkDiagram";
 import { LiveCivicGraph } from "@/components/investigation/LiveCivicGraph";
-import { Radio, Network, FileSearch, Share2, Sparkles } from "lucide-react";
+import { Radio, FileSearch, Share2, Sparkles } from "lucide-react";
 import { ContentStudio } from "@/components/content/ContentStudio";
-import { useUnifiedIntelligence } from "@/contexts/UnifiedIntelligenceContext";
 import { useTranslation } from "@/hooks/useTranslation";
 import { PanelHelpTooltip } from "@/components/dashboard/PanelHelpTooltip";
 import {
@@ -26,7 +28,7 @@ import {
   type LiveAlertRecord,
 } from "@/services/liveDiagramBuilder";
 
-export type InvestigationHubView = "verification" | "protocol_network" | "civic_live" | "studio";
+export type InvestigationHubView = "verification" | "civic_live" | "studio";
 
 export interface InvestigationHubProps {
   initialView?: InvestigationHubView;
@@ -35,9 +37,10 @@ export interface InvestigationHubProps {
   onViewChange?: (view: InvestigationHubView) => void;
 }
 
-const VIEW_TO_MODE: Record<InvestigationHubView, "investigation" | "topology" | "civic" | "studio"> = {
+type HubMode = "investigation" | "civic" | "studio";
+
+const VIEW_TO_MODE: Record<InvestigationHubView, HubMode> = {
   verification: "investigation",
-  protocol_network: "topology",
   civic_live: "civic",
   studio: "studio",
 };
@@ -47,22 +50,18 @@ export const InvestigationHub: React.FC<InvestigationHubProps> = ({
   canAccessStudio = false,
   onViewChange,
 }) => {
-  const { dynamicDossiers, activeDynamicDossierId, setActiveDynamicDossierId } =
-    useUnifiedIntelligence();
   const { lang, t, translate } = useTranslation();
   const isEn = lang === "en";
   const diagramEvents = useMonitorStore(selectDiagramEvents);
   const socialFeed = useMonitorStore(selectSocialFeed);
   const storeProtocol = useMonitorStore(selectProtocolMembers);
 
-  const [viewMode, setViewMode] = useState<"investigation" | "topology" | "civic" | "studio">(
-    initialView === "protocol_network"
-      ? "topology"
-      : initialView === "civic_live"
-        ? "civic"
-        : initialView === "studio"
-          ? "studio"
-          : "investigation"
+  const [viewMode, setViewMode] = useState<HubMode>(
+    initialView === "civic_live"
+      ? "civic"
+      : initialView === "studio"
+        ? "studio"
+        : "investigation"
   );
 
   // URL → görünüm senkronu. Doğrudan ?view=studio admin değilse verification'a düşer.
@@ -116,6 +115,8 @@ export const InvestigationHub: React.FC<InvestigationHubProps> = ({
     [fetchedProtocol, storeProtocolList]
   );
 
+  // buildLiveDiagramGraph içindeki filtre, bu dataset'i temiz hale getirir;
+  // kanıt kartları ve canlı sinyal şeridi bu filtrelenmiş veriyi kullanır.
   const liveDataset = useMemo(
     () =>
       buildLiveDiagramGraph({
@@ -127,53 +128,6 @@ export const InvestigationHub: React.FC<InvestigationHubProps> = ({
     [mergedPosts, fetchedAlerts, mergedProtocol, diagramEvents]
   );
 
-  const [selectedDossierId, setSelectedDossierId] = useState<string | null>(null);
-  const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
-  const [highlightedNodeIds, setHighlightedNodeIds] = useState<string[]>([]);
-  const [highlightedLinkIds, setHighlightedLinkIds] = useState<string[]>([]);
-
-  const allDossiers = useMemo(
-    () => [...dynamicDossiers, ...liveDataset.dossiers],
-    [dynamicDossiers, liveDataset.dossiers]
-  );
-
-  useEffect(() => {
-    if (!activeDynamicDossierId) return;
-    const found = dynamicDossiers.find((d) => d.id === activeDynamicDossierId);
-    if (found) {
-      setSelectedDossierId(found.id);
-      setHighlightedNodeIds(found.nodeIds);
-      setHighlightedLinkIds(found.linkIds);
-      setSelectedNodeId(null);
-    }
-  }, [activeDynamicDossierId, dynamicDossiers]);
-
-  const handleHighlight = (nodeIds: string[], linkIds: string[], dossierId?: string) => {
-    setHighlightedNodeIds(nodeIds);
-    setHighlightedLinkIds(linkIds);
-    if (dossierId !== undefined) {
-      setSelectedDossierId(dossierId || null);
-    }
-  };
-
-  const handleSelectDossier = (dossierId: string) => {
-    setSelectedDossierId(dossierId || null);
-    if (!dossierId) {
-      setActiveDynamicDossierId(null);
-      setHighlightedNodeIds([]);
-      setHighlightedLinkIds([]);
-      setSelectedNodeId(null);
-      return;
-    }
-
-    const dos = allDossiers.find((d) => d.id === dossierId);
-    if (dos) {
-      setHighlightedNodeIds(dos.nodeIds);
-      setHighlightedLinkIds(dos.linkIds);
-      setSelectedNodeId(null);
-    }
-  };
-
   return (
     <div className="space-y-4">
       {/* ── ÜST MOD SEÇİCİ & DURUM BİLGİSİ ── */}
@@ -184,23 +138,23 @@ export const InvestigationHub: React.FC<InvestigationHubProps> = ({
             <h2 className="text-base sm:text-lg font-bold font-mono tracking-wide text-white">
               {t("Haber Doğrulama Merkezi")}
             </h2>
-            {diagramEvents.length > 0 && (
+            {Array.isArray(liveDataset.diagramEvents) && liveDataset.diagramEvents.length > 0 && (
               <span className="inline-flex items-center rounded border border-emerald-500/40 bg-emerald-500/10 px-1.5 py-0.5 text-[9px] font-mono font-bold text-emerald-300">
                 {isEn
-                  ? `${diagramEvents.length} VERIFIED SIGNALS`
-                  : `${diagramEvents.length} DOĞRULANMIŞ GELİŞME`}
+                  ? `${liveDataset.diagramEvents.length} VERIFIED SIGNALS`
+                  : `${liveDataset.diagramEvents.length} DOĞRULANMIŞ GELİŞME`}
               </span>
             )}
             <PanelHelpTooltip panelTitle="Haber Doğrulama Merkezi" />
           </div>
           <p className="text-xs text-slate-400 mt-1 font-sans">
             {t(
-              "Yerel haberler, sosyal medya paylaşımları, resmi uyarılar ve il protokolü kayıtları arasındaki gerçek ilişkileri gösterir."
+              "Yerel haberler, sosyal medya paylaşımları, resmi uyarılar ve il protokolü kayıtları arasındaki gerçek ilişkileri gösterir. Yalnızca Muğla ile ilişkili ve doğrulanmış kayıtlar listelenir."
             )}
           </p>
         </div>
 
-        {/* Görünüm Modu Değiştirici */}
+        {/* Görünüm Modu Değiştirici — topology/13 ilçe haritası modu yok */}
         <div className="flex flex-wrap items-center gap-1.5 bg-[#121624] p-1 rounded-lg border border-slate-700/80 shrink-0 font-mono text-xs">
           <button
             type="button"
@@ -214,20 +168,6 @@ export const InvestigationHub: React.FC<InvestigationHubProps> = ({
           >
             <FileSearch className="w-3.5 h-3.5" />
             <span>{t("Haber Doğrulama")}</span>
-          </button>
-
-          <button
-            type="button"
-            data-testid="hub-toggle-network"
-            onClick={() => setViewMode("topology")}
-            className={`px-3 py-1.5 rounded-md font-bold transition-all cursor-pointer flex items-center gap-1.5 ${
-              viewMode === "topology"
-                ? "bg-emerald-600 text-white shadow-lg shadow-emerald-900/40"
-                : "text-slate-400 hover:text-white"
-            }`}
-          >
-            <Network className="w-3.5 h-3.5" />
-            <span>{t("13 İlçe Bağlantı Haritası")}</span>
           </button>
 
           <button
@@ -262,8 +202,8 @@ export const InvestigationHub: React.FC<InvestigationHubProps> = ({
         </div>
       </div>
 
-      {/* ── CANLI ÇAPRAZ SEKTÖR GELİŞMELERİ (Merkezi Store'dan otomatik yansır) ── */}
-      {diagramEvents.length > 0 && (
+      {/* ── CANLI ÇAPRAZ SEKTÖR GELİŞMELERİ (filtrelenmiş canlı veri) ── */}
+      {Array.isArray(liveDataset.diagramEvents) && liveDataset.diagramEvents.length > 0 && (
         <div
           data-testid="diagram-live-signals"
           className="bg-[#0b0c14] border border-emerald-500/30 p-3 rounded-xl space-y-2"
@@ -273,11 +213,11 @@ export const InvestigationHub: React.FC<InvestigationHubProps> = ({
               {isEn ? "Verified Cross-Sector Feed" : "Doğrulanmış Canlı Gelişmeler"}
             </span>
             <span className="text-[9px] font-mono text-muted-foreground">
-              {formatRelativeTime(diagramEvents[0].publishedAt, lang)}
+              {formatRelativeTime(liveDataset.diagramEvents[0].publishedAt, lang)}
             </span>
           </div>
           <div className="grid grid-cols-1 md:grid-cols-2 gap-1.5">
-            {diagramEvents.slice(0, 4).map((ev) => (
+            {liveDataset.diagramEvents.slice(0, 4).map((ev) => (
               <div
                 key={ev.id}
                 className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded bg-muted/20 border border-border/40 text-[10px] font-mono"
@@ -288,7 +228,7 @@ export const InvestigationHub: React.FC<InvestigationHubProps> = ({
                     <a
                       href={ev.sourceUrl}
                       target="_blank"
-                      rel="noreferrer"
+                      rel="noopener noreferrer"
                       className="text-foreground/90 hover:text-primary hover:underline truncate inline"
                     >
                       {translate(ev.title)}
@@ -306,35 +246,24 @@ export const InvestigationHub: React.FC<InvestigationHubProps> = ({
         </div>
       )}
 
-      {/* ── MOD A: CANLI HABER DOĞRULAMA & İLİŞKİ AĞI ── */}
+      {/* ── MOD A: CANLI HABER DOĞRULAMA + KANIT KARTLARI ── */}
       {viewMode === "studio" && canAccessStudio ? (
         <ContentStudio />
       ) : viewMode === "investigation" ? (
         <div className="space-y-4">
-          <InterrogationRoomConsole
-            dataset={liveDataset}
-            onHighlightInvestigation={handleHighlight}
-          />
-
-          <InvestigationGraph
-            liveNodes={liveDataset.nodes}
-            liveLinks={liveDataset.links}
-            liveDossiers={liveDataset.dossiers}
-            selectedDossierId={selectedDossierId}
-            onSelectDossier={handleSelectDossier}
-            highlightedNodeIds={highlightedNodeIds}
-            highlightedLinkIds={highlightedLinkIds}
-            selectedNodeId={selectedNodeId}
-            onSelectNode={setSelectedNodeId}
+          <InterrogationRoomConsole dataset={liveDataset} />
+          <InvestigationEvidenceCards
+            posts={liveDataset.posts}
+            alerts={liveDataset.alerts}
+            protocolMembers={liveDataset.protocolMembers}
+            diagramEvents={liveDataset.diagramEvents}
           />
         </div>
-      ) : viewMode === "civic" ? (
-        <LiveCivicGraph />
       ) : (
-        <div className="space-y-4">
-          <MuglaNetworkDiagram />
-        </div>
+        <LiveCivicGraph />
       )}
     </div>
   );
 };
+
+export default InvestigationHub;

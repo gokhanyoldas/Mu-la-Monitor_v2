@@ -101,18 +101,18 @@ describe("Sprint 2 — Tekilleştirme ve Sekme Mimarisi", () => {
     expect(screen.getByRole("button", { name: "İl Yöneticileri" })).toBeTruthy();
   });
 
-  it("InvestigationHub tek merkezde haber doğrulama ve 13 ilçe bağlantı haritası geçişi sunar", async () => {
+  it("InvestigationHub yalnızca haber doğrulama ve canlı ilişki ağı sunar; topology modu yoktur", async () => {
     renderWithProviders(<InvestigationHub />);
 
     expect(screen.getByTestId("hub-toggle-verification").textContent).toContain("Haber Doğrulama");
-    expect(screen.getByTestId("hub-toggle-network").textContent).toContain("13 İlçe Bağlantı Haritası");
+    expect(screen.getByTestId("hub-toggle-civic")).toBeInTheDocument();
 
-    fireEvent.click(screen.getByTestId("hub-toggle-network"));
+    // Eski 13 ilçe bağlantı haritası / topology modu kaldırıldı.
+    expect(screen.queryByTestId("hub-toggle-network")).toBeNull();
+    expect(screen.queryByText(/13 İlçe Bağlantı Haritası/i)).toBeNull();
 
-    // 13 ilçe bağlantı haritası açılır ve eski kullanıcı-facing test etiketi yoktur.
-    await waitFor(() => {
-      expect(screen.getByText(/13 İlçe Bağlantı Haritası/i)).toBeTruthy();
-    });
+    // Varsayılan haber doğrulama görünümü (kanıt kartları + konsol) açıktır.
+    expect(screen.getByText(/Haber Doğrulama Merkezi/i)).toBeTruthy();
     expect(screen.queryByText(/\(Test\)/i)).toBeNull();
 
     // Tekrar haber doğrulama görünümüne dönülebilir
@@ -188,7 +188,7 @@ describe("Sprint 2 — Tekilleştirme ve Sekme Mimarisi", () => {
     });
   });
 
-  it("eski /?tab=ag_grafigi URL bağlantısı geriye dönük uyumlu olarak Diyagram > 13 İlçe Bağlantı Haritası görünümünü açar", async () => {
+  it("eski /?tab=ag_grafigi URL'si Diyagram varsayılanı (Haber Doğrulama) açar ve topology görünümü göstermez", async () => {
     // ag_grafigi maps to the staff-only Diyagram panel; render as admin.
     (supabase.auth.getSession as any).mockResolvedValueOnce({
       data: { session: { user: { id: "admin", app_metadata: { role: "admin" } }, access_token: "t" } },
@@ -198,8 +198,9 @@ describe("Sprint 2 — Tekilleştirme ve Sekme Mimarisi", () => {
     renderWithProviders(<Index />, ["/?tab=ag_grafigi"]);
 
     await waitFor(() => {
-      expect(screen.getByText(/13 İlçe Bağlantı Haritası/i)).toBeTruthy();
+      expect(screen.getByText(/Haber Doğrulama Merkezi/i)).toBeTruthy();
     });
+    expect(screen.queryByText(/13 İlçe Bağlantı Haritası/i)).toBeNull();
     expect(screen.queryByText(/\(Test\)/i)).toBeNull();
   });
 });
