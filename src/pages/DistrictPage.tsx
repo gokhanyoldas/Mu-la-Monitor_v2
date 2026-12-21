@@ -17,6 +17,7 @@ import {
 } from "@/data/districtSocialBaselines";
 import { extractLexiconMatches } from "@/services/livingLexiconService";
 import { formatRelativeTime } from "@/lib/time-utils";
+import { formatNumber } from "@/lib/format";
 import {
   useMonitorStore,
   selectProtocolOverride,
@@ -96,6 +97,16 @@ const DistrictPage = () => {
     setGroundingSources([]);
   }, [district]);
 
+// Türkçe kelime sınırı eşleşmesi: "ula" alt dizesi "ulaşım"/"pusula" içinde
+// false positive üretmez. Kelime karakteri = [a-zçğıöşü0-9], sınır = dışında bir karakter veya dizin başı/sonu.
+function wholeWordMatch(text: string, word: string): boolean {
+  const lower = text.toLocaleLowerCase("tr-TR");
+  const target = word.toLocaleLowerCase("tr-TR");
+  const escaped = target.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const regex = new RegExp(`(^|[^a-zçğıöşü0-9])${escaped}([^a-zçğıöşü0-9]|$)`);
+  return regex.test(lower);
+}
+
   const dbPosts = useMemo<PostItem[]>(() => {
     if (!district || !Array.isArray(rawSocialPosts) || rawSocialPosts.length === 0) return [];
     const districtLexiconTerms = lexicon
@@ -117,7 +128,7 @@ const DistrictPage = () => {
         (p) =>
           typeof p.content === "string" &&
           p.content.length > 0 &&
-          aliases.some((a) => p.content!.toLocaleLowerCase("tr-TR").includes(a))
+          aliases.some((a) => wholeWordMatch(p.content!, a))
       )
       .slice(0, 50)
       .map((m, idx) => ({
@@ -310,8 +321,8 @@ const DistrictPage = () => {
         <div className="space-y-3">
           <DashboardPanel title="İlçe Bilgileri" icon={<MapPin size={14} />}>
             <div className="grid grid-cols-2 gap-2 mb-3">
-              <StatCard label="Nüfus" value={district.population.toLocaleString(lang === "en" ? "en-US" : lang === "de" ? "de-DE" : "tr-TR")} variant="primary" />
-              <StatCard label="Yüzölçümü" value={district.area_km2.toLocaleString(lang === "en" ? "en-US" : lang === "de" ? "de-DE" : "tr-TR")} unit="km²" />
+              <StatCard label="Nüfus" value={formatNumber(district.population, lang)} variant="primary" />
+              <StatCard label="Yüzölçümü" value={formatNumber(district.area_km2, lang)} unit="km²" />
               <StatCard label="Tür" value={district.type === "coastal" ? t("Kıyı", "Kıyı") : t("İç Kesimleri", "İç Kesimleri")} />
               <StatCard label="Koordinat" value={`${district.lat.toFixed(2)}, ${district.lng.toFixed(2)}`} />
             </div>

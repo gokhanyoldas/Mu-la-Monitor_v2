@@ -233,8 +233,8 @@ export const FlightTrackerSection = () => {
         role="region"
         aria-label={t("Uçuş listesi")}
       >
-        {flights.map((f, idx) => (
-          <FlightRow key={`${f.flightNo}-${idx}`} flight={f} type={viewMode} isEn={isEn} />
+        {flights.map((f) => (
+          <FlightRow key={f.flightNo} flight={f} type={viewMode} isEn={isEn} />
         ))}
         {flights.length === 0 && (
           <p className="text-[10px] font-mono text-muted-foreground text-center py-4">

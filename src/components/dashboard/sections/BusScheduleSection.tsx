@@ -39,17 +39,43 @@ export const BusScheduleSection = () => {
 
   const filtered = filter === "all" ? routes : routes.filter((r) => r.type === filter);
 
+  // 24 gününden eski veri bayat sayılır; kullanıcıya "güncelleniyor/bayat" durumu gösterilir.
+  const fetchedTime = lastFetchedAt ? new Date(lastFetchedAt).getTime() : Number.NaN;
+  const isStale = Number.isFinite(fetchedTime) && Date.now() - fetchedTime > 7 * 24 * 60 * 60 * 1000;
+  const isUpdating = dataMode === "cached" || dataMode === "partial";
+
+  const cleanSource = routes.find((r) => r.source)?.source;
+  const isRawUrl = cleanSource && /^https?:\/\//i.test(cleanSource);
+
   return (
     <DashboardPanel
       title="Otobüs Seferleri"
       icon={<Bus size={14} />}
-      badge={dataMode === "partial" ? (isEn ? "PARTIAL DATA" : "KISMİ VERİ") : dataMode === "live" ? "CANLI" : dataMode === "cached" ? "ÖNBELLEK" : "REFERANS"}
-      badgeVariant={dataMode === "live" ? "live" : dataMode === "cached" || dataMode === "partial" ? "info" : "warning"}
+      badge={isStale ? (isEn ? "STALE DATA" : "BAYAT VERİ") : dataMode === "partial" ? (isEn ? "PARTIAL DATA" : "KISMİ VERİ") : dataMode === "live" ? "CANLI" : dataMode === "cached" ? "ÖNBELLEK" : "REFERANS"}
+      badgeVariant={isStale ? "warning" : dataMode === "live" ? "live" : dataMode === "cached" || dataMode === "partial" ? "info" : "warning"}
       count={filtered.length}
     >
       <DataOriginBadge origin={dataMode === "partial" ? "cached" : dataMode} className="mb-2" />
+      {isStale && (
+        <div className="mb-2 rounded border border-warning/50 bg-warning/10 px-2 py-1 text-[9px] font-mono text-warning">
+          {isEn
+            ? `Bus schedule data is stale (${Math.round((Date.now() - fetchedTime) / (24 * 60 * 60 * 1000))} days old). Click refresh to update.`
+            : `Otobüs sefer verisi bayat (${Math.round((Date.now() - fetchedTime) / (24 * 60 * 60 * 1000))} gün önce). Güncellemek için yenileye tıklayın.`}
+        </div>
+      )}
       <p className="text-[8px] font-mono text-muted-foreground mb-2">
-        {isEn ? "Source" : "Kaynak"}: {routes.find((route) => route.source)?.source ?? (dataMode === "reference" ? (isEn ? "Reference schedule" : "Referans sefer planı") : "MUTTAŞ")}
+        {isEn ? "Source" : "Kaynak"}: {isRawUrl ? (
+          <a
+            href={cleanSource}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="text-primary underline hover:text-primary/90"
+          >
+            MUTTAŞ
+          </a>
+        ) : (
+          cleanSource ?? (dataMode === "reference" ? (isEn ? "Reference schedule" : "Referans sefer planı") : "MUTTAŞ")
+        )}
       </p>
       {/* Filters + Direction toggle */}
       <div className="flex items-center justify-between mb-2">

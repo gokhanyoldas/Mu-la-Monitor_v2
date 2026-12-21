@@ -137,7 +137,9 @@ export const AirQualityPanel = () => {
   const { data: airData } = useLiveData<any>("air_quality", { refetchInterval: 30 * 60 * 1000 });
   const aq = airData || DEFAULT_AQI_SNAPSHOT;
   const aqiVal = Number(aq.aqi ?? DEFAULT_AQI_SNAPSHOT.aqi);
-  const resolvedLabel = aq.aqi_label ?? aq.quality_label ?? eaqiToTurkishLabel(aqiVal);
+  // Tek doğru kaynak: EAQI standartına göre hesaplanan etiket. Stale cache'deki
+  // aqi_label/quality_label (örn. AQI 29 için "Orta") asla üzerine yazılmaz.
+  const resolvedLabel = eaqiToTurkishLabel(aqiVal);
   const isLiveAqi = Boolean(airData && !airData.isReference && !airData.stale);
 
   return (

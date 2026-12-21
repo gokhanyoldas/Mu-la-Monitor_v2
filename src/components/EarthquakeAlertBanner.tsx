@@ -14,6 +14,25 @@ const MUGLA_LNG = 28.3636;
 const RADIUS_KM = 300; // 300km yarıçap (Ege + yakın çevre)
 const QUAKE_WINDOW_MS = 24 * 60 * 60 * 1000; // son 24 saat
 
+// Muğla ili ve yakın çevre (Ege + Akdeniz kıyısı) içinStrict coğrafi kutu filtresi.
+// USGS maxradiuskm=300 yeterince kesin değil; İskoçya/Alaska/Peru/Rusya/Tonga/Portekiz
+// gibi uzak coğrafyaların sızımasını engeller.
+const MUGLA_BBOX = {
+  minLat: 36.3,
+  maxLat: 37.8,
+  minLng: 27.0,
+  maxLng: 29.9,
+};
+
+function inMuglaBBox(lat: number, lng: number): boolean {
+  return (
+    lat >= MUGLA_BBOX.minLat &&
+    lat <= MUGLA_BBOX.maxLat &&
+    lng >= MUGLA_BBOX.minLng &&
+    lng <= MUGLA_BBOX.maxLng
+  );
+}
+
 function distanceKm(lat1: number, lng1: number, lat2: number, lng2: number): number {
   return calculateDistanceKm({ lat: lat1, lng: lng1 }, { lat: lat2, lng: lng2 });
 }
@@ -44,10 +63,16 @@ export const EarthquakeAlertBanner = () => {
     return (data?.quakes ?? [])
       .filter((q) => {
         const t = new Date(q.time).getTime();
-        return Number.isFinite(t) && t >= cutoff;
+        if (!Number.isFinite(t) || t < cutoff) return false;
+        // Strict Muğla bounding-box filter: exclude remote earthquakes
+        // (e.g. Chignik Alaska, Lluta Peru, Aktash Russia, Atka Alaska,
+        // Neiafu Tonga, Quebradillas Puerto Rico, Guaymate Dominican Republic)
+        if (!inMuglaBBox(q.lat, q.lng)) return false;
+        return true;
       })
       .map((q) => ({
         ...q,
+        sourceName: "USGS",
         place: q.place || (isEn ? "Unknown" : "Bilinmiyor"),
       }));
   }, [data?.quakes, isEn]);
@@ -171,6 +196,9 @@ export const EarthquakeAlertBanner = () => {
                 <div className="flex items-center gap-2">
                   <span className="text-[12px] font-mono font-bold tabular-nums-stat">{formatMagnitude(q.mag, lang)}</span>
                   <span className="text-[10px] font-mono opacity-85 truncate">{formattedPlace}</span>
+                  <span className="text-[9px] font-mono px-1 py-0.5 rounded border border-current/30 text-current/80">
+                    {q.sourceName || "USGS"}
+                  </span>
                 </div>
                 <div className="flex gap-2 text-[9px] font-mono opacity-70">
                   <span>

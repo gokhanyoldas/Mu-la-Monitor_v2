@@ -286,9 +286,9 @@ export const CultureEventsPanel = () => {
       <div className="grid grid-cols-2 gap-2 mb-2.5">
         <StatCard
           label="Aktif Etkinlik"
-          value={String(culture.active_events ?? 24)}
+          value={String(upcoming.length)}
           variant="accent"
-          info={isEn ? "Registered active cultural events across Muğla." : "Kültür ve Turizm Bakanlığı 2024 — şu an aktif/kayıtlı etkinlik sayısı."}
+          info={isEn ? "Upcoming cultural events only (past events moved to archive)." : "Yaklaşan etkinlik sayısı (geçmiş etkinlikler arşive alındı)."}
         />
         <StatCard
           label="Festival (Yıl)"

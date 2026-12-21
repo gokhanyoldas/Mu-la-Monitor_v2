@@ -296,6 +296,7 @@ const decodeHtmlEntities = (input: string): string =>
     .replace(/&quot;/gi, "\"")
     .replace(/&apos;/gi, "'")
     .replace(/&#0*39;/g, "'")
+    .replace(/&deg;/gi, "°")
     .replace(/&nbsp;/gi, " ")
     .replace(/&#(\d+);/g, (_match, code: string) => {
       const codePoint = Number(code);
