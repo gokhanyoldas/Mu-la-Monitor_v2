@@ -121,7 +121,7 @@ export const AccessibilityToolbar: React.FC = () => {
         data-testid="display-menu-panel"
         className={`${
           open ? "block" : "hidden"
-        } ${popoverPos ? "fixed" : "absolute"} top-full left-0 mt-1.5 w-64 max-w-[calc(100vw-1rem)] rounded-lg border border-border bg-background/95 backdrop-blur-md shadow-2xl z-[100] p-3 space-y-3`}
+} ${popoverPos ? "fixed" : "absolute"} top-full left-0 mt-1.5 w-64 max-w-[calc(100vw-1rem)] rounded-lg border border-border bg-background shadow-2xl z-[100] p-3 space-y-3`}
         style={popoverPos ? { top: popoverPos.top, left: popoverPos.left, width: popoverPos.width } : undefined}
       >
         {/* 1. Görünüm Modu: Sade / Uzman */}

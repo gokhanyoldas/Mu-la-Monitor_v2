@@ -9,6 +9,7 @@ import { useEconomyIntelligence, VERIFIED_BUDGET_SEED } from "@/services/topicGr
 import { DataOriginBadge } from "../DataOriginBadge";
 import { useMonitorStore, selectEconomyOverride, selectMonitorTabs } from "@/store/useMonitorStore";
 import { formatRelativeTime } from "@/lib/time-utils";
+import { formatNumber } from "@/lib/format";
 import {
   OFFICIAL_ECONOMY_REFERENCE,
   readMonitorTabMetricNumber,
@@ -331,7 +332,14 @@ export const RealEstatePanel = () => {
       ? [...districtPrices, ...ALL_DISTRICT_PRICES.filter((a) => !districtPrices.some((d) => d.name === a.name))]
       : ALL_DISTRICT_PRICES;
   const visibleDistricts = showAllDistricts ? displayPrices : displayPrices.slice(0, 4);
-  const maxDistrictPrice = displayPrices[0]?.price ?? 1;
+  const numericDistrictPrices = displayPrices
+    .map((d) => Number(d.price))
+    .filter((price) => Number.isFinite(price) && price > 0);
+  const maxDistrictPrice = numericDistrictPrices.length > 0 ? Math.max(...numericDistrictPrices) : 1;
+  const barWidthFor = (price: number) => {
+    if (!Number.isFinite(price) || price <= 0) return 0;
+    return Math.min(100, Math.max(1.5, (price / maxDistrictPrice) * 100));
+  };
 
   return (
     <DashboardPanel
@@ -345,7 +353,9 @@ export const RealEstatePanel = () => {
         <div className="grid grid-cols-3 gap-2 mb-1">
           <StatCard
             label="Kira Ort."
-            value={reData?.avg_rent ? `${(reData.avg_rent / 1000).toFixed(1)}K` : "15.2K"}
+            value={reData?.avg_rent
+              ? `${formatNumber(reData.avg_rent / 1000, isEn ? "en" : "tr", { maximumFractionDigits: 1 })}K`
+              : formatNumber(15200, isEn ? "en" : "tr", { maximumFractionDigits: 0 })}
             unit={isEn ? "₺/mo" : "₺/ay"}
             change={22.1}
             variant="destructive"
@@ -353,13 +363,13 @@ export const RealEstatePanel = () => {
           />
           <StatCard
             label="Satılık"
-            value={reData?.total_for_sale ? reData.total_for_sale.toLocaleString() : "8,420"}
+            value={reData?.total_for_sale ? formatNumber(reData.total_for_sale, isEn ? "en" : "tr") : formatNumber(8420, isEn ? "en" : "tr")}
             change={-3.2}
             info={isEn ? "Active for-sale listings." : "Sahibinden aktif satılık ilan sayısı, anlık."}
           />
           <StatCard
             label="Kiralık"
-            value={reData?.total_for_rent ? reData.total_for_rent.toLocaleString() : "2,180"}
+            value={reData?.total_for_rent ? formatNumber(reData.total_for_rent, isEn ? "en" : "tr") : formatNumber(2180, isEn ? "en" : "tr")}
             change={-12.5}
             info={isEn ? "Active rental listings." : "Sahibinden aktif kiralık ilan sayısı, anlık."}
           />
@@ -377,12 +387,15 @@ export const RealEstatePanel = () => {
               <span className="text-foreground flex items-center gap-1">
                 <Home size={9} className="text-amber-400" aria-hidden="true" /> {d.name}
               </span>
-              <span className="font-bold text-amber-400 tabular-nums-stat">{(d.price / 1000).toFixed(1)}K ₺</span>
+              <span className="font-bold text-amber-400 tabular-nums-stat">
+                {formatNumber(d.price / 1000, isEn ? "en" : "tr", { maximumFractionDigits: 1 })}K ₺
+              </span>
             </div>
             <div className="w-full bg-muted/30 rounded-full h-2 overflow-hidden">
               <div
                 className="h-full rounded-full bg-gradient-to-r from-amber-500/70 to-amber-400 transition-all duration-700"
-                style={{ width: `${(d.price / maxDistrictPrice) * 100}%` }}
+                style={{ width: `${barWidthFor(Number(d.price))}%` }}
+                title={`${d.name}: ${formatNumber(d.price, isEn ? "en" : "tr")} ₺/m²`}
               />
             </div>
           </div>

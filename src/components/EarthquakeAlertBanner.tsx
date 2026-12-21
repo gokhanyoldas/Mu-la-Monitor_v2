@@ -5,12 +5,14 @@ import { formatQuakeLocation } from "@/hooks/useAISummary";
 import { formatRelativeTime } from "@/lib/time-utils";
 import { useMonitorStore } from "@/store/useMonitorStore";
 import { calculateDistanceKm } from "@/lib/geoUtils";
+import { formatMagnitude } from "@/lib/format";
 import { useUsgsEarthquakesQuery } from "@/queries/dashboardQueries";
 
 // Muğla merkez koordinatları
 const MUGLA_LAT = 37.2153;
 const MUGLA_LNG = 28.3636;
 const RADIUS_KM = 300; // 300km yarıçap (Ege + yakın çevre)
+const QUAKE_WINDOW_MS = 24 * 60 * 60 * 1000; // son 24 saat
 
 function distanceKm(lat1: number, lng1: number, lat2: number, lng2: number): number {
   return calculateDistanceKm({ lat: lat1, lng: lng1 }, { lat: lat2, lng: lng2 });
@@ -37,14 +39,18 @@ export const EarthquakeAlertBanner = () => {
   const [expanded, setExpanded] = useState(false);
 
   const { data } = useUsgsEarthquakesQuery({ radiusKm: RADIUS_KM, minMagnitude: 2.5 });
-  const quakes = useMemo(
-    () =>
-      (data?.quakes ?? []).map((q) => ({
+  const quakes = useMemo(() => {
+    const cutoff = Date.now() - QUAKE_WINDOW_MS;
+    return (data?.quakes ?? [])
+      .filter((q) => {
+        const t = new Date(q.time).getTime();
+        return Number.isFinite(t) && t >= cutoff;
+      })
+      .map((q) => ({
         ...q,
         place: q.place || (isEn ? "Unknown" : "Bilinmiyor"),
-      })),
-    [data?.quakes, isEn]
-  );
+      }));
+  }, [data?.quakes, isEn]);
   const lastFetch = useMemo(
     () => (data?.fetchedAt ? new Date(data.fetchedAt) : null),
     [data?.fetchedAt]
@@ -52,20 +58,35 @@ export const EarthquakeAlertBanner = () => {
 
   useEffect(() => {
     if (!data?.quakes?.length) return;
-    useMonitorStore.getState().setEarthquakes(
-      data.quakes.map((f) => ({
-        id: f.id,
-        magnitude: f.mag,
-        location: f.place || (isEn ? "Unknown" : "Bilinmiyor"),
-        depthKm: f.depth_km,
-        occurredAt: new Date(f.time).toISOString(),
-        lat: f.lat,
-        lng: f.lng,
-        url: f.url,
-        sourceName: "USGS",
-      })),
-      data.fetchedAt
-    );
+    const quakeItems = data.quakes.map((f) => ({
+      id: f.id,
+      magnitude: f.mag,
+      location: f.place || (isEn ? "Unknown" : "Bilinmiyor"),
+      depthKm: f.depth_km,
+      occurredAt: new Date(f.time).toISOString(),
+      lat: f.lat,
+      lng: f.lng,
+      url: f.url,
+      sourceName: "USGS",
+    }));
+    useMonitorStore.getState().setEarthquakes(quakeItems, data.fetchedAt);
+
+    // Bildirim Merkezi ile deprem banner'ı aynı USGS kaynağını ve aynı kayıtları kullanır:
+    // kritik (M4+) son 24 saatlik depremler bir kez olarak merkezimize yazılır.
+    const cutoff = Date.now() - QUAKE_WINDOW_MS;
+    for (const q of data.quakes) {
+      const occurredAt = new Date(q.time).getTime();
+      if (!Number.isFinite(occurredAt) || occurredAt < cutoff || occurredAt > Date.now()) continue;
+      if (q.mag < 4.0) continue;
+      useMonitorStore.getState().addCitizenAlert({
+        message: `Deprem: M${q.mag.toFixed(1)} - ${q.place || "Bilinmiyor"}`,
+        severity: q.mag >= 5 ? "critical" : "warning",
+        timestamp: occurredAt,
+        sourceUrl: q.url,
+        sourceLabel: "USGS",
+        refId: `quake:${q.id}`,
+      });
+    }
   }, [data, isEn]);
 
   const visible = quakes.filter((q) => !dismissed.has(q.id));
@@ -148,7 +169,7 @@ export const EarthquakeAlertBanner = () => {
               </span>
               <div className="flex-1 min-w-0">
                 <div className="flex items-center gap-2">
-                  <span className="text-[12px] font-mono font-bold tabular-nums-stat">M{q.mag.toFixed(1)}</span>
+                  <span className="text-[12px] font-mono font-bold tabular-nums-stat">{formatMagnitude(q.mag, lang)}</span>
                   <span className="text-[10px] font-mono opacity-85 truncate">{formattedPlace}</span>
                 </div>
                 <div className="flex gap-2 text-[9px] font-mono opacity-70">

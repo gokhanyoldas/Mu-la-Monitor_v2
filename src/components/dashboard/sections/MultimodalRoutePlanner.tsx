@@ -263,6 +263,9 @@ export const MultimodalRoutePlanner = () => {
   const [toPlace, setToPlace] = useState<GeoPlace>(() => getDefaultPlace("fethiye"));
   const [travelMode, setTravelMode] = useState<TravelMode>("transit");
   const [departTimeInput, setDepartTimeInput] = useState<string>("");
+  const parsedDepart = /^(\d{1,2}):(\d{2})$/.exec(departTimeInput);
+  const departHour = parsedDepart ? String(Number(parsedDepart[1])).padStart(2, "0") : "00";
+  const departMinute = parsedDepart ? parsedDepart[2] : "00";
   const [plan, setPlan] = useState<RoutePlan | null>(null);
   const [osrmRoute, setOsrmRoute] = useState<OsrmRouteResult | null>(null);
   const [stays, setStays] = useState<NearbyAccommodation[]>([]);
@@ -488,16 +491,15 @@ export const MultimodalRoutePlanner = () => {
           }
         }
       } catch {
-        // Aborted or failed — do not clobber newer state.
+        // Aborted or failed — do not clobber newer state. The finally block below
+        // clears the spinner only for the request that is still current.
+        return;
+      } finally {
         if (seq === planSeqRef.current) {
           abortRef.current = null;
           setLoading(false);
         }
-        return;
       }
-
-      abortRef.current = null;
-      setLoading(false);
     },
     [abortCurrent, drawRoute, resolveDepartDate]
   );
@@ -675,14 +677,44 @@ export const MultimodalRoutePlanner = () => {
         <label className="inline-flex items-center gap-1.5 text-[9px] font-mono text-muted-foreground">
           <Clock size={10} />
           <span>{tr("Departure", "Kalkış")}:</span>
-          <input
-            type="time"
-            data-testid="transit-depart-time"
-            value={departTimeInput}
-            onChange={(e) => setDepartTimeInput(e.target.value)}
-            aria-label={tr("Departure time", "Kalkış saati")}
-            className="rounded border border-border bg-background/60 px-1.5 py-0.5 text-[10px] font-mono text-foreground"
-          />
+          <select
+            aria-label={tr("Departure hour (24-hour)", "Kalkış saati (24 saat)")}
+            value={departHour}
+            onChange={(e) => setDepartTimeInput(`${e.target.value}:${departMinute}`)}
+            className="rounded border border-border bg-background/60 px-1 py-0.5 text-[10px] font-mono text-foreground"
+          >
+            {Array.from({ length: 24 }, (_, h) => (
+              <option key={h} value={String(h).padStart(2, "0")}>
+                {String(h).padStart(2, "0")}
+              </option>
+            ))}
+          </select>
+          <span aria-hidden="true">:</span>
+          <select
+            aria-label={tr("Departure minute (24-hour)", "Kalkış dakikası (24 saat)")}
+            value={departMinute}
+            onChange={(e) => setDepartTimeInput(`${departHour}:${e.target.value}`)}
+            className="rounded border border-border bg-background/60 px-1 py-0.5 text-[10px] font-mono text-foreground"
+          >
+            {Array.from({ length: 60 }, (_, m) => {
+              const value = String(m).padStart(2, "0");
+              return (
+                <option key={value} value={value}>
+                  {value}
+                </option>
+              );
+            })}
+          </select>
+          {departTimeInput && (
+            <button
+              type="button"
+              onClick={() => setDepartTimeInput("")}
+              aria-label={tr("Clear departure time", "Kalkış saatini temizle")}
+              className="text-muted-foreground hover:text-foreground"
+            >
+              ×
+            </button>
+          )}
         </label>
       </div>
 
