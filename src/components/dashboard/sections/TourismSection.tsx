@@ -3,6 +3,7 @@ import { StatCard } from "../StatCard";
 import { MiniChart } from "../MiniChart";
 import { StatusList } from "../StatusList";
 import { Gauge } from "../Gauge";
+import { DataOriginBadge } from "../DataOriginBadge";
 import { Plane, Hotel, UtensilsCrossed, Loader2 } from "lucide-react";
 import { useOptionalUnifiedIntelligence } from "@/contexts/UnifiedIntelligenceContext";
 import { useTranslation } from "@/hooks/useTranslation";
@@ -14,24 +15,6 @@ import {
   readMonitorTabMetricNumber,
   readMonitorTabMetricString,
 } from "@/data/officialReferenceData";
-import { formatCompact, formatNumber } from "@/lib/format";
-
-/** "4.2M" / "9.9M" / "242K" gibi API metinlerini TR/EN tam sayı biçimine çevirir. */
-const formatCompactValue = (
-  value: string | number | null | undefined,
-  lang: "tr" | "en"
-): string => {
-  if (value === null || value === undefined) return "—";
-  if (typeof value === "number") return formatCompact(value, lang);
-  const raw = String(value).trim();
-  const match = raw.match(/^([\d.,]+)\s*(M|Mn|mil|bin|K)?$/i);
-  if (!match) return raw;
-  const numeric = Number(match[1].replace(",", "."));
-  if (!Number.isFinite(numeric)) return raw;
-  const suffix = (match[2] ?? "").toLowerCase();
-  const multiplier = suffix === "m" || suffix === "mn" || suffix === "mil" ? 1_000_000 : suffix === "bin" || suffix === "k" ? 1_000 : 1;
-  return formatCompact(numeric * multiplier, lang);
-};
 
 const isWithinLastHours = (iso: string | undefined, hours: number): boolean => {
   if (!iso) return false;
@@ -123,10 +106,11 @@ export const TourismMovementPanel = () => {
           <div className="text-foreground/90 mt-0.5">{translate(tourismRisks[0].detail)}</div>
         </div>
       )}
+      <DataOriginBadge origin="reference" className="mb-2" />
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 mb-3">
         <StatCard
           label="Yıllık Turist"
-          value={formatCompactValue(resolvedAnnualTourists, isEn ? "en" : "tr")}
+          value={resolvedAnnualTourists}
           variant="primary"
           info={
             annualTourists
@@ -146,7 +130,7 @@ export const TourismMovementPanel = () => {
         />
         <StatCard
           label="Havalimanı Yolcu"
-          value={formatCompactValue(resolvedAirportPassengers, isEn ? "en" : "tr")}
+          value={resolvedAirportPassengers}
           info={
             airportPassengers
               ? isEn

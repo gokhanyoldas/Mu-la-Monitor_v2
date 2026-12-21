@@ -21,6 +21,7 @@ import {
   createSupabaseRestClient,
   callGeminiSearchGrounding,
   fetchOpenSourceRssFallback,
+  readExtraRssFeeds,
   fetchMuttasTransitOverrides,
   buildGroundingPrompt,
   isRateLimitMessage,
@@ -33,6 +34,14 @@ import {
 } from "./agent-dedupe.mjs";
 
 import { buildSocialSharePack } from "./agent-format.mjs";
+
+import {
+  runMetricFreshnessEngine,
+  stageCandidates,
+} from "./metricFreshnessEngine.mjs";
+
+import { MEDIA_WATCHLIST } from "./mediaWatchlist.mjs";
+import { runCivicEntityGraphSync } from "./entityGraphEngine.mjs";
 
 import {
   sendDailyTelegramDigestFromAgent,
@@ -339,11 +348,13 @@ export async function runAutonomousAgent(options = {}) {
     }
   }
 
-  if (quotaFallbackUsed && options.skipOpenRssFallback !== true) {
+  const hasExtraRssFeeds = readExtraRssFeeds(rawEnv).length > 0;
+  if ((quotaFallbackUsed || hasExtraRssFeeds) && options.skipOpenRssFallback !== true) {
     const rssItems = await fetchOpenSourceRssFallback(group, fetchImpl, now);
     if (rssItems.length > 0) {
       console.log(
-        `[1. Ajan] Ücretsiz RSS yedeğinden ${rssItems.length} güncel Muğla başlığı senteze eklendi.`
+        `[1. Ajan] Ücretsiz RSS yedeğinden ${rssItems.length} güncel Muğla başlığı senteze eklendi.` +
+          (hasExtraRssFeeds ? " (EXTRA_RSS_FEEDS dahil)" : "")
       );
       recentSocialPosts = [...recentSocialPosts, ...rssItems];
     }
@@ -361,6 +372,26 @@ export async function runAutonomousAgent(options = {}) {
   }
 
   const findings = normalizeAgentFindings(parsedJson || {}, group, groundingChunks);
+
+  // 4b (backfill): findings.posts boşsa zaten yüklü olan son 48 saatteki
+  // Muğla-verified social_posts kayıtlarını tarar (deduped backfill).
+  // Her çalışmada [1. Ajan] Otomatik Güncellenen Veriler loglanır (sıfır yeni satır olsa bile).
+  let metricFreshnessBackfillUsed = false;
+  if (!Array.isArray(findings.posts) || findings.posts.length === 0) {
+    const freshnessFindings = runMetricFreshnessEngine(recentSocialPosts, now);
+    if (freshnessFindings.posts && freshnessFindings.posts.length > 0) {
+      findings.posts = freshnessFindings.posts;
+      findings.new_keywords = [
+        ...(findings.new_keywords || []),
+        ...freshnessFindings.new_keywords,
+      ];
+      metricFreshnessBackfillUsed = true;
+    }
+  }
+  console.log(
+    `[1. Ajan] Otomatik Güncellenen Veriler | findings.posts=${findings.posts?.length ?? 0} ` +
+      `| metric_freshness_backfill=${metricFreshnessBackfillUsed} | social_posts_loaded=${recentSocialPosts.length}`
+  );
 
   const { keywordRows, postRows, alertRows, cacheRows } = buildSupabasePayloads({
     findings,
@@ -445,6 +476,31 @@ export async function runAutonomousAgent(options = {}) {
     } catch (err) {
       recordStepError("social_posts yazma", err, "social_posts");
     }
+  }
+
+  // 4b. Metrik tazelik denetimi: toplanan Muğla-geçerli makalelerden
+  // metric_update_proposals adayları üretir ve (tablo/kimlik mevcutsa) kuyruğa yazar.
+  // Adım asla fatal değildir: tablo yoksa veya kimlik eksikse yalnızca uyarı loglar.
+  try {
+    const freshnessArticles = (findings.posts || []).map((post) => ({
+      title: post.title,
+      content: post.content,
+      source_name: post.sourceName,
+      source_url: post.url,
+      published_at: post.publishedAt,
+    }));
+    if (freshnessArticles.length > 0) {
+      const freshness = await runMetricFreshnessEngine(freshnessArticles, {
+        now,
+        dryRun: false,
+        supabaseClient: supabase,
+      });
+      console.log(
+        `[1. Ajan] Otomatik Güncellenen Veriler | tarandı=${freshness.articlesScanned} aday=${freshness.candidatesExtracted} eşsiz=${freshness.uniqueCandidates} kuyraya=${freshness.staged} otomatikOnay=${freshness.autoApprovedCount} bekleyen=${freshness.pendingCount} çiftDüşen=${freshness.droppedDuplicates}`
+      );
+    }
+  } catch (err) {
+    recordWarning("Metrik tazelik denetimi", err);
   }
 
   // 5. alert_events tablosuna yüksek öncelikli uyarıları yaz (Gemini + social_posts acil sinyalleri)
@@ -643,6 +699,40 @@ export async function runAutonomousAgent(options = {}) {
     }
   }
 
+  // 11b. Civic Knowledge Graph (Layer 2): protocol watchlist 1.-hop varlıkları +
+  // haber/sosyal metinlerde anılan 2.-hop varlıklar ve kanıt-backed ilişkiler.
+  // Tablolar henüz uygulanmamışsa veya yazım başarısız olursa yalnızca uyarı
+  // eklenir; normal PR #107 bülteni kesintisiz devam eder.
+  let civicGraphResult = {
+    ok: false,
+    fatal: false,
+    source: "watchlist",
+    fallbackUsed: true,
+    entityCount: 0,
+    discoveredEntityCount: 0,
+    relationCount: 0,
+    eligibleForAutoTrack: 0,
+    sync: null,
+    graph: null,
+    warning: "Civic entity graph adımı çalıştırılmadı.",
+  };
+  try {
+    civicGraphResult = await runCivicEntityGraphSync(supabase, recentSocialPosts, MEDIA_WATCHLIST, {
+      dryRun,
+    });
+    if (civicGraphResult.warning) {
+      recordWarning("Civic entity graph", new Error(civicGraphResult.warning));
+    }
+    console.log(
+      `[1. Ajan] Civic entity graph: kaynak=${civicGraphResult.source}, ` +
+        `varlık=${civicGraphResult.entityCount}, keşif=${civicGraphResult.discoveredEntityCount}, ` +
+        `ilgi=${civicGraphResult.relationCount}, otomatik iz=${civicGraphResult.eligibleForAutoTrack}` +
+        (civicGraphResult.sync?.skipped ? " (yazım atlandı)" : "")
+    );
+  } catch (err) {
+    recordWarning("Civic entity graph", err);
+  }
+
   // 12. Telegram günlük Muğla özeti (TELEGRAM_BOT_TOKEN & TELEGRAM_CHAT_ID tanımlıysa ve bugün gönderilmediyse)
   const telegramDigest = await sendDailyTelegramDigestFromAgent({
     supabase,
@@ -653,6 +743,7 @@ export async function runAutonomousAgent(options = {}) {
     fallbackAlerts: allAlertRows,
     fallbackProtocolMembers: bridgePayloads.protocolMemberRows,
     fallbackAiSummaries: bridgePayloads.aiSummaryRows,
+    fallbackSocialPosts: recentSocialPosts,
     recordWarning,
   });
 
@@ -666,6 +757,7 @@ export async function runAutonomousAgent(options = {}) {
     fallbackAlerts: allAlertRows,
     fallbackProtocolMembers: bridgePayloads.protocolMemberRows,
     fallbackAiSummaries: bridgePayloads.aiSummaryRows,
+    fallbackSocialPosts: recentSocialPosts,
     recordWarning,
   });
 
@@ -727,5 +819,16 @@ export async function runAutonomousAgent(options = {}) {
     telegramDigest,
     newsletterDigest,
     socialSharePack,
+    civicGraph: civicGraphResult.graph,
+    civicGraphSummary: {
+      source: civicGraphResult.source,
+      fallbackUsed: civicGraphResult.fallbackUsed,
+      entityCount: civicGraphResult.entityCount,
+      discoveredEntityCount: civicGraphResult.discoveredEntityCount,
+      relationCount: civicGraphResult.relationCount,
+      eligibleForAutoTrack: civicGraphResult.eligibleForAutoTrack,
+      ok: civicGraphResult.ok,
+      warning: civicGraphResult.warning,
+    },
   };
 }

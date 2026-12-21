@@ -108,7 +108,8 @@ export const TrafficSummaryPanel = () => {
 
   const roadItems = [...groundedRoadItems, ...projectRoadItems];
 
-  const hasLiveTraffic = Array.isArray(hotspots) && hotspots.length > 0;
+  // Reference snapshot (DEFAULT_TRAFFIC_SNAPSHOT / isReference) asla "live" sayılmaz.
+  const hasLiveTraffic = Array.isArray(hotspots) && hotspots.length > 0 && !trafficData?.isReference;
   const trafficStatus = trafficData?.status === "partial" || trafficData?.stale
     ? "partial"
     : trafficData?.cache_hit ? "cached" : hasLiveTraffic ? "live" : "reference";

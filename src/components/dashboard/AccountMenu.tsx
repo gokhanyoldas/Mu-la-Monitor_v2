@@ -7,6 +7,7 @@ import {
   useNewsletterSubscription,
   resetNewsletterSubscriptionState,
 } from "@/hooks/useNewsletterSubscription";
+import { useAnchoredPopover } from "@/components/ui/useAnchoredPopover";
 import type { User as AuthUser } from "@supabase/supabase-js";
 
 export function formatUserShortLabel(user: AuthUser): string {
@@ -43,6 +44,8 @@ export const AccountMenu = () => {
   const [open, setOpen] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const popoverPos = useAnchoredPopover(open, triggerRef, { width: 288 });
 
   useEffect(() => {
     const handleClickOutside = (e: MouseEvent) => {
@@ -123,11 +126,12 @@ export const AccountMenu = () => {
     : "Günlük Muğla Gündem Bülteni (08:30)";
 
   return (
-    <div className="relative flex items-center gap-1.5 shrink-0" ref={menuRef}>
+    <div className="relative flex min-w-0 max-w-full items-center gap-1.5 shrink-0" ref={menuRef}>
       {/* Sade kullanıcı rozeti + hesap/bülten menüsü tetikleyicisi */}
       <button
         type="button"
         data-testid="header-account-trigger"
+        ref={triggerRef}
         onClick={() => setOpen((v) => !v)}
         aria-expanded={open}
         aria-haspopup="dialog"
@@ -144,7 +148,7 @@ export const AccountMenu = () => {
         </span>
         <span
           data-testid="header-user-badge"
-          className="max-w-[96px] sm:max-w-[140px] truncate font-medium"
+          className="hidden max-w-[96px] truncate font-medium sm:inline sm:max-w-[140px]"
         >
           {displayLabel}
         </span>
@@ -163,7 +167,7 @@ export const AccountMenu = () => {
         disabled={signingOut}
         aria-label={isEn ? "Sign Out" : "Çıkış Yap"}
         title={isEn ? "Sign Out" : "Çıkış Yap"}
-        className="inline-flex items-center gap-1 px-2 py-1.5 rounded-md border border-border/50 bg-muted/15 hover:bg-destructive/15 hover:border-destructive/40 hover:text-destructive text-[10px] font-mono text-foreground/85 transition-colors whitespace-nowrap disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+        className="hidden md:inline-flex items-center gap-1 px-2 py-1.5 rounded-md border border-border/50 bg-muted/15 hover:bg-destructive/15 hover:border-destructive/40 hover:text-destructive text-[10px] font-mono text-foreground/85 transition-colors whitespace-nowrap disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
       >
         {signingOut ? (
           <Loader2 size={11} className="animate-spin" aria-hidden="true" />
@@ -179,7 +183,10 @@ export const AccountMenu = () => {
           role="dialog"
           data-testid="header-account-menu"
           aria-label={isEn ? "Account and Briefing Preferences" : "Hesap ve Bülten Tercihleri"}
-          className="absolute top-full right-0 mt-1.5 w-72 bg-background border border-border rounded-lg shadow-xl z-50 overflow-hidden"
+          className={`${
+            open ? "block" : "hidden"
+          } ${popoverPos ? "fixed" : "absolute"} top-full right-0 mt-1.5 w-72 max-w-[calc(100vw-1rem)] max-h-[calc(100dvh-1rem)] overflow-y-auto bg-background border border-border rounded-lg shadow-xl z-50`}
+          style={popoverPos ? { top: popoverPos.top, left: popoverPos.left, width: popoverPos.width } : undefined}
         >
           {/* Üst bilgi */}
           <div className="flex items-center justify-between px-3 py-2 border-b border-border bg-secondary/20">

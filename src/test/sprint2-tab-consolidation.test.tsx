@@ -122,7 +122,7 @@ describe("Sprint 2 — Tekilleştirme ve Sekme Mimarisi", () => {
 
   it("Genel Bakış yalnızca 8 özet kutusunu, Şehir Nabzı'nı ve ilk satırdaki 3 ana özet kartını (Trafik, Ekonomi, Turizm) içerir; kopya alt panelleri barındırmaz", async () => {
     expect(DEFAULT_COLUMNS).toEqual({
-      col1: ["traffic_summary"],
+      col1: ["traffic_summary", "metric_freshness"],
       col2: ["economy"],
       col3: ["tourism_general"],
     });

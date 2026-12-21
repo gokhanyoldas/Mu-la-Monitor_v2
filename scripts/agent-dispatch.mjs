@@ -32,6 +32,7 @@ export async function sendDailyTelegramDigestFromAgent({
   fallbackAlerts = [],
   fallbackProtocolMembers = [],
   fallbackAiSummaries = [],
+  fallbackSocialPosts = [],
   recordWarning = () => {},
 } = {}) {
   const botToken = String(env?.TELEGRAM_BOT_TOKEN || "").trim();
@@ -126,6 +127,7 @@ export async function sendDailyTelegramDigestFromAgent({
       alerts,
       protocolMembers,
       aiSummaries,
+      socialPosts: fallbackSocialPosts,
       siteUrl: resolvedSiteUrl,
     });
 
@@ -242,6 +244,7 @@ export async function sendDailyNewsletterDigestFromAgent({
   fallbackAlerts = [],
   fallbackProtocolMembers = [],
   fallbackAiSummaries = [],
+  fallbackSocialPosts = [],
   recordWarning = () => {},
 } = {}) {
   const selectTable = async (table, queryString) => {
@@ -277,6 +280,7 @@ export async function sendDailyNewsletterDigestFromAgent({
     fallbackAlerts,
     fallbackProtocolMembers,
     fallbackAiSummaries,
+    fallbackSocialPosts,
     recordWarning,
   });
 }

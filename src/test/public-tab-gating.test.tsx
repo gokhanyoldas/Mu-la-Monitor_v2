@@ -228,6 +228,32 @@ describe("Public Citizen Tab Gating — Mutfak/Salon Separation", () => {
     });
   });
 
+  describe("Plain user role (non-staff)", () => {
+    it("does NOT show Diyagram tab or panel and falls back to overview", async () => {
+      localStorage.setItem("mugla-guest", "false");
+      await setSessionRole("user");
+
+      await renderIndex("/?tab=diyagram");
+      await waitForAuthSettled();
+
+      expect(screen.queryByText("Diyagram")).not.toBeInTheDocument();
+      expect(screen.queryByTestId("diagram-live-signals")).not.toBeInTheDocument();
+      expect(screen.getAllByText(/Muğla Monitör|Bölgesel İstihbarat/i).length).toBeGreaterThan(0);
+    });
+
+    it("does NOT show Muğla Protokol tab or panel and falls back to overview", async () => {
+      localStorage.setItem("mugla-guest", "false");
+      await setSessionRole("user");
+
+      await renderIndex("/?tab=protokol");
+      await waitForAuthSettled();
+
+      expect(screen.queryByText("Muğla Protokol")).not.toBeInTheDocument();
+      expect(screen.queryByTestId("protocol-source-note")).not.toBeInTheDocument();
+      expect(screen.getAllByText(/Muğla Monitör|Bölgesel İstihbarat/i).length).toBeGreaterThan(0);
+    });
+  });
+
   describe("Authorized admin/analyst users", () => {
     it("admin sees Diyagram, Muğla Protokol tabs and Sistem Durumu button", async () => {
       localStorage.setItem("mugla-guest", "false");

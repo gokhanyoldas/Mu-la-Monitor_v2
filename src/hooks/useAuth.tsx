@@ -1,4 +1,4 @@
-import { useState, useEffect, createContext, useContext } from "react";
+import { useState, useEffect, useRef, createContext, useContext } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { User, Session } from "@supabase/supabase-js";
 
@@ -72,6 +72,7 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
   });
 
   const [showAuthPage, setShowAuthPage] = useState(false);
+  const sessionFromEventRef = useRef(false);
 
   useEffect(() => {
     let active = true;
@@ -82,32 +83,47 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
     // Mobil ağ veya Supabase oturum kilidi takılmalarında yükleme ekranında sonsuz beklemeyi önle
     const fallbackTimer = setTimeout(finishLoading, 4000);
 
-    // Get initial session safely
-    supabase.auth.getSession().then(({ data: { session } }) => {
+    const applySessionState = (next: Session | null) => {
       if (!active) return;
-      clearTimeout(fallbackTimer);
-      setSession(session);
-      setUser(session?.user ?? null);
-      if (session?.user) {
+      setSession(next);
+      setUser(next?.user ?? null);
+      if (next?.user) {
         setIsGuest(false);
         safeStorage.removeItem("mugla-guest");
       }
       setIsLoading(false);
-    }).catch(() => {
+    };
+
+    // Get initial session safely. Bir PASSWORD_RECOVERY/refresh olayı oturum
+    // kurduysa, gecikmiş boş getSession yanıtı kullanıcıyı logout yapmasın.
+    supabase.auth.getSession().then(({ data: { session: initialSession } }) => {
+      if (!active) return;
+      if (sessionFromEventRef.current) return;
       clearTimeout(fallbackTimer);
-      finishLoading();
+      applySessionState(initialSession ?? null);
+    }).catch(() => {
+      if (!active) return;
+      if (sessionFromEventRef.current) return;
+      clearTimeout(fallbackTimer);
+      applySessionState(null);
     });
 
-    // Listen for changes
-    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
+    // Listen for changes. Tüm oturum sahibi olaylar (SIGNED_IN,
+    // TOKEN_REFRESHED, USER_UPDATED, PASSWORD_RECOVERY) role/session durumunu
+    // günceller; SIGNED_OUT sessiyonu temizler.
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((event, nextSession) => {
       if (!active) return;
-      setSession(session);
-      setUser(session?.user ?? null);
-      if (session) {
-        setIsGuest(false);
-        safeStorage.removeItem("mugla-guest");
+      if (nextSession) {
+        sessionFromEventRef.current = true;
+        clearTimeout(fallbackTimer);
+        applySessionState(nextSession);
+        return;
       }
-      setIsLoading(false);
+      if (event === "SIGNED_OUT") {
+        sessionFromEventRef.current = false;
+        clearTimeout(fallbackTimer);
+        applySessionState(null);
+      }
     });
 
     return () => {

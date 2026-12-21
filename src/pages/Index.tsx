@@ -29,6 +29,12 @@ import { InvestigationHub } from "@/components/investigation/InvestigationHub";
 const EconomyOverviewPanel = React.lazy(
   () => import("../components/dashboard/sections/EconomySection").then((m) => ({ default: m.EconomyOverviewPanel }))
 );
+const MetricFreshnessPanel = React.lazy(
+  () =>
+    import("../components/dashboard/sections/MetricFreshnessPanel").then(
+      (m) => ({ default: m.MetricFreshnessPanel }),
+    ),
+);
 import {
   useDamIntelligence,
   useTourismIntelligence,
@@ -56,7 +62,7 @@ export type ColumnLayout = {
 };
 
 export const DEFAULT_COLUMNS: ColumnLayout = {
-  col1: ["traffic_summary"],
+  col1: ["traffic_summary", "metric_freshness"],
   col2: ["economy"],
   col3: ["tourism_general"],
 };
@@ -86,6 +92,15 @@ const PANEL_REGISTRY: Record<string, { title: string; category: string; componen
     component: (
       <Suspense fallback={<div className="h-32 animate-pulse bg-muted/40 rounded-lg" />}>
         <TourismMovementPanel />
+      </Suspense>
+    ),
+  },
+  metric_freshness: {
+    title: "Metrik Tazeliği",
+    category: "system",
+    component: (
+      <Suspense fallback={<div className="h-32 animate-pulse bg-muted/40 rounded-lg" />}>
+        <MetricFreshnessPanel collapsible defaultOpen />
       </Suspense>
     ),
   },
@@ -119,6 +134,7 @@ const Index = () => {
     activeDistrict,
     setActiveTab,
     setActiveDistrict,
+    setHubView,
   } = useMonitorUrlState();
 
   // Internal panels (diyagram / protokol) and admin-only footer actions are
@@ -457,6 +473,10 @@ const Index = () => {
   };
 
   const isGenel = activeTab === "genel";
+  // Admin dışı (analyst/user/guest) doğrudan ?view=studio girişini temiz biçimde
+  // Diyagram'ın varsayılan verification görünümüne indirger.
+  const effectiveHubView =
+    hubInitialView === "studio" && !canRunAdminActions ? "verification" : hubInitialView;
 
   // Bağımsız Gösterge Kutucuğu Render Fonksiyonu
   const renderWidget = (
@@ -571,7 +591,7 @@ const Index = () => {
   };
 
   return (
-    <div className="min-h-screen bg-background scanline">
+    <div className="min-h-screen w-full max-w-full min-w-0 overflow-x-clip bg-background scanline">
       <DashboardHeader
         activeTab={activeTab}
         onTabChange={setActiveTab}
@@ -739,7 +759,11 @@ const Index = () => {
           ) : (activeTab === "diyagram" && isAuthorized) ? (
             <div className="space-y-5">
               <Suspense fallback={<div className="h-64 animate-pulse bg-muted/40 rounded-lg" />}>
-                <InvestigationHub initialView={hubInitialView} />
+                <InvestigationHub
+                  initialView={effectiveHubView}
+                  canAccessStudio={canRunAdminActions}
+                  onViewChange={setHubView}
+                />
               </Suspense>
             </div>
           ) : (activeTab === "protokol" && isAuthorized) ? (

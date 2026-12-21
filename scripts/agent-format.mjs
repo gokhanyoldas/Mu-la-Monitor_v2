@@ -9,6 +9,9 @@
  */
 
 import { SUMMARY_VISIBLE_ALERT_LIMIT } from "./agent-config.mjs";
+import { buildMediaDigest, renderMediaDigestTelegramHtml } from "./mediaDigestEngine.mjs";
+import { isEmergencyText } from "./mediaWatchlist.mjs";
+import { isMuğlaRelevant } from "./muglaRelevance.mjs";
 
 /** Telegram bülten deduplikasyon anahtarı (live_data_cache.data_type). */
 export const TELEGRAM_DIGEST_CACHE_KEY = "telegram_digest_last_sent";
@@ -145,8 +148,41 @@ export function buildAgentTelegramDigestHtml({
   protocolMembers = [],
   protocolChanges = [],
   aiSummaries = [],
+  socialPosts = [],
+  mediaItems = [],
+  mediaMode = false,
   siteUrl,
 } = {}) {
+  const socialPostsList = Array.isArray(socialPosts) ? socialPosts : [];
+  const mediaItemsList = Array.isArray(mediaItems) ? mediaItems : [];
+  const hasEmergencyAlert = (Array.isArray(alerts) ? alerts : []).some((alert) =>
+    isEmergencyText(`${alert?.title || ""} ${alert?.body || ""} ${alert?.description || ""}`)
+  );
+  const useMediaDigest =
+    mediaMode === true ||
+    socialPostsList.length > 0 ||
+    mediaItemsList.length > 0 ||
+    hasEmergencyAlert;
+
+  if (useMediaDigest) {
+    try {
+      const digest = buildMediaDigest({
+        socialPosts: socialPostsList,
+        mediaItems: mediaItemsList,
+        monitorData,
+        alerts,
+        protocolChanges,
+        now,
+        siteUrl,
+      });
+      if ((digest?.items?.length || 0) > 0) return renderMediaDigestTelegramHtml(digest, { now, siteUrl });
+      // Yalnızca kirli kayıt varsa legacy'e dönme; temiz/boş medya bülteni ver.
+    } catch (error) {
+      // Kirli kayıt teslimatı durdurmasın: legacy akışa düşülür.
+      console.warn("[Telegram] Medya bülteni oluşturulamadı, legacy akışa düşülüyor");
+    }
+  }
+
   return buildDailyDigestHtml({
     now,
     monitorData,
@@ -170,7 +206,15 @@ export function buildAgentTelegramDigestHtml({
  * Kaynak: yalnızca `dailyBrief` (doğrulanmış günlük şehir özeti).
  */
 export function buildSocialSharePack({ dailyBrief, dateKey, siteUrl, now = new Date() } = {}) {
-  const brief = String(dailyBrief ?? "").replace(/\s+/g, " ").trim();
+  // Strict Muğla allowlist: yabancı içerik (örn. Japonya depremi) paylaşım metnine
+  // sızasın. Sadece Muğla/ilçe referanslı cümleler korunur; ülke kara listesi YOK.
+  let brief = String(dailyBrief ?? "").replace(/\s+/g, " ").trim();
+  if (brief) {
+    const sentences = brief.split(/(?<=[.!?])\s+/).filter((s) => s.trim());
+    const muglaSentences = sentences.filter((s) => isMuğlaRelevant(s));
+    brief = muglaSentences.length > 0 ? muglaSentences.join(" ") : "";
+  }
+
   const safeSite = sanitizePublicSiteUrl(siteUrl);
   const resolvedDateKey = dateKey || getIstanbulDateKey(now);
   const generatedAt = (now instanceof Date ? now : new Date()).toISOString();
@@ -229,6 +273,9 @@ export function buildAgentNewsletterEmailHtml({
   protocolMembers = [],
   protocolChanges = [],
   aiSummaries = [],
+  socialPosts = [],
+  mediaItems = [],
+  mediaMode = false,
   subscriberDistricts = [],
   unsubscribeToken = "",
   siteUrl,
@@ -240,6 +287,9 @@ export function buildAgentNewsletterEmailHtml({
     protocolMembers,
     protocolChanges,
     aiSummaries,
+    socialPosts,
+    mediaItems,
+    mediaMode,
     subscriberDistricts,
     unsubscribeToken,
     siteUrl,

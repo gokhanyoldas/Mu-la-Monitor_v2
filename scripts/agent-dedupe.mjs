@@ -39,6 +39,11 @@ import {
   extractAlertDistrict,
 } from "../api/_lib/telegramDigestFormatter.mjs";
 
+import {
+  isMuğlaRelevant,
+  contentDedupKey,
+} from "./muglaRelevance.mjs";
+
 // ──────────────────────────────────────────────────────────────────────────────
 // Pure yardımcı işlevler
 // ──────────────────────────────────────────────────────────────────────────────
@@ -666,7 +671,28 @@ export function buildSupabasePayloads({
   );
 
   const postRows = [];
-  for (const post of findings.posts || []) {
+  // Muğla-only relevance filter: reddet Muğla ile ilişkisi olmayan gönderileri
+  // (Sabiha Gökçen, Batman Belediyesi, İstanbul vb.) ve içeriğiyle tekrarlanan
+  // başlıkları. Bu adım social_posts insert'inden ÖNCE gerçekleşir.
+  const seenDedupKeys = new Set();
+  const muglaPosts = (findings.posts || []).filter((post) => {
+    if (!isMuğlaRelevant(`${post?.title ?? ""} ${post?.content ?? ""}`)) return false;
+    const key = contentDedupKey({
+      title: post.title,
+      content: post.content,
+      platform: "web_grounding",
+    });
+    if (seenDedupKeys.has(key)) return false;
+    seenDedupKeys.add(key);
+    return true;
+  });
+  const droppedCount = (findings.posts || []).length - muglaPosts.length;
+  if (droppedCount > 0) {
+    console.log(
+      `[agent-dedupe] Muğla filtresi/dedup: ${muglaPosts.length} uygun, ${droppedCount} Muğla-dışı/tekrarlı başlık atlandı`
+    );
+  }
+  for (const post of muglaPosts) {
     if (!allowDryRun && !isValidExternalSourceUrl(post.url)) continue;
     if (post.url && existingUrlSet.has(post.url)) continue;
     if (post.url) existingUrlSet.add(post.url);
@@ -1758,6 +1784,12 @@ export function buildBridgeTablePayloads({
     summaryUsedLength += projected;
   }
   const dailySummaryText = keptSummarySections.join(" ");
+
+  // [agent-dedupe] — her çalışmada (sıfır yeni kayıt olsa bile) loglanır.
+  console.log(
+    `[agent-dedupe] posts=${signals.totalPostsAnalyzed} (poz:${signals.positiveCount} neg:${signals.negativeCount} ntr:${signals.neutralCount}) ` +
+      `alerts_derived=${signals.urgentAlertCandidates.length} daily_summary_len=${dailySummaryText.length} date=${dateOnly}`
+  );
 
   const pulseSummaryText = [
     `Öne çıkan ilçeler: ${topDistrictNames}.`,

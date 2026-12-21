@@ -47,7 +47,8 @@ export const WeatherClimatePanel = () => {
   const isEn = lang === "en";
   const { data: weatherData } = useLiveData<any>("weather", { refetchInterval: 15 * 60 * 1000 });
   const w = weatherData || DEFAULT_WEATHER_SNAPSHOT;
-  const isLiveWeather = Boolean(weatherData && !weatherData.isReference);
+  // stale bayrağı veya isReference snapshot (fallback) CANLI sayılmaz.
+  const isLiveWeather = Boolean(weatherData && !weatherData.isReference && !weatherData.stale);
 
   return (
     <div className="relative">
@@ -137,7 +138,7 @@ export const AirQualityPanel = () => {
   const aq = airData || DEFAULT_AQI_SNAPSHOT;
   const aqiVal = Number(aq.aqi ?? DEFAULT_AQI_SNAPSHOT.aqi);
   const resolvedLabel = aq.aqi_label ?? aq.quality_label ?? eaqiToTurkishLabel(aqiVal);
-  const isLiveAqi = Boolean(airData && !airData.isReference);
+  const isLiveAqi = Boolean(airData && !airData.isReference && !airData.stale);
 
   return (
     <div className="relative">
