@@ -13,6 +13,7 @@ import { DashboardPanel } from "@/components/dashboard/DashboardPanel";
 import { DataSourceBadge } from "@/components/DataSourceBadge";
 import { useTranslation } from "@/hooks/useTranslation";
 import { useTourismIntelligence } from "@/services/topicGroundingService";
+import { OFFICIAL_TOURISM_REFERENCE } from "@/data/officialReferenceData";
 
 interface DayForecast {
   date: string;       // "15/06"
@@ -76,6 +77,7 @@ function getForecast(): DayForecast[] {
 const DISTRICT_MULTIPLIERS: Record<string, number> = {
   Bodrum: 1.4, Marmaris: 1.3, Fethiye: 1.25, Datça: 1.0,
   Köyceğiz: 0.7, Ortaca: 0.8, Dalaman: 0.6, Milas: 0.65,
+  Menteşe: 0.9, Ula: 0.85, Seydikemer: 0.75, Yatağan: 0.55, Kavaklıdere: 0.5,
 };
 
 export const TourismForecastPanel = () => {
@@ -132,7 +134,9 @@ export const TourismForecastPanel = () => {
                 { label: t("Bugün"), value: `${today.visitors}/100`, icon: <TrendingUp size={10} /> },
                 {
                   label: t("Otel Dol."),
-                  value: tourismIntel.hotelOccupancyPct !== null ? `${tourismIntel.hotelOccupancyPct}%` : "—",
+                  value: tourismIntel.hotelOccupancyPct !== null
+                    ? `${tourismIntel.hotelOccupancyPct}%`
+                    : `${OFFICIAL_TOURISM_REFERENCE.hotelOccupancyPct}% (${isEn ? "reference" : "referans"})`,
                   icon: <Users size={10} />,
                 },
                 { label: t("Plaj"),      value: `${today.beaches}%`, icon: <Umbrella size={10} /> },

@@ -50,6 +50,20 @@ const statusColors: Record<Flight["status"], string> = {
 const statusColor = (s: string) =>
   statusColors[s as Flight["status"]] ?? "text-muted-foreground bg-muted/30";
 
+const flightKey = (flightNo: string) => flightNo.toUpperCase().replace(/\s+/g, "");
+
+const mergeFlights = (live: Flight[], reference: Flight[]): Flight[] => {
+  const merged = new Map<string, Flight>();
+  for (const ref of reference) merged.set(flightKey(ref.flightNo), ref);
+  for (const liveFlight of live) merged.set(flightKey(liveFlight.flightNo), liveFlight);
+  return Array.from(merged.values()).sort((a, b) => {
+    const aLive = a.altitude !== undefined || a.distance_km !== undefined;
+    const bLive = b.altitude !== undefined || b.distance_km !== undefined;
+    if (aLive !== bLive) return aLive ? -1 : 1;
+    return a.scheduled.localeCompare(b.scheduled);
+  });
+};
+
 const FlightRow = ({ flight, type, isEn }: { flight: Flight; type: "dep" | "arr"; isEn: boolean }) => {
   const isLiveAircraft = flight.altitude !== undefined || flight.distance_km !== undefined;
   const displayStatus = flight.status;
@@ -66,15 +80,15 @@ const FlightRow = ({ flight, type, isEn }: { flight: Flight; type: "dep" | "arr"
       <span className="flex-1 text-foreground/80 truncate" title={detailLine}>
         {detailLine}
       </span>
-      <span className="w-10 text-center text-muted-foreground">{flight.scheduled}</span>
+      <span className="w-10 text-center text-muted-foreground">{flight.scheduled || "—"}</span>
       <span
         className={`w-10 text-center font-semibold ${
           flight.estimated !== flight.scheduled ? "text-warning" : "text-foreground/60"
         }`}
       >
-        {flight.estimated}
+        {flight.estimated || "—"}
       </span>
-      {flight.gate && <span className="w-8 text-center text-accent">{flight.gate}</span>}
+      <span className="w-8 text-center text-accent">{flight.gate || "—"}</span>
       <span className={`px-1.5 py-0.5 rounded text-[8px] font-bold ${statusColor(displayStatus)}`}>
         {statusLabel(displayStatus, isEn)}
       </span>
@@ -95,6 +109,17 @@ export const FlightTrackerSection = () => {
   } = useFlightsQuery();
 
   const airports = flightsData?.airports ?? REFERENCE_AIRPORTS;
+  // Canlı ADS-B yalnızca aktif uçakları döndürür; referans sefer takvimiyle birleştirilince
+  // liste 4 aktif uçaktan 1'e düşmez. Transit uçuşlar yine de filtrelenir.
+  const displayAirports = airports.map((ap) => {
+    const ref = REFERENCE_AIRPORTS.find((r) => r.code === ap.code);
+    if (!ref) return ap;
+    return {
+      ...ap,
+      departures: mergeFlights(ap.departures ?? [], ref.departures),
+      arrivals: mergeFlights(ap.arrivals ?? [], ref.arrivals),
+    };
+  });
   const isLiveSource = flightsData?.isLive ?? false;
   const lastUpdate = flightsData?.fetchedAt
     ? toIstanbul(flightsData.fetchedAt).toLocaleTimeString("tr-TR", { hour12: false })
@@ -104,7 +129,7 @@ export const FlightTrackerSection = () => {
     void refetch();
   };
 
-  const airport = airports[selectedAirport] ?? REFERENCE_AIRPORTS[0];
+  const airport = displayAirports[selectedAirport] ?? REFERENCE_AIRPORTS[0];
   const pool =
     viewMode === "arr" && airport.arrivals.length > 0 ? airport.arrivals : airport.departures;
   const flights = pool.filter((f) => !f.is_transit);
@@ -113,7 +138,7 @@ export const FlightTrackerSection = () => {
     <DashboardPanel
       title="Uçuş Takip"
       icon={<PlaneTakeoff size={14} />}
-      badge={isLiveSource ? "CANLI" : "REFERANS VERİ"}
+      badge={isLiveSource ? (isEn ? "LIVE + REFERENCE" : "CANLI + REFERANS") : "REFERANS VERİ"}
       badgeVariant={isLiveSource ? "live" : "info"}
       count={flights.length}
     >
@@ -177,6 +202,11 @@ export const FlightTrackerSection = () => {
               · {isEn ? "DHMİ Reference Schedule" : "DHMİ Referans Sefer Durumu"}
             </span>
           )}
+          {isLiveSource && (
+            <span className="ml-1.5 text-[8px] text-primary/80">
+              · {isEn ? "Live ADS-B + DHMİ schedule merged" : "Canlı ADS-B + DHMİ sefer takvimi birleştirildi"}
+            </span>
+          )}
         </span>
         {lastUpdate && (
           <span>
@@ -231,8 +261,8 @@ export const FlightTrackerSection = () => {
         <span className="text-[8px] font-mono text-muted-foreground ml-auto">
           {isLiveSource
             ? isEn
-              ? "Live ADS-B Radar (DLM / BJV)"
-              : "Canlı ADS-B Radar (DLM / BJV)"
+              ? "Live ADS-B + DHMİ reference schedule"
+              : "Canlı ADS-B + DHMİ referans sefer takvimi"
             : isEn
             ? "Reference: DHMİ DLM/BJV Schedule"
             : "Kaynak: DHMİ / DLM-BJV Referans"}

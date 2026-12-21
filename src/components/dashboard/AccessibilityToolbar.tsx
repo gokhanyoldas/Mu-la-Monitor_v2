@@ -2,12 +2,15 @@ import React, { useState, useRef, useEffect } from "react";
 import { Eye, Sparkles, Contrast, SlidersHorizontal, ChevronDown } from "lucide-react";
 import { useOptionalAccessibility } from "@/contexts/AccessibilityContext";
 import { useTranslation } from "@/hooks/useTranslation";
+import { useAnchoredPopover } from "@/components/ui/useAnchoredPopover";
 
 export const AccessibilityToolbar: React.FC = () => {
   const a11y = useOptionalAccessibility();
   const { lang } = useTranslation();
   const [open, setOpen] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const popoverPos = useAnchoredPopover(open, triggerRef, { width: 256, align: "left" });
 
   useEffect(() => {
     const handleOutside = (e: MouseEvent) => {
@@ -90,6 +93,7 @@ export const AccessibilityToolbar: React.FC = () => {
         aria-label={triggerAria}
         title={triggerAria}
         data-testid="display-menu-trigger"
+        ref={triggerRef}
         className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-md border text-[10px] font-mono whitespace-nowrap shrink-0 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-1 focus-visible:ring-offset-background ${
           open || hasCustomDisplay
             ? "bg-primary/15 text-primary border-primary/40 font-semibold"
@@ -117,7 +121,8 @@ export const AccessibilityToolbar: React.FC = () => {
         data-testid="display-menu-panel"
         className={`${
           open ? "block" : "hidden"
-        } absolute top-full right-0 mt-1.5 w-64 rounded-lg border border-border bg-background/95 backdrop-blur-md shadow-2xl z-[100] p-3 space-y-3`}
+        } ${popoverPos ? "fixed" : "absolute"} top-full left-0 mt-1.5 w-64 max-w-[calc(100vw-1rem)] rounded-lg border border-border bg-background shadow-2xl z-[100] p-3 space-y-3`}
+        style={popoverPos ? { top: popoverPos.top, left: popoverPos.left, width: popoverPos.width } : undefined}
       >
         {/* 1. Görünüm Modu: Sade / Uzman */}
         <div className="space-y-1.5">

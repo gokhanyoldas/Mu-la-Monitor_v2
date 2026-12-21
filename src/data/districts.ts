@@ -131,7 +131,7 @@ export const DISTRICTS: District[] = [
   },
   {
     slug: "kavaklidere",
-    name: "Kavaklidere",
+    name: "Kavaklıdere",
     lat: 37.450, lng: 28.366, type: "inland", emoji: "🌳",
     aliases: ["kavaklidere", "kavaklıdere", "menteşe mahallesi", "çayboyu", "salkım"],
     population: 11000, area_km2: 632,

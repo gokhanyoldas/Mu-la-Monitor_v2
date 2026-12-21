@@ -4,6 +4,7 @@ import { MiniChart } from "../MiniChart";
 import { TrendingUp, Flame, Loader2, AlertTriangle, RefreshCw } from "lucide-react";
 import { useLiveData } from "@/hooks/useLiveData";
 import { useTranslation } from "@/hooks/useTranslation";
+import { formatNumber } from "@/lib/format";
 import {
   computeSocialTrendsFromPosts,
 } from "@/services/social-intel-service";
@@ -17,9 +18,9 @@ type TrendItem = {
   sentiment: "positive" | "negative" | "neutral";
 };
 
-const formatCount = (n: number) => {
-  if (n >= 1000) return `${(n / 1000).toFixed(1)}K`;
-  return String(n);
+const formatCount = (n: number, lang: "tr" | "en") => {
+  if (n >= 1000) return `${formatNumber(n / 1000, lang, { maximumFractionDigits: 1 })}K`;
+  return formatNumber(n, lang);
 };
 
 export const TrendTopicsSection = () => {
@@ -156,7 +157,7 @@ export const TrendTopicsSection = () => {
                 </div>
                 <div className="flex items-center gap-3 shrink-0">
                   <span className="text-[10px] font-mono text-muted-foreground tabular-nums-stat">
-                    {formatCount(item.mentions)}
+                    {formatCount(item.mentions, isEn ? "en" : "tr")}
                   </span>
                   <span
                     className={`text-[10px] font-mono font-bold min-w-[40px] text-right tabular-nums-stat ${

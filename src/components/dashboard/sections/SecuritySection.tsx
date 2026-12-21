@@ -16,6 +16,8 @@ import {
 } from "@/services/topicGroundingService";
 import { formatQuakeLocation } from "@/hooks/useAISummary";
 import { formatRelativeTime } from "@/lib/time-utils";
+import { formatNumber } from "@/lib/format";
+import { formatMagnitude } from "@/lib/format";
 import {
   useMonitorStore,
   selectEarthquakes,
@@ -221,12 +223,11 @@ export const SecurityOverviewPanel = () => {
     <DashboardPanel
       title="Güvenlik & Asayiş"
       icon={<Shield size={14} />}
-      badge={!hasVerifiedLiveData ? "ÖLÇÜM BEKLENİYOR" : dataIsLive ? "GÜNCEL" : "ÖNBELLEK"}
-      badgeVariant={dataIsLive ? "live" : hasVerifiedLiveData ? "info" : "warning"}
+      badge={hasVerifiedLiveData ? "AFAD / USGS" : "ÖLÇÜM BEKLENİYOR"}
+      badgeVariant={hasVerifiedLiveData ? "info" : "warning"}
       count={publicOrderEvents.length > 0 ? publicOrderEvents.length : undefined}
     >
-      <DataOriginBadge origin={dataIsLive ? "live" : "cached"} className="mb-2" />
-        <div className="flex items-center justify-end mb-2">
+      <div className="flex items-center justify-end mb-2">
           <DataFreshnessBadge
             source="AFAD / USGS"
             lastUpdated={latestQuake?.occurredAt ?? null}
@@ -239,7 +240,7 @@ export const SecurityOverviewPanel = () => {
       <div className="grid grid-cols-2 gap-2 mb-3">
         <StatCard
           label="Son Deprem"
-          value={latestQuake ? `M${latestQuake.magnitude.toFixed(1)}` : "—"}
+          value={latestQuake ? formatMagnitude(latestQuake.magnitude, isEn ? "en" : "tr") : "—"}
           variant={latestQuake && latestQuake.magnitude >= 4 ? "destructive" : "primary"}
         />
         <StatCard
@@ -252,7 +253,7 @@ export const SecurityOverviewPanel = () => {
         <div className="space-y-1 mb-2">
           {quakes.slice(0, 3).map((q) => (
             <div key={q.id} className="flex items-center justify-between gap-2 px-2 py-1 rounded bg-muted/20 text-[10px] font-mono">
-              <span className="font-bold text-primary shrink-0">M{q.magnitude.toFixed(1)}</span>
+              <span className="font-bold text-primary shrink-0">{formatMagnitude(q.magnitude, isEn ? "en" : "tr")}</span>
               <span className="truncate flex-1 text-foreground/85">
                 {formatQuakeLocation(q.location, isEn ? "en" : "tr")}
               </span>
@@ -495,23 +496,23 @@ export const LocalGovQuickPanel = () => {
   const statusRows = hasVerifiedBudgetUpdate
     ? municipalBudgets.slice(0, 5).map((b) => ({
         label: translate(b.institution),
-        value: `${b.amountBillionTry.toFixed(1)} ${isEn ? "B ₺" : "Milyar ₺"}`,
+        value: `${formatNumber(b.amountBillionTry, isEn ? "en" : "tr", { maximumFractionDigits: 1 })} ${isEn ? "B ₺" : "Milyar ₺"}`,
         status: "ok" as const,
       }))
     : [
         {
           label: translate("Büyükşehir Belediyesi"),
-          value: `${VERIFIED_BUDGET_SEED.mbbBillionTry.toFixed(1)} ${isEn ? "B ₺" : "Milyar ₺"}`,
+          value: `${formatNumber(VERIFIED_BUDGET_SEED.mbbBillionTry, isEn ? "en" : "tr", { maximumFractionDigits: 1 })} ${isEn ? "B ₺" : "Milyar ₺"}`,
           status: "ok" as const,
         },
         {
           label: "MUSKİ",
-          value: `${VERIFIED_BUDGET_SEED.muskiBillionTry.toFixed(1)} ${isEn ? "B ₺" : "Milyar ₺"}`,
+          value: `${formatNumber(VERIFIED_BUDGET_SEED.muskiBillionTry, isEn ? "en" : "tr", { maximumFractionDigits: 1 })} ${isEn ? "B ₺" : "Milyar ₺"}`,
           status: "ok" as const,
         },
         {
           label: translate("MUTTAŞ Sermaye Artışı"),
-          value: `${VERIFIED_BUDGET_SEED.muttasCapitalIncreaseBillionTry.toFixed(2)} ${isEn ? "B ₺" : "Milyar ₺"}`,
+          value: `${formatNumber(VERIFIED_BUDGET_SEED.muttasCapitalIncreaseBillionTry, isEn ? "en" : "tr", { maximumFractionDigits: 2 })} ${isEn ? "B ₺" : "Milyar ₺"}`,
           status: "info" as const,
         },
       ];
@@ -530,14 +531,14 @@ export const LocalGovQuickPanel = () => {
       <div className="grid grid-cols-2 gap-2 mb-3">
         <StatCard
           label="Toplam Bütçe"
-          value={primaryBudgetBn.toFixed(1)}
+          value={formatNumber(primaryBudgetBn, isEn ? "en" : "tr", { maximumFractionDigits: 1 })}
           unit={isEn ? "B ₺" : "Milyar ₺"}
           change={effectiveYoy}
           variant="primary"
         />
         <StatCard
           label={secondaryLabel}
-          value={secondaryValueBn.toFixed(1)}
+          value={formatNumber(secondaryValueBn, isEn ? "en" : "tr", { maximumFractionDigits: 1 })}
           unit={isEn ? "B ₺" : "Milyar ₺"}
           variant="accent"
         />

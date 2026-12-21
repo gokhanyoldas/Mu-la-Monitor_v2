@@ -46,7 +46,7 @@ export const Gauge = ({ value, max, label, unit = "%", size = 80, variant = "pri
           className="fill-foreground font-mono text-sm font-bold"
           fontSize="14"
         >
-          {value}{t(unit)}
+          {value}{unit ? t(unit) : ""}
         </text>
       </svg>
       <span className="text-[10px] font-mono text-muted-foreground uppercase tracking-wider text-center">
