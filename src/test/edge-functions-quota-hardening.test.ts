@@ -96,9 +96,11 @@ describe("Edge Functions quota hardening", () => {
       expect(src).toMatch(/mapWithConcurrency\(\s*todo,\s*3/);
     });
 
-    it("cache-first short-circuit skips districts already in cache", () => {
-      expect(src).toContain("const cachedNames = new Set(previousHotspots.map((h) => h.name));");
-      expect(src).toContain("const todo = TRAFFIC_POINTS.filter((p) => !cachedNames.has(p.name));");
+    it("traffic districts are re-scraped each call (cache-first short-circuit removed)", () => {
+      // Cache-first short-circuit (todo filtresi) kaldırıldı: cache dolmuş
+      // bile her çağrıda tüm ilçeler yeniden taranır (cron 5 dk).
+      expect(src).not.toContain("const cachedNames = new Set(previousHotspots.map((h) => h.name));");
+      expect(src).toContain("const todo = TRAFFIC_POINTS;");
     });
   });
 

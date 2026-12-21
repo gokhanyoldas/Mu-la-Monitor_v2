@@ -291,7 +291,29 @@ export function liveDataQueryOptions<T = any>(
               resolved = await readPersistentCache<T>(type);
             }
           } else {
-            resolved = (data?.data as T) ?? null;
+            const payload = (data?.data as T) ?? null;
+            if (payload) {
+              // Edge yanıtı payload'tan fetched_at/stale bilgisini kaybetti.
+              // live_data_cache satırından (data_type = type) bu bilgileri al.
+              const cacheRow = await supabase
+                .from("live_data_cache")
+                .select("data, fetched_at")
+                .eq("data_type", type)
+                .maybeSingle();
+              if (cacheRow && cacheRow.data) {
+                const cacheData = cacheRow.data as object;
+                const cacheFetchedAt = (cacheRow as { fetched_at?: string }).fetched_at ?? undefined;
+                resolved = {
+                  ...(payload as object),
+                  ...cacheData,
+                  fetched_at: cacheFetchedAt ?? (payload as Record<string, unknown> | null)?.fetched_at ?? undefined,
+                } as T;
+              } else {
+                resolved = payload;
+              }
+            } else {
+              resolved = null;
+            }
           }
         }
       }
@@ -340,11 +362,15 @@ export function useLiveData<T = any>(
     if (!isEnabled || !isSupabaseClientConfigured) return;
 
     return subscribeToRealtimeTable("live_data_cache", (payload) => {
-      const row = payload.new as { data_type?: string; data?: T } | undefined;
+      const row = payload.new as { data_type?: string; data?: T; fetched_at?: string | null } | undefined;
       if (!row || row.data_type !== type || row.data == null) return;
+      // Realtime satırı live_data_cache tablosunun gerçek kaydını taşır;
+      // fetched_at bilgisini payload'e merge ed (bayrak dökülmelerini önler).
+      const merged = { ...(row.data as object) } as Record<string, unknown>;
+      if (row.fetched_at) merged.fetched_at = row.fetched_at;
       queryClientRef.current.setQueryData(
         liveDataQueryKey(type, extraBodyRef.current),
-        row.data
+        merged as T
       );
     });
   }, [type, isEnabled]);

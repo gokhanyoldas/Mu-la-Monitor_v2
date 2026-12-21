@@ -2,7 +2,8 @@
 // Semi-static reference data: TÜİK, MEB, Sağlık Bakanlığı, Belediye
 import { getCorsHeaders, handleCorsPreflight } from '../_shared/cors.ts';
 import { authorizeRequest, buildRateLimitResponse, checkRateLimit } from '../_shared/auth.ts';
-import { readLiveCache, writeLiveCache } from '../_shared/cache.ts';
+import { readLiveCache, writeLiveCache, getServiceClient } from '../_shared/cache.ts';
+import { recordSourceHealth } from '../_shared/source-health.ts';
 import { mergeTrafficHotspots, type TrafficHotspot } from '../_shared/traffic.ts';
 import { mapWithConcurrency } from '../_shared/fetch.ts';
 
@@ -62,6 +63,8 @@ async function fetchTrafficDensity() {
 
   if (!apiKey) {
     console.error('[traffic] TOMTOM_API_KEY secret tanimli degil');
+    // Heartbeat: TomTom anahtarı eksik → iştirim başarısız.
+    await recordSourceHealth(getServiceClient(), { name: "traffic_density", ok: false, error: "TOMTOM_API_KEY secret eksik" });
     const merged = mergeTrafficHotspots(TRAFFIC_POINTS, [], previousHotspots, previousFetchedAt ?? '');
     return {
       ...merged,
@@ -77,10 +80,10 @@ async function fetchTrafficDensity() {
     };
   }
 
-  // Cache-first short-circuit: districts already present in the cached
-  // hotspots must not consume more TomTom quota.
-  const cachedNames = new Set(previousHotspots.map((h) => h.name));
-  const todo = TRAFFIC_POINTS.filter((p) => !cachedNames.has(p.name));
+  // Not: cache-first short-circuit (todo filtresi) kaldırıldı — cache dolmuş
+  // bile her çağrıda tüm ilçeler yeniden taranır (cron 5 dk). Aksi halde
+  // trafik verisi ilk yazımdan sonra asla tazelenemiyordu.
+  const todo = TRAFFIC_POINTS;
 
   // Bounded concurrency (max 3) instead of an unbounded 13-request burst.
   const results = await mapWithConcurrency(
@@ -111,6 +114,8 @@ async function fetchTrafficDensity() {
   const freshCount = merged.coverage.fresh;
 
   if (freshCount === 0) {
+    // Heartbeat: TomTom hiçbir ilçe için güncel örnek döndürmedi → iştirim başarısız.
+    await recordSourceHealth(getServiceClient(), { name: "traffic_density", ok: false, error: 'TomTom bu yenilemede hiçbir ilçe için güncel örnek döndürmedi' });
     return {
       ...merged,
       source: 'TomTom Traffic Flow — son başarılı önbellek',
@@ -487,6 +492,8 @@ Deno.serve(async (req: Request) => {
     const ttl = TYPE_TTL[type] ?? DEFAULT_TTL;
     const cached = await readLiveCache<Record<string, unknown>>(type, ttl).catch(() => null);
     if (cached?.fresh) {
+      // Heartbeat: tetikleme başarılı (taze önbellek servis ediliyor).
+      await recordSourceHealth(getServiceClient(), { name: type, ok: true });
       return new Response(
         JSON.stringify({ data: { ...cached.data, cache_hit: true, fetched_at: cached.fetched_at } }),
         { headers: { ...cors, 'Content-Type': 'application/json' } },
@@ -496,6 +503,18 @@ Deno.serve(async (req: Request) => {
     try {
       const data = await handler();
       const preserveCache = Boolean((data as { preserve_cache?: boolean })?.preserve_cache);
+      if (preserveCache) {
+        // Handler bir stale/preserve_cache payload döndürdü (upstream kapalı)
+        // → heartbeat hala error olmalı.
+        await recordSourceHealth(getServiceClient(), {
+          name: type,
+          ok: false,
+          error: typeof (data as { error?: unknown })?.error === 'string' ? (data as { error: string }).error : 'upstream returned stale/partial payload',
+        });
+      } else {
+        // Heartbeat (collector): handler başarıyla tamamlandı.
+        await recordSourceHealth(getServiceClient(), { name: type, ok: true });
+      }
       if (!preserveCache) {
         writeLiveCache(type, data, ttl, (data as { source?: string })?.source)
           .catch((e) => console.error('[reference-data] cache write:', e));
@@ -505,6 +524,9 @@ Deno.serve(async (req: Request) => {
         headers: { ...cors, 'Content-Type': 'application/json' },
       });
     } catch (fetchErr) {
+      const errMsg = fetchErr instanceof Error ? fetchErr.message : String(fetchErr);
+      // Heartbeat: handler hatası kaydedildi.
+      await recordSourceHealth(getServiceClient(), { name: type, ok: false, error: errMsg });
       if (cached) {
         return new Response(
           JSON.stringify({ data: { ...cached.data, stale: true, fetched_at: cached.fetched_at } }),

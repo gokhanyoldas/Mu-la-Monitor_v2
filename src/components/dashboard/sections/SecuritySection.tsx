@@ -28,7 +28,8 @@ import { DataFreshnessBadge } from "@/components/common/DataFreshnessBadge";
 // Deprem verisi 2 saat önce ise "GÜNCEL / CANLI VERİ" olarak gösterilmez.
 const STALE_AFTER_MS = 2 * 60 * 60 * 1000;
 function isTimestampStale(ts: string | null | undefined): boolean {
-  if (!ts) return false;
+  // Timestamp yok/bulunamayacak/geçersiz ⇒ stale sayılır (Canlı iddiası yapılamaz).
+  if (!ts) return true;
   const t = new Date(ts).getTime();
   if (Number.isNaN(t)) return true;
   return Date.now() - t > STALE_AFTER_MS;

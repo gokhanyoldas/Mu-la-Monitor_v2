@@ -8,6 +8,7 @@ import { authorizeRequest, buildRateLimitResponse, checkRateLimit } from "../_sh
 import { canonicalizeUrl, dedupeByCanonical } from "../_shared/url.ts";
 import { analyzeText } from "../_shared/nlp.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { recordSourceHealth } from "../_shared/source-health.ts";
 
 interface CollectedPost {
   platform: string;
@@ -578,6 +579,8 @@ Deno.serve(async (req: Request) => {
     }
 
     results.sort((a, b) => new Date(b.published_at).getTime() - new Date(a.published_at).getTime());
+    // Heartbeat (collector): social-collect çalıştı (toplama + persist tetiklendi).
+    await recordSourceHealth(supabase, { name: "social-collect", ok: true });
 
     // Persist to DB (fire-and-forget, don't block response)
     persistToDB(results, keywords).catch(e => console.error("Persist error:", e));
@@ -596,6 +599,18 @@ Deno.serve(async (req: Request) => {
       { headers: { ...cors, "Content-Type": "application/json" } }
     );
   } catch (error) {
+    // Heartbeat (collector): social-collect hatası kaydedildi.
+    try {
+      const url = Deno.env.get("SUPABASE_URL");
+      const key = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
+      if (url && key) {
+        await recordSourceHealth(createClient(url, key), {
+          name: "social-collect",
+          ok: false,
+          error: error instanceof Error ? error.message : String(error),
+        });
+      }
+    } catch { /* sessiz */ }
     return new Response(
       JSON.stringify({ error: error instanceof Error ? error.message : String(error) }),
       { status: 500, headers: { ...cors, "Content-Type": "application/json" } }
