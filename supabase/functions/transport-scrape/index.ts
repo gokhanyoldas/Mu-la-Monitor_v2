@@ -329,6 +329,10 @@ serve(async (req) => {
     }
 
     if (type === "muttas") {
+      // UYARI: Bu tür 30-dk Edge Function cron'una bağlanmayın.
+      // Tam 13-ilçe senkronizasyonu günde bir kez (.github/workflows/muttas-transit-sync.yml,
+      // 15 1 * * * UTC = 04:15 Europe/Istanbul) GitHub Actions üzerinden çalıştırılır.
+      // Bu, ücretsiz Supabase kota ve MUTTAŞ sunucu yükünü korur.
       // Yapılandırılmış MUTTAŞ hat tarayıcısı: ilçe indexleri → /hat/* sayfaları,
       // SHA-256 content_hash, değişiklik yoksa yazma yok, public.bus_schedule'a upsert.
       const result = await runMuttasScrapeDeno({

@@ -258,7 +258,12 @@ describe("verifiedLines — leg matching (synthetic bus_schedule rows)", () => {
     expect(match).not.toBeNull();
     expect(match!.lineCode).toBe("8-1");
     expect(match!.operator).toBe("MUTTAŞ");
-    expect(match!.stops.map((s) => s.name)).toEqual(["KÖYCEĞİZ", "DALAMA", "ORTACA", "MENTEŞE"]);
+    const stopNames = match!.stops.map((s) => s.name);
+    expect(stopNames).toEqual(["KÖYCEĞİZ", "DALAMA", "ORTACA", "MENTEŞE"]);
+    // Köyceğiz ve Menteşe arası ara duraklar (DALAMA, ORTACA) var olmalı.
+    expect(stopNames.length).toBeGreaterThan(2);
+    expect(stopNames[0]).toBe("KÖYCEĞİZ");
+    expect(stopNames[stopNames.length - 1]).toBe("MENTEŞE");
   });
 
   it("returns null when no line connects the two stops", () => {
