@@ -42,7 +42,7 @@ import {
   useSecurityIntelligence,
 } from "@/services/topicGroundingService";
 import { useMonitorStore, selectMonitorTabs, selectEarthquakes } from "@/store/useMonitorStore";
-import { formatMagnitude } from "@/lib/format";
+import { formatMagnitude, formatNumber, formatPercent, formatTemperature } from "@/lib/format";
 // Sekme başına iki sütunlu içerik, tek merkezde tanımlı (Ulaşım sekmesi Çok Modlu Rota Planlayıcı içerir)
 import { getTwoColumnTabContent } from "./dashboard/tabContent";
 import {
@@ -368,16 +368,16 @@ const Index = () => {
       ? Number(aqData.aqi)
       : DEFAULT_AQI_SNAPSHOT.aqi;
 
-  const population     = demoData?.population ?? "1.07M";
+  const population     = demoData?.population != null ? formatNumber(demoData.population, lang) : "1.07M";
   const annualTourists = tourismIntel.annualTourists ?? tabTourists ?? OFFICIAL_TOURISM_REFERENCE.annualTourists;
   const unemploymentVal = ecoIntel.unemploymentRate ?? tabUnemployment ?? OFFICIAL_ECONOMY_REFERENCE.unemploymentRate;
-  const unemployment   = `${unemploymentVal}%`;
-  const temperature    = `${resolvedWeatherTemp}°C`;
+  const unemployment   = formatPercent(unemploymentVal, lang);
+  const temperature    = formatTemperature(resolvedWeatherTemp, lang);
   const aqi            = String(resolvedAqi);
   const hotelOccVal    = tourismIntel.hotelOccupancyPct ?? tabOccupancy ?? OFFICIAL_TOURISM_REFERENCE.hotelOccupancyPct;
-  const hotelOccupancy = `${hotelOccVal}%`;
+  const hotelOccupancy = formatPercent(hotelOccVal, lang);
   const avgDamVal      = damIntel.avgOccupancy ?? tabDamAvg ?? OFFICIAL_DAM_REFERENCE_AVG;
-  const avgDam         = `${avgDamVal}%`;
+  const avgDam         = formatPercent(avgDamVal, lang);
 
   // Tek tekil kaynak: store'daki deprem kayıtları (EarthquakeAlertBanner ve
   // useSecurityIntelligence ikisi de useMonitorStore.setEarthquakes ile aynı state'e yazar).
@@ -398,7 +398,7 @@ const Index = () => {
     "Nüfus": { label: "Nüfus", value: population, color: "text-primary", category: "demographics", targetTab: "sosyal" },
     "Turist/Yıl": {
       label: "Turist/Yıl",
-      value: annualTourists,
+      value: formatNumber(annualTourists, lang),
       color: "text-accent",
       category: "tourism",
       targetTab: "turizm",

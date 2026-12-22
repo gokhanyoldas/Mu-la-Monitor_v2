@@ -6,7 +6,7 @@ import { formatRelativeTime } from "@/lib/time-utils";
 import { useMonitorStore } from "@/store/useMonitorStore";
 import { calculateDistanceKm } from "@/lib/geoUtils";
 import { formatMagnitude } from "@/lib/format";
-import { decodeHtmlEntities } from "@/lib/muglaRelevance";
+import { decodeHtmlEntities, inMuglaBBox, MUGLA_BBOX } from "@/lib/muglaRelevance";
 import { useUsgsEarthquakesQuery } from "@/queries/dashboardQueries";
 
 // Muğla merkez koordinatları
@@ -14,25 +14,6 @@ const MUGLA_LAT = 37.2153;
 const MUGLA_LNG = 28.3636;
 const RADIUS_KM = 300; // 300km yarıçap (Ege + yakın çevre)
 const QUAKE_WINDOW_MS = 24 * 60 * 60 * 1000; // son 24 saat
-
-// Muğla ili ve yakın çevre (Ege + Akdeniz kıyısı) içinStrict coğrafi kutu filtresi.
-// USGS maxradiuskm=300 yeterince kesin değil; İskoçya/Alaska/Peru/Rusya/Tonga/Portekiz
-// gibi uzak coğrafyaların sızımasını engeller.
-const MUGLA_BBOX = {
-  minLat: 36.3,
-  maxLat: 37.8,
-  minLng: 27.0,
-  maxLng: 29.9,
-};
-
-function inMuglaBBox(lat: number, lng: number): boolean {
-  return (
-    lat >= MUGLA_BBOX.minLat &&
-    lat <= MUGLA_BBOX.maxLat &&
-    lng >= MUGLA_BBOX.minLng &&
-    lng <= MUGLA_BBOX.maxLng
-  );
-}
 
 function distanceKm(lat1: number, lng1: number, lat2: number, lng2: number): number {
   return calculateDistanceKm({ lat: lat1, lng: lng1 }, { lat: lat2, lng: lng2 });

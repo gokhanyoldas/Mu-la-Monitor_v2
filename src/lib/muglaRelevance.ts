@@ -236,24 +236,88 @@ export function wholeWordMatch(text: string, word: string): boolean {
 /**
  * RSS / USGS / haber kaynağı metinlerindeki HTML varlıklarını güvenli çözümler
  * (&nbsp; → boşluk, &deg; → °, &amp; → &, &#37; → %, vb.). DOM'a bağımlı değil.
+ * Çift kodlanmış varlıkları (örn. &amp;nbsp; → &nbsp; → " ") çözmek için döngüyle
+ * tekrarlanır; en fazla 3 tur (sonsuz döngü önlemi).
  */
 export function decodeHtmlEntities(input: string): string {
-  return String(input ?? "")
-    .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, "$1")
-    .replace(/&amp;/gi, "&")
-    .replace(/&lt;/gi, "<")
-    .replace(/&gt;/gi, ">")
-    .replace(/&quot;/gi, '"')
-    .replace(/&apos;/gi, "'")
-    .replace(/&#0*39;/g, "'")
-    .replace(/&deg;/gi, "°")
-    .replace(/&nbsp;/gi, " ")
-    .replace(/&#(\d+);/g, (_match, code: string) => {
-      const codePoint = Number(code);
-      return Number.isFinite(codePoint) ? String.fromCodePoint(codePoint) : "";
-    })
-    .replace(/\s+/g, " ")
-    .trim();
+  let value = String(input ?? "");
+  let prev = "";
+  let rounds = 0;
+  while (value !== prev && rounds < 3) {
+    prev = value;
+    value = value
+      .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, "$1")
+      .replace(/&amp;/gi, "&")
+      .replace(/&lt;/gi, "<")
+      .replace(/&gt;/gi, ">")
+      .replace(/&quot;/gi, '"')
+      .replace(/&apos;/gi, "'")
+      .replace(/&#0*39;/g, "'")
+      .replace(/&deg;/gi, "°")
+      .replace(/&nbsp;/gi, " ")
+      .replace(/&#(\d+);/g, (_match, code: string) => {
+        const codePoint = Number(code);
+        return Number.isFinite(codePoint) ? String.fromCodePoint(codePoint) : "";
+      });
+    rounds++;
+  }
+  return value.replace(/\s+/g, " ").trim();
+}
+
+/**
+ * Tek bir başlık dizisinde kendi kendini tekrarlayan yarıyı tespit eder ve kaldırır.
+ * Örn. "Bodrum’da 3 Gün Elektrik Kesintisi - Bodrum Gündem Bodrum’da 3 Gün Elektrik
+ * Kesintisi Bodrum Gündem" → "Bodrum’da 3 Gün Elektrik Kesintisi - Bodrum Gündem".
+ * Eş ayırıcı (-, |, :, •, ·) veya tam kelime sınırı ile bölünen iki yarısın aynı
+ * olduğu tespit edilirse ikinci yarısı düşürülür.
+ */
+export function stripRepeatedTitleHalf(title: string): string {
+  const value = String(title ?? "").trim();
+  if (!value) return value;
+
+  const separators = [" - ", " | ", " : ", " • ", " · ", " – ", " — "];
+  let best: { head: string; tail: string } | null = null;
+
+  for (const sep of separators) {
+    const idx = value.indexOf(sep);
+    if (idx < 0) continue;
+    const head = value.slice(0, idx).trim();
+    const tail = value.slice(idx + sep.length).trim();
+    if (!head || !tail) continue;
+    // Tail'in başında head'in tekrarı varsa (head + head veya head'in baş kısmı)
+    if (tail.startsWith(head)) {
+      // head … head … → head
+      best = { head, tail };
+      break;
+    }
+    // Tam tekrarlama: head + sep + head (aynı iki半)
+    if (tail === head) {
+      best = { head, tail };
+      break;
+    }
+  }
+
+  if (!best) return value;
+  return best.head;
+}
+
+/** Muğla ili ve yakın çevre için strict coğrafi kutu filtresi (USGS depremleri vb.). */
+export const MUGLA_BBOX = {
+  minLat: 36.3,
+  maxLat: 37.8,
+  minLng: 27.0,
+  maxLng: 29.9,
+};
+
+/** Koordinat Muğla bounding-box içindeyse true döner. */
+export function inMuglaBBox(lat: number | null | undefined, lng: number | null | undefined): boolean {
+  if (lat == null || lng == null) return false;
+  return (
+    lat >= MUGLA_BBOX.minLat &&
+    lat <= MUGLA_BBOX.maxLat &&
+    lng >= MUGLA_BBOX.minLng &&
+    lng <= MUGLA_BBOX.maxLng
+  );
 }
 
 /** Muğla relevance raporu: bir öğe kabul edilip edilmediği ve nedeni. */

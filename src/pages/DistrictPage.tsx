@@ -18,7 +18,7 @@ import {
 import { extractLexiconMatches } from "@/services/livingLexiconService";
 import { formatRelativeTime } from "@/lib/time-utils";
 import { formatNumber } from "@/lib/format";
-import { decodeHtmlEntities, wholeWordMatch } from "@/lib/muglaRelevance";
+import { decodeHtmlEntities, stripRepeatedTitleHalf, wholeWordMatch } from "@/lib/muglaRelevance";
 import {
   useMonitorStore,
   selectProtocolOverride,
@@ -525,7 +525,7 @@ function wholeWordMatch(text: string, word: string): boolean {
                           rel="noopener noreferrer"
                           className="block text-[9px] font-mono text-emerald-200/80 hover:underline truncate"
                         >
-                          ↗ {decodeHtmlEntities(src.title || cleanSourceName(src.uri))}
+                          ↗ {stripRepeatedTitleHalf(decodeHtmlEntities(src.title || cleanSourceName(src.uri)))}
                         </a>
                       ))}
                     </div>
