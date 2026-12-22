@@ -101,23 +101,15 @@ describe("Sprint 2 — Tekilleştirme ve Sekme Mimarisi", () => {
     expect(screen.getByRole("button", { name: "İl Yöneticileri" })).toBeTruthy();
   });
 
-  it("InvestigationHub yalnızca haber doğrulama ve canlı ilişki ağı sunar; topology modu yoktur", async () => {
+  it("InvestigationHub doğrudan Canlı İlişki Ağı'nı gösterir", async () => {
     renderWithProviders(<InvestigationHub />);
 
-    expect(screen.getByTestId("hub-toggle-verification").textContent).toContain("Haber Doğrulama");
-    expect(screen.getByTestId("hub-toggle-civic")).toBeInTheDocument();
-
-    // Eski 13 ilçe bağlantı haritası / topology modu kaldırıldı.
-    expect(screen.queryByTestId("hub-toggle-network")).toBeNull();
+    await waitFor(() => {
+      expect(screen.getByTestId("live-civic-graph")).toBeTruthy();
+    });
+    expect(screen.queryByText(/Haber Doğrulama/i)).toBeNull();
     expect(screen.queryByText(/13 İlçe Bağlantı Haritası/i)).toBeNull();
-
-    // Varsayılan haber doğrulama görünümü (kanıt kartları + konsol) açıktır.
-    expect(screen.getByText(/Haber Doğrulama Merkezi/i)).toBeTruthy();
     expect(screen.queryByText(/\(Test\)/i)).toBeNull();
-
-    // Tekrar haber doğrulama görünümüne dönülebilir
-    fireEvent.click(screen.getByTestId("hub-toggle-verification"));
-    expect(screen.getByText(/Haber Doğrulama Merkezi/i)).toBeTruthy();
   });
 
   it("Genel Bakış yalnızca 8 özet kutusunu, Şehir Nabzı'nı ve ilk satırdaki 3 ana özet kartını (Trafik, Ekonomi, Turizm) içerir; kopya alt panelleri barındırmaz", async () => {
@@ -188,7 +180,7 @@ describe("Sprint 2 — Tekilleştirme ve Sekme Mimarisi", () => {
     });
   });
 
-  it("eski /?tab=ag_grafigi URL'si Diyagram varsayılanı (Haber Doğrulama) açar ve topology görünümü göstermez", async () => {
+  it("eski /?tab=ag_grafigi URL bağlantısı Diyagram'da Canlı İlişki Ağı'nı açar", async () => {
     // ag_grafigi maps to the staff-only Diyagram panel; render as admin.
     (supabase.auth.getSession as any).mockResolvedValueOnce({
       data: { session: { user: { id: "admin", app_metadata: { role: "admin" } }, access_token: "t" } },
@@ -198,8 +190,9 @@ describe("Sprint 2 — Tekilleştirme ve Sekme Mimarisi", () => {
     renderWithProviders(<Index />, ["/?tab=ag_grafigi"]);
 
     await waitFor(() => {
-      expect(screen.getByText(/Haber Doğrulama Merkezi/i)).toBeTruthy();
+      expect(screen.getByTestId("live-civic-graph")).toBeTruthy();
     });
+    expect(screen.queryByText(/Haber Doğrulama/i)).toBeNull();
     expect(screen.queryByText(/13 İlçe Bağlantı Haritası/i)).toBeNull();
     expect(screen.queryByText(/\(Test\)/i)).toBeNull();
   });

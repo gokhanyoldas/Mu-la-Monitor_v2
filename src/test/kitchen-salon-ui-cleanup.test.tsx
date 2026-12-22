@@ -235,7 +235,7 @@ describe("Mutfak (Arka Plan) — Salon (Arayüz) UI Temizliği", () => {
   it("keeps InvestigationHub free of FieldIngestionConsole and OSINT/ODİT jargon", () => {
     renderWithProviders(<InvestigationHub />);
 
-    expect(screen.getByText(/Haber Doğrulama Merkezi/i)).toBeTruthy();
+    expect(screen.getByText(/Canlı İlişki Ağı/i)).toBeTruthy();
     expect(screen.queryByText(/OSINT & KULİS/i)).toBeNull();
     expect(screen.queryByText(/Sahadan Paylaşım \/ Görsel Besle/i)).toBeNull();
     expect(screen.queryByText(/SORGU HÜKMÜ/i)).toBeNull();
