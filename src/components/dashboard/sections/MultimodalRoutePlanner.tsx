@@ -33,6 +33,8 @@ import {
   Moon,
   BedDouble,
   ArrowRightLeft,
+  ChevronDown,
+  ChevronRight,
 } from "lucide-react";
 import { useTranslation } from "@/hooks/useTranslation";
 import { useOptionalAccessibility } from "@/contexts/AccessibilityContext";
@@ -69,6 +71,12 @@ import {
   type TransferRouteOption,
 } from "@/utils/transitTransferGraph";
 import { fetchOsrmRoute, type OsrmRouteResult } from "@/utils/osrmRouting";
+import {
+  findVerifiedLineForLeg,
+  loadVerifiedLines,
+  type LegVerifiedMatch,
+  type VerifiedLine,
+} from "@/lib/verifiedLines";
 
 type Lang = "tr" | "en" | "de";
 
@@ -283,7 +291,36 @@ export const MultimodalRoutePlanner = () => {
   const districtLayerRef = useRef<L.LayerGroup | null>(null);
   const [showHeatmap, setShowHeatmap] = useState(false);
 
+  // Doğrulanmış MUTTAŞ hat seferleri (public.bus_schedule) — yüklemeden önce boş.
+  const [verifiedLines, setVerifiedLines] = useState<VerifiedLine[]>([]);
+  const [verifiedLoading, setVerifiedLoading] = useState(false);
+  const [verifiedError, setVerifiedError] = useState<string | null>(null);
+  const verifiedRef = useRef<VerifiedLine[]>([]);
+
   const heatmapPoints = useMuglaHeatmapPoints({ enabled: true });
+
+  // Doğrulanmış hat seferlerini Supabase'den yükle (public read, client-side only).
+  useEffect(() => {
+    let cancelled = false;
+    setVerifiedLoading(true);
+    setVerifiedError(null);
+    (async () => {
+      try {
+        const lines = await loadVerifiedLines();
+        if (cancelled) return;
+        setVerifiedLines(lines);
+        verifiedRef.current = lines;
+      } catch (e) {
+        if (cancelled) return;
+        setVerifiedError(e instanceof Error ? e.message : String(e));
+      } finally {
+        if (!cancelled) setVerifiedLoading(false);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const tr = useCallback((en: string, trText: string) => (lang === "en" ? en : trText), [lang]);
 
@@ -618,6 +655,20 @@ export const MultimodalRoutePlanner = () => {
     });
   }, [plan]);
 
+  // Her transit bacağı için doğrulanmış MUTTAŞ hat eşleşmesi (bacağe özel).
+  const now = istanbulNow();
+  const legVerifiedMap = useMemo(() => {
+    const map = new Map<string, LegVerifiedMatch | null>();
+    if (!plan || !plan.found || plan.travelMode !== "transit") return map;
+    plan.legs.forEach((leg, idx) => {
+      const fromName = resolveLegEndpointName(leg.fromNodeId, leg.fromLabel, lang);
+      const toName = resolveLegEndpointName(leg.toNodeId, leg.toLabel, lang);
+      const key = `${leg.fromNodeId}-${leg.toNodeId}-${idx}`;
+      map.set(key, findVerifiedLineForLeg(fromName, toName, verifiedLines, now));
+    });
+    return map;
+  }, [plan, verifiedLines, lang, now]);
+
   const fromName = lang === "en" ? fromPlace.nameEn : fromPlace.name;
   const toName = lang === "en" ? toPlace.nameEn : toPlace.name;
 
@@ -841,15 +892,21 @@ export const MultimodalRoutePlanner = () => {
             )}
           </div>
 
-          {/* Doğrulanmış canlı MUTTAŞ hat kodu yoksa bilgi notu + ulasim linki */}
-          {travelMode === "transit" && plan.found && !plan.legs.some((l) => l.lineCode) && (
+          {/* Doğrulanmış canlı MUTTAŞ hat kodu yoksa bilgi notu + ulasim linki (tam rota) */}
+          {travelMode === "transit" &&
+            plan.found &&
+            plan.legs.length > 0 &&
+            plan.legs.every(
+              (leg, idx) =>
+                !legVerifiedMap.get(`${leg.fromNodeId}-${leg.toNodeId}-${idx}`)
+            ) && (
             <p
               data-testid="no-verified-line-code"
               className="text-[10px] font-mono text-warning flex items-center gap-1.5 py-1"
             >
               <AlertTriangle size={11} className="shrink-0" />
               <span>
-                Bu güzergâh için doğrulanmış anlık hat kodu bulunamadı ·{" "}
+                Bu güzergâbın hiçbir bacağı için doğrulanmış MUTTAŞ hat kodu bulunamadı ·{" "}
                 <a
                   href="https://ulasim.muttas.com.tr"
                   target="_blank"
@@ -888,6 +945,7 @@ export const MultimodalRoutePlanner = () => {
                 lang={lang}
                 isSade={isSade}
                 tr={tr}
+                verified={legVerifiedMap.get(`${leg.fromNodeId}-${leg.toNodeId}-${idx}`) ?? null}
               />
             ))}
           </ol>
@@ -1080,12 +1138,14 @@ const TimelineLeg = ({
   lang,
   isSade,
   tr,
+  verified,
 }: {
   leg: RouteLeg;
   baseIso: string;
   lang: Lang;
   isSade: boolean;
   tr: (en: string, trText: string) => string;
+  verified: LegVerifiedMatch | null;
 }) => {
   const meta = MODE_META[leg.mode];
   const Icon = meta.Icon;
@@ -1138,6 +1198,111 @@ const TimelineLeg = ({
             </div>
           ))}
         </div>
+      )}
+
+      {/* Bacağe özel doğrulama durumu: doğrulanmamışsa bacağe özel uyarı (tam rota uyarısı değil) */}
+      {!verified && !isSade && (
+        <div className="text-[9px] font-mono text-warning/90 mt-0.5 flex items-start gap-1">
+          <AlertTriangle size={9} className="mt-0.5 shrink-0" />
+          <span>
+            Bu bacağı için doğrulanmış MUTTAŞ hat kodu bulunamadı ·{" "}
+            <a
+              href="https://ulasim.muttas.com.tr"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="text-accent hover:underline"
+            >
+              ulasim.muttas.com.tr
+            </a>
+          </span>
+        </div>
+      )}
+
+      {/* Doğrulanmış hat bacağı ayrıntısı (takvim akordiyonu, ÖTT rozeti, gerişsayım, duraklar, canlı araç bağlantısı) */}
+      {verified && !isSade && (
+        <details className="mt-1 rounded border border-border/60 bg-muted/30 text-[9px] font-mono group">
+          <summary className="list-none cursor-pointer py-1 px-2 flex items-center justify-between gap-2 select-none hover:bg-muted/50 rounded">
+            <span className="flex items-center gap-1.5">
+              {verified.isOtt ? (
+                <span className="inline-flex items-center gap-1 rounded bg-amber-500/10 px-1.5 py-0.5 text-amber-700 font-bold border border-amber-200/60">
+                  ÖTT
+                </span>
+              ) : (
+                <span className="inline-flex items-center gap-1 rounded bg-primary/10 px-1.5 py-0.5 text-primary font-bold border border-primary/40">
+                  MUTTAŞ
+                </span>
+              )}
+              <span className="truncate">{verified.routeName}</span>
+              <span className="text-muted-foreground/70">
+                {verified.direction === 0 ? "Gidiş" : "Dönüş"} ·
+                {verified.dayType === "weekday" ? "Hafta içi" : "Hafta sonu"}
+              </span>
+            </span>
+            <ChevronDown size={10} className="group-open:rotate-180 transition-transform shrink-0" />
+          </summary>
+          <div className="px-2 pb-1.5 pt-0.5 space-y-1">
+            <div className="flex items-center gap-2 text-foreground/90">
+              <span>Sonraki kalkış:</span>
+              {verified.nextDeparture ? (
+                <span className="font-semibold">
+                  {verified.nextDeparture.time} ·
+                  {verified.nextDeparture.countdownMin === 0
+                    ? "şu an"
+                    : `${verified.nextDeparture.countdownMin} dakika sonra`}
+                </span>
+              ) : (
+                <span className="text-muted-foreground">bugün için kalkış yok</span>
+              )}
+            </div>
+            <div className="flex items-center gap-2 text-foreground/90">
+              <span>Kaynak:</span>
+              <a
+                href={verified.sourceUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="text-accent hover:underline truncate max-w-[140px]"
+                title={verified.sourceUrl}
+              >
+                {new URL(verified.sourceUrl).pathname}
+              </a>
+            </div>
+            <div className="text-[8px] text-muted-foreground/80">
+              Duraklar:{" "}
+              {verified.stops.map((s) => s.name).slice(0, 6).join(" → ")}{" "}
+              {verified.stops.length > 6 ? ` (+${verified.stops.length - 6})` : ""}
+            </div>
+            {/* Hafta içi / hafta sonu tarife akordiyonu */}
+            <details className="mt-1 rounded border border-border/50 text-[8px]">
+              <summary className="list-none cursor-pointer py-0.5 px-1.5 flex items-center justify-between hover:bg-muted/40 rounded select-none">
+                <span className="font-medium">Tüm kalkışları (tarife)</span>
+                <ChevronRight size={9} className="group-open:rotate-90 transition-transform shrink-0" />
+              </summary>
+              <div className="px-1.5 pb-1 space-y-0.5">
+                {verified.timetable.map((tt) => (
+                  <div key={tt.dayType} className="flex items-start gap-1">
+                    <span className="text-muted-foreground/70 shrink-0">
+                      {tt.dayType === "weekday" ? "Hafta içi:" : "Hafta sonu:"}
+                    </span>
+                    <span className="truncate text-foreground/80">
+                      {tt.departures.length ? tt.departures.join(", ") : "veri yok"}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </details>
+            <div className="text-[8px] text-muted-foreground mt-0.5">
+              Canlı araç konumu bu sayfada çekilmez (CORS yok).{" "}
+              <a
+                href="https://ulasim.muttas.com.tr/canli-ulasim"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="text-accent hover:underline"
+              >
+                Canlı araçları göster (MUTTAŞ canlı harita)
+              </a>
+            </div>
+          </div>
+        </details>
       )}
     </li>
   );
