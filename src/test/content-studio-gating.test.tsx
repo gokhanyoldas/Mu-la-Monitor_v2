@@ -44,14 +44,11 @@ vi.mock("@/hooks/useTranslation", async (importOriginal) => {
   };
 });
 
-vi.mock("@/components/investigation/InvestigationGraph", () => ({
-  InvestigationGraph: () => <div data-testid="mock-investigation-graph" />,
+vi.mock("@/components/investigation/InvestigationEvidenceCards", () => ({
+  InvestigationEvidenceCards: () => <div data-testid="mock-evidence-cards" />,
 }));
 vi.mock("@/components/investigation/InterrogationRoomConsole", () => ({
   InterrogationRoomConsole: () => <div data-testid="mock-console" />,
-}));
-vi.mock("@/components/dashboard/MuglaNetworkDiagram", () => ({
-  MuglaNetworkDiagram: () => <div data-testid="mock-network" />,
 }));
 vi.mock("@/components/investigation/LiveCivicGraph", () => ({
   LiveCivicGraph: () => <div data-testid="mock-civic" />,
@@ -142,7 +139,7 @@ const waitForSourcesReady = async () => {
 
 const renderHub = (params: {
   role: "admin" | "analyst" | "user" | "guest";
-  initialView?: "verification" | "protocol_network" | "civic_live" | "studio";
+  initialView?: "verification" | "civic_live" | "studio";
   canAccessStudio?: boolean;
 }) => {
   localStorage.setItem("mugla-guest", params.role === "guest" ? "true" : "false");
@@ -228,7 +225,7 @@ describe("İçerik Stüdyosu — admin-only gate", () => {
 
   it("InvestigationHub analist için stüdyo butonu göstermez ve ?view=studio doğrudan verification'a düşer", async () => {
     renderHub({ role: "analyst", initialView: "studio", canAccessStudio: false });
-    await waitFor(() => expect(screen.getByTestId("mock-investigation-graph")).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByTestId("mock-evidence-cards")).toBeInTheDocument());
     expect(screen.queryByTestId("hub-toggle-studio")).not.toBeInTheDocument();
     expect(screen.queryByTestId("content-studio-root")).not.toBeInTheDocument();
   });

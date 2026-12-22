@@ -8,6 +8,7 @@ import { supabase, isSupabaseClientConfigured } from "@/integrations/supabase/cl
 import { useLiveData } from "@/hooks/useLiveData";
 import { isValidVerificationUrl } from "@/services/fieldArbitrationEngine";
 import { useMonitorStore } from "@/store/useMonitorStore";
+import { stripRepeatedTitleHalf } from "@/lib/muglaRelevance";
 
 export type SectorTopicKey =
   | "environment_dams"
@@ -296,6 +297,7 @@ const decodeHtmlEntities = (input: string): string =>
     .replace(/&quot;/gi, "\"")
     .replace(/&apos;/gi, "'")
     .replace(/&#0*39;/g, "'")
+    .replace(/&deg;/gi, "°")
     .replace(/&nbsp;/gi, " ")
     .replace(/&#(\d+);/g, (_match, code: string) => {
       const codePoint = Number(code);
@@ -305,7 +307,8 @@ const decodeHtmlEntities = (input: string): string =>
 const dedupeHeadlines = (headlines: TourismTopicHeadline[]): TourismTopicHeadline[] => {
   const seen = new Set<string>();
   return headlines.filter((h) => {
-    const key = `${normTr(h.title)}|${normTr(h.district)}`;
+    const cleanedTitle = stripRepeatedTitleHalf(h.title);
+    const key = `${normTr(cleanedTitle)}|${normTr(h.district)}`;
     if (seen.has(key)) return false;
     seen.add(key);
     return true;
@@ -1258,7 +1261,7 @@ export function mergeTourismIntelligence(params: {
       .filter((h) => Boolean(h?.title && isValidVerificationUrl(h?.sourceUrl)))
       .map((h) => ({
         ...h,
-        title: decodeHtmlEntities(h.title),
+        title: stripRepeatedTitleHalf(decodeHtmlEntities(h.title)),
         sourceName: decodeHtmlEntities(h.sourceName),
       }))
   );

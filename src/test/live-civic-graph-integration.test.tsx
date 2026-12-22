@@ -52,17 +52,14 @@ vi.mock("@/services/liveDiagramBuilder", () => ({
   }),
 }));
 
-vi.mock("@/components/investigation/InvestigationGraph", () => ({
-  InvestigationGraph: () => React.createElement("div", { "data-testid": "mock-investigation" }),
+vi.mock("@/components/investigation/InvestigationEvidenceCards", () => ({
+  InvestigationEvidenceCards: () =>
+    React.createElement("div", { "data-testid": "mock-evidence-cards" }),
 }));
 
 vi.mock("@/components/investigation/InterrogationRoomConsole", () => ({
   InterrogationRoomConsole: () =>
     React.createElement("div", { "data-testid": "mock-console" }),
-}));
-
-vi.mock("@/components/dashboard/MuglaNetworkDiagram", () => ({
-  MuglaNetworkDiagram: () => React.createElement("div", { "data-testid": "mock-network" }),
 }));
 
 vi.mock("@/components/investigation/LiveCivicGraph", () => ({
@@ -73,37 +70,42 @@ vi.mock("@/components/dashboard/PanelHelpTooltip", () => ({
   PanelHelpTooltip: () => null,
 }));
 
-describe("InvestigationHub — Canlı İlişki Ağı modu", () => {
-  it("üç mod sunar ve mevcut modlar korunur", async () => {
+describe("InvestigationHub — mod seçicisi", () => {
+  it("yalnızca haber doğrulama ve canlı ilişki ağı modu sunar; topology modu yoktur", async () => {
     render(<InvestigationHub />);
 
     expect(screen.getByTestId("hub-toggle-verification")).toBeInTheDocument();
-    expect(screen.getByTestId("hub-toggle-network")).toBeInTheDocument();
+    expect(screen.queryByTestId("hub-toggle-network")).toBeNull();
     expect(screen.getByTestId("hub-toggle-civic")).toBeInTheDocument();
 
-    // Varsayılan: Haber Doğrulama
-    expect(screen.getByTestId("mock-investigation")).toBeInTheDocument();
+    // Varsayılan: Haber Doğrulama (kanıt kartları)
+    expect(screen.getByTestId("mock-evidence-cards")).toBeInTheDocument();
 
     fireEvent.click(screen.getByTestId("hub-toggle-civic"));
     expect(await screen.findByTestId("mock-live-civic")).toBeInTheDocument();
-    expect(screen.queryByTestId("mock-investigation")).not.toBeInTheDocument();
-
-    fireEvent.click(screen.getByTestId("hub-toggle-network"));
-    expect(await screen.findByTestId("mock-network")).toBeInTheDocument();
+    expect(screen.queryByTestId("mock-evidence-cards")).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByTestId("hub-toggle-verification"));
-    expect(await screen.findByTestId("mock-investigation")).toBeInTheDocument();
+    expect(await screen.findByTestId("mock-evidence-cards")).toBeInTheDocument();
   });
 });
 
-describe("parseTabFromParams — canlı mod URL eşlemesi", () => {
+describe("parseTabFromParams — eski topology URL'leri verification'a düşer", () => {
   it("view=civic diyagram modunu Canlı İlişki Ağı'ya eşler", () => {
     expect(parseTabFromParams(new URLSearchParams("tab=diyagram&view=civic")).hubView).toBe(
       "civic_live"
     );
-    expect(parseTabFromParams(new URLSearchParams("tab=diyagram&view=network")).hubView).toBe(
-      "protocol_network"
-    );
     expect(parseTabFromParams(new URLSearchParams("tab=diyagram")).hubView).toBe("verification");
+  });
+
+  it("eski view=network / view=topology / tab=ag_grafigi varsayılan doğrulama görünümüne düşer", () => {
+    expect(parseTabFromParams(new URLSearchParams("tab=diyagram&view=network")).hubView).toBe(
+      "verification"
+    );
+    expect(parseTabFromParams(new URLSearchParams("tab=diyagram&view=topology")).hubView).toBe(
+      "verification"
+    );
+    expect(parseTabFromParams(new URLSearchParams("tab=ag_grafigi")).hubView).toBe("verification");
+    expect(parseTabFromParams(new URLSearchParams("tab=ag_grafigi")).tab).toBe("diyagram");
   });
 });

@@ -16,12 +16,30 @@ const gaugeColors = {
   accent: "hsl(200, 80%, 50%)",
 };
 
-export const Gauge = ({ value, max, label, unit = "%", size = 80, variant = "primary" }: GaugeProps) => {
+// Değişken uzunlukta değerlerin (ör. "100", "1.074.605") gauge içinde taşmasını
+// engeller: uzun değerler daha küçük fontla ölçeklenir, kısaltılmaya gerek yoktur.
+function gaugeFontSize(size: number, valueStr: string): number {
+  const base = Math.round((size / 2) * 0.55);
+  return valueStr.length > 3 ? Math.max(10, base - 2) : base;
+}
+
+export const Gauge = ({
+  value,
+  max,
+  label,
+  unit = "%",
+  size = 80,
+  variant = "primary",
+}: GaugeProps) => {
   const { t } = useTranslation();
-  const percentage = (value / max) * 100;
+  const percentage = Math.min(100, Math.max(0, (value / max) * 100));
   const radius = (size - 10) / 2;
   const circumference = Math.PI * radius;
   const offset = circumference - (percentage / 100) * circumference;
+
+  const displayUnit = unit ? t(unit) : "";
+  const valueStr = `${value}${displayUnit}`;
+  const fs = gaugeFontSize(size, valueStr);
 
   return (
     <div className="flex flex-col items-center gap-1">
@@ -41,12 +59,13 @@ export const Gauge = ({ value, max, label, unit = "%", size = 80, variant = "pri
         />
         <text
           x={size / 2}
-          y={size / 2}
+          y={size / 2 + 4}
           textAnchor="middle"
-          className="fill-foreground font-mono text-sm font-bold"
-          fontSize="14"
+          className="fill-foreground font-mono font-bold"
+          fontSize={fs}
+          dominantBaseline="middle"
         >
-          {value}{unit ? t(unit) : ""}
+          {valueStr}
         </text>
       </svg>
       <span className="text-[10px] font-mono text-muted-foreground uppercase tracking-wider text-center">

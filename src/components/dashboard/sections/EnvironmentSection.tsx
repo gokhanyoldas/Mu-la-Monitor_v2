@@ -137,7 +137,9 @@ export const AirQualityPanel = () => {
   const { data: airData } = useLiveData<any>("air_quality", { refetchInterval: 30 * 60 * 1000 });
   const aq = airData || DEFAULT_AQI_SNAPSHOT;
   const aqiVal = Number(aq.aqi ?? DEFAULT_AQI_SNAPSHOT.aqi);
-  const resolvedLabel = aq.aqi_label ?? aq.quality_label ?? eaqiToTurkishLabel(aqiVal);
+  // Tek doğru kaynak: EAQI standartına göre hesaplanan etiket. Stale cache'deki
+  // aqi_label/quality_label (örn. AQI 29 için "Orta") asla üzerine yazılmaz.
+  const resolvedLabel = eaqiToTurkishLabel(aqiVal);
   const isLiveAqi = Boolean(airData && !airData.isReference && !airData.stale);
 
   return (
@@ -159,7 +161,13 @@ export const AirQualityPanel = () => {
           <DataFreshnessIndicator category="air_quality" size="sm" />
         </div>
         <div className="flex justify-around">
-          <Gauge value={aqiVal} max={100} label="AQI" unit="" variant="primary" />
+          <Gauge
+            value={aqiVal}
+            max={100}
+            label="AQI"
+            unit=""
+            variant={aqiVal <= 40 ? "primary" : aqiVal <= 80 ? "warning" : "destructive"}
+          />
           <Gauge value={Number(aq.pm25 ?? DEFAULT_AQI_SNAPSHOT.pm25)} max={50} label="PM2.5" unit=" µg/m³" variant="primary" />
           <Gauge value={Number(aq.pm10 ?? DEFAULT_AQI_SNAPSHOT.pm10)} max={100} label="PM10" unit=" µg/m³" variant="primary" />
         </div>

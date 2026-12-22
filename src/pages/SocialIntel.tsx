@@ -22,6 +22,7 @@ import { SourceReliability, calculateReliability } from "@/components/social/Sou
 import { WeeklyComparison, generateComparisonData } from "@/components/social/WeeklyComparison";
 import { LiveFeedIndicator } from "@/components/social/LiveFeedIndicator";
 import { relativeTime } from "@/lib/time-utils";
+import { inMuglaBBox } from "@/lib/muglaRelevance";
 import { SocialRegionMap } from "@/components/social/SocialRegionMap";
 import { ProtocolMentionPanel, mentionsMember } from "@/components/social/ProtocolMentionPanel";
 import { MonitoredAccountsPanel } from "@/components/social/MonitoredAccountsPanel";
@@ -29,6 +30,7 @@ import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/hooks/useAuth";
 import { useTranslation } from "@/hooks/useTranslation";
 import { useMonitorStore } from "@/store/useMonitorStore";
+import { decodeHtmlEntities } from "@/lib/muglaRelevance";
 
 export type AnalysisItem = {
   id?: string;
@@ -40,6 +42,8 @@ export type AnalysisItem = {
   district?: string;
   category?: string;
   entities: unknown;
+  lat?: number | null;
+  lon?: number | null;
   source_author: string;
   engagement_count: number;
   summary?: string;
@@ -66,6 +70,8 @@ export function normalizeSocialPost(post: Record<string, unknown>): AnalysisItem
 
   const eventTimestamp = publishedAt || collectedAt || analyzedAt;
   const parsedTimestamp = eventTimestamp ? Date.parse(eventTimestamp) : Number.NaN;
+  const latVal = typeof post.lat === "number" ? post.lat : null;
+  const lonVal = typeof post.lon === "number" ? post.lon : null;
 
   return {
     id: asText(post.id),
@@ -77,6 +83,8 @@ export function normalizeSocialPost(post: Record<string, unknown>): AnalysisItem
     district,
     category: asText(post.category),
     entities: post.entities ?? [],
+    lat: latVal,
+    lon: lonVal,
     source_author: asText(post.author) || "",
     engagement_count: 0,
     source_url: asText(post.url),
@@ -127,6 +135,10 @@ export function filterSocialAnalyses(
       if (!searchable.includes(keyword)) return false;
     }
     if (protocolFilter && !mentionsMember(item.content, protocolFilter)) return false;
+    // USGS deprem kayıtları: Muğla bounding-box dışındaki coğrafyalara (Chile, Tonga,
+    // Alaska, İndonezya, Japonya vb.) ait kayıtlar Muğla feed'inden çıkarıldır.
+    // Koordinatsız USGS kaydı daMuğla konumu doğrulanamadığı nedeniyle dışlanır.
+    if (item.platform === "USGS" && !inMuglaBBox(item.lat, item.lon)) return false;
     return true;
   });
 }
@@ -194,7 +206,7 @@ const SocialIntel = () => {
     try {
       const { data, error } = await supabase
         .from("social_posts")
-        .select("id,platform,content,author,url,published_at,collected_at,analyzed_at,sentiment,sentiment_score,sentiment_confidence,district,category,entities,region,keywords_matched,source_type,source_instance,verification_status,verification_score,corroboration_count")
+        .select("id,platform,content,author,url,published_at,collected_at,analyzed_at,sentiment,sentiment_score,sentiment_confidence,district,category,entities,lat,lon,region,keywords_matched,source_type,source_instance,verification_status,verification_score,corroboration_count")
         .order("published_at", { ascending: false })
         .limit(200);
       if (error) throw error;
@@ -551,7 +563,7 @@ const SocialIntel = () => {
                             )}
                           </div>
                           <p className="text-[11px] font-mono text-foreground/90 leading-relaxed line-clamp-2">
-                            {item.content}
+                            {decodeHtmlEntities(item.content)}
                           </p>
                         </div>
                         <div className="flex flex-col items-end gap-1 flex-shrink-0">

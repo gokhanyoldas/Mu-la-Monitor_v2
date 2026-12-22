@@ -219,9 +219,19 @@ export const AgriculturePanel = () => {
 };
 
 const TR_MONTHS: Record<string, number> = {
-  ocak: 1, şubat: 2, mart: 3, nisan: 4, mayıs: 5, haziran: 6,
-  temmuz: 7, ağustos: 8, eylül: 9, ekim: 10, kasım: 11, aralık: 12,
-  jan: 1, feb: 2, mar: 3, apr: 4, may: 5, jun: 6, jul: 7,
+  ocak: 1, oca: 1,
+  şubat: 2, şub: 2,
+  mart: 3, mar: 3,
+  nisan: 4, nis: 4,
+  mayıs: 5, may: 5,
+  haziran: 6, haz: 6,
+  temmuz: 7, tem: 7,
+  ağustos: 8, ağu: 8,
+  eylül: 9, eyl: 9,
+  ekim: 10, eki: 10,
+  kasım: 11, kas: 11,
+  aralık: 12, ara: 12,
+  jan: 1, feb: 2, apr: 4, jun: 6, jul: 7,
   aug: 8, sep: 9, oct: 10, nov: 11, dec: 12,
 };
 
@@ -252,11 +262,10 @@ const parseEventDate = (value: string): Date | null => {
     const month = TR_MONTHS[dayMonth[2].toLocaleLowerCase("tr-TR")];
     if (!month) return null;
     const now = new Date();
-    let date = new Date(now.getFullYear(), month - 1, day);
-    if (Number.isNaN(date.getTime())) return null;
-    // Yıl belirtilmemiş etkinliklerin gelecek yılki tekrarı gelecek ziyaret için yaklaşıktır.
-    if (date.getTime() < now.getTime()) date = new Date(now.getFullYear() + 1, month - 1, day);
-    return date;
+    // Yıl belirtilmemiş etkinlikler geçerli yıl üzerinden hesaplanır. Geçmiş bir tarihse
+    // gelecek yıla taşınmaz (o zaman "geçmiş" olarak sınıflandırılır, "yaklaşan" olmaz).
+    const date = new Date(now.getFullYear(), month - 1, day);
+    return Number.isNaN(date.getTime()) ? null : date;
   }
 
   return null;
@@ -286,9 +295,9 @@ export const CultureEventsPanel = () => {
       <div className="grid grid-cols-2 gap-2 mb-2.5">
         <StatCard
           label="Aktif Etkinlik"
-          value={String(culture.active_events ?? 24)}
+          value={String(upcoming.length)}
           variant="accent"
-          info={isEn ? "Registered active cultural events across Muğla." : "Kültür ve Turizm Bakanlığı 2024 — şu an aktif/kayıtlı etkinlik sayısı."}
+          info={isEn ? "Upcoming cultural events only (past events moved to archive)." : "Yaklaşan etkinlik sayısı (geçmiş etkinlikler arşive alındı)."}
         />
         <StatCard
           label="Festival (Yıl)"

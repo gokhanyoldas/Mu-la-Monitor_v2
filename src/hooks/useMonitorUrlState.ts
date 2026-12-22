@@ -28,18 +28,21 @@ export function parseTabFromParams(params: URLSearchParams): {
   const rawView = (params.get("view") || "").trim().toLowerCase();
 
   if (rawTab === "ag_grafigi") {
-    return { tab: "diyagram", hubView: "protocol_network" };
+    // Eski "ağ" sekmesi: topology modu kaldırıldı, varsayılan doğrulama görünümüne düşer.
+    return { tab: "diyagram", hubView: "verification" };
   }
 
   if ((VALID_DASHBOARD_TABS as readonly string[]).includes(rawTab)) {
-    if (rawTab === "diyagram" && rawView === "network") {
-      return { tab: "diyagram", hubView: "protocol_network" };
-    }
-    if (rawTab === "diyagram" && rawView === "civic") {
-      return { tab: "diyagram", hubView: "civic_live" };
-    }
-    if (rawTab === "diyagram" && rawView === "studio") {
-      return { tab: "diyagram", hubView: "studio" };
+    if (rawTab === "diyagram") {
+      if (rawView === "civic") {
+        return { tab: "diyagram", hubView: "civic_live" };
+      }
+      if (rawView === "studio") {
+        return { tab: "diyagram", hubView: "studio" };
+      }
+      // Eski "network" / "topology" (13 İlçe Bağlantı Haritası) URL'leri
+      // varsayılan Haber Doğrulama görünümüne düşer.
+      return { tab: "diyagram", hubView: "verification" };
     }
     return {
       tab: rawTab as DashboardTab,
@@ -94,11 +97,10 @@ export function useMonitorUrlState() {
         next.delete("view");
       } else {
         next.set("tab", normalized);
-        if (nextTab === "ag_grafigi") {
-          next.set("view", "network");
-        } else if (normalized !== "diyagram") {
-          next.delete("view");
-        }
+        // Diyagram'a geçişte varsayılan verification görünümünü aç;
+        // eski network/topology view parametresi saklanmaz.
+        if (normalized !== "diyagram") next.delete("view");
+        else next.delete("view");
       }
 
       if (next.toString() === searchParams.toString()) return;
@@ -133,7 +135,6 @@ export function useMonitorUrlState() {
       const next = new URLSearchParams(searchParams);
       if (next.get("tab") !== "diyagram") next.set("tab", "diyagram");
       if (nextView === "studio") next.set("view", "studio");
-      else if (nextView === "protocol_network") next.set("view", "network");
       else if (nextView === "civic_live") next.set("view", "civic");
       else next.delete("view");
       if (next.toString() === searchParams.toString()) return;

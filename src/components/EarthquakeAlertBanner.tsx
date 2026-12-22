@@ -6,6 +6,7 @@ import { formatRelativeTime } from "@/lib/time-utils";
 import { useMonitorStore } from "@/store/useMonitorStore";
 import { calculateDistanceKm } from "@/lib/geoUtils";
 import { formatMagnitude } from "@/lib/format";
+import { decodeHtmlEntities, inMuglaBBox, MUGLA_BBOX } from "@/lib/muglaRelevance";
 import { useUsgsEarthquakesQuery } from "@/queries/dashboardQueries";
 
 // Muğla merkez koordinatları
@@ -44,11 +45,17 @@ export const EarthquakeAlertBanner = () => {
     return (data?.quakes ?? [])
       .filter((q) => {
         const t = new Date(q.time).getTime();
-        return Number.isFinite(t) && t >= cutoff;
+        if (!Number.isFinite(t) || t < cutoff) return false;
+        // Strict Muğla bounding-box filter: exclude remote earthquakes
+        // (e.g. Chignik Alaska, Lluta Peru, Aktash Russia, Atka Alaska,
+        // Neiafu Tonga, Quebradillas Puerto Rico, Guaymate Dominican Republic)
+        if (!inMuglaBBox(q.lat, q.lng)) return false;
+        return true;
       })
       .map((q) => ({
         ...q,
-        place: q.place || (isEn ? "Unknown" : "Bilinmiyor"),
+        sourceName: "USGS",
+        place: decodeHtmlEntities(q.place || (isEn ? "Unknown" : "Bilinmiyor")),
       }));
   }, [data?.quakes, isEn]);
   const lastFetch = useMemo(
@@ -73,13 +80,17 @@ export const EarthquakeAlertBanner = () => {
 
     // Bildirim Merkezi ile deprem banner'ı aynı USGS kaynağını ve aynı kayıtları kullanır:
     // kritik (M4+) son 24 saatlik depremler bir kez olarak merkezimize yazılır.
+    // Aynı Strict Muğla bounding-box filtresi uygulanır: uzak coğrafyalar (Carahue, Tonga,
+    // New Mexico, Perryville, Adak, Atka, Elfin Cove, Indonesia, Izu Islands vb.)
+    // bildirim merkezi'ne sızıp gelmez.
     const cutoff = Date.now() - QUAKE_WINDOW_MS;
     for (const q of data.quakes) {
+      if (!inMuglaBBox(q.lat, q.lng)) continue;
       const occurredAt = new Date(q.time).getTime();
       if (!Number.isFinite(occurredAt) || occurredAt < cutoff || occurredAt > Date.now()) continue;
       if (q.mag < 4.0) continue;
       useMonitorStore.getState().addCitizenAlert({
-        message: `Deprem: M${q.mag.toFixed(1)} - ${q.place || "Bilinmiyor"}`,
+        message: `Deprem: ${formatMagnitude(q.mag, "tr")} - ${decodeHtmlEntities(q.place || "Bilinmiyor")}`,
         severity: q.mag >= 5 ? "critical" : "warning",
         timestamp: occurredAt,
         sourceUrl: q.url,
@@ -171,6 +182,9 @@ export const EarthquakeAlertBanner = () => {
                 <div className="flex items-center gap-2">
                   <span className="text-[12px] font-mono font-bold tabular-nums-stat">{formatMagnitude(q.mag, lang)}</span>
                   <span className="text-[10px] font-mono opacity-85 truncate">{formattedPlace}</span>
+                  <span className="text-[9px] font-mono px-1 py-0.5 rounded border border-current/30 text-current/80">
+                    {q.sourceName || "USGS"}
+                  </span>
                 </div>
                 <div className="flex gap-2 text-[9px] font-mono opacity-70">
                   <span>

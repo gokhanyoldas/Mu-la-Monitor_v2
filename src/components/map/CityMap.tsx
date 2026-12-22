@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, useCallback } from "react";
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
 import { cn } from "@/lib/utils";
+import { formatNumber } from "@/lib/format";
 import { useTranslation } from "@/hooks/useTranslation";
 import { useMonitorStore } from "@/store/useMonitorStore";
 import { MUGLA_DISTRICTS_GEOJSON, type DistrictsGeoJSON } from "@/data/muglaDistrictsGeoJSON";
@@ -492,7 +493,7 @@ export function CityMap({
             <>
               <div className="text-foreground">
                 {selectedDistrictData.name} ·
-                {selectedDistrictData.population?.toLocaleString("tr-TR") ?? "—"}
+                {formatNumber(selectedDistrictData.population, "tr") ?? "—"}
               </div>
               <div className="flex items-center justify-between">
                 <span className="text-muted-foreground">{t("Koordinat")}</span>

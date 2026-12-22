@@ -1,4 +1,5 @@
 import { supabase } from "@/integrations/supabase/client";
+import { wholeWordMatch } from "@/lib/muglaRelevance";
 
 export interface SocialPost {
   id: string;
@@ -656,10 +657,12 @@ export function computeSocialTrendsFromPosts(
     const tags = text.match(/#[a-zA-Z0-9çğıöşüÇĞİÖŞÜ_]+/g) || [];
     tags.forEach((t) => words.add(t));
 
-    // Metin başlık/içerik taraması — keywords_matched boş olsa bile gerçek konular çıkar
+    // Metin başlık/içerik taraması — keywords_matched boş olsa bile gerçek konular çıkar.
+    // Türkçe-bilinçli tam kelime sınırı kullanılır: "ula" alt dizesi "ulaşım"/"pusula"
+    // içinde false positive üretmez.
     const lowerText = text.toLocaleLowerCase("tr-TR");
     for (const entry of MUGLA_TOPIC_LEXICON) {
-      if (lowerText.includes(entry.needle)) {
+      if (wholeWordMatch(lowerText, entry.needle)) {
         words.add(entry.label);
       }
     }

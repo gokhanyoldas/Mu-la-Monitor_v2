@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { dataQualityTracker } from "@/lib/data-quality";
-import { Clock, CircleAlert as AlertCircle, CircleCheck as CheckCircle2, Zap } from "lucide-react";
+import { Clock, CircleAlert as AlertCircle, CircleCheck as CheckCircle2 } from "lucide-react";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { useTranslation } from "@/hooks/useTranslation";
 import { formatRelativeTime } from "@/lib/time-utils";
@@ -96,7 +96,6 @@ export const DataFreshnessIndicator = ({ category, size = "sm" }: DataFreshnessI
           <div className="flex items-center gap-1">
             {status.hasRealSource ? (
               <>
-                <Zap className="w-3 h-3 text-green-500" />
                 <span className="text-green-600">{t("free_real_source", "Ücretsiz gerçek kaynak")}</span>
               </>
             ) : (
