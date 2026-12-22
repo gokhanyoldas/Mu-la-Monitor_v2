@@ -2,6 +2,7 @@
 // Eski terimleri asla silmez (append-only); her yeni sosyal paylaşım, görsel veya tarama sonucu sözlüğü büyütür.
 
 import { supabase } from "@/integrations/supabase/client";
+import { wholeWordMatch } from "@/lib/muglaRelevance";
 
 export type LexiconLayer =
   | "core"             // (a) Çekirdek Sözlük: 13 ilçe, resmi kurumlar, temel sektörler (asla silinmez)
@@ -354,5 +355,5 @@ async function syncNewlyLearnedTermsToSupabase(terms: LexiconEntry[]): Promise<v
 export function extractLexiconMatches(text: string, entries: LexiconEntry[]): LexiconEntry[] {
   if (!text) return [];
   const normText = normalizeLexiconTerm(text);
-  return entries.filter((entry) => normText.includes(entry.normalized));
+  return entries.filter((entry) => wholeWordMatch(normText, entry.normalized));
 }

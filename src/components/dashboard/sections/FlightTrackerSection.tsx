@@ -52,10 +52,33 @@ const statusColor = (s: string) =>
 
 const flightKey = (flightNo: string) => flightNo.toUpperCase().replace(/\s+/g, "");
 
+// Canlı ADS-B verisi yalnızca konum/alan verilerini içerir (altitude, velocity,
+// distance_km, aircraft_type, status). Plan/Tahmin/Kapı alanları referans
+// DHMİ sefer takviminden gelmelidir; canlı uçuş bu alanları boşaltmamalıdır.
 const mergeFlights = (live: Flight[], reference: Flight[]): Flight[] => {
+  const byRef = new Map<string, Flight>();
+  for (const ref of reference) byRef.set(flightKey(ref.flightNo), ref);
+
   const merged = new Map<string, Flight>();
   for (const ref of reference) merged.set(flightKey(ref.flightNo), ref);
-  for (const liveFlight of live) merged.set(flightKey(liveFlight.flightNo), liveFlight);
+  for (const liveFlight of live) {
+    const key = flightKey(liveFlight.flightNo);
+    const ref = byRef.get(key);
+    if (ref) {
+      // Canlı alanlar referans üzerinden yazılır; eksik plan/tahmin/kapı alanları
+      // referans değerini korur (VF 4136 gibi canlı-only uçuşlarda plan alanlarının silinmesini engeller).
+      merged.set(key, {
+        ...ref,
+        ...liveFlight,
+        scheduled: liveFlight.scheduled ?? ref.scheduled,
+        estimated: liveFlight.estimated ?? ref.estimated,
+        gate: liveFlight.gate ?? ref.gate,
+        destination: liveFlight.destination ?? ref.destination,
+      });
+    } else {
+      merged.set(key, liveFlight);
+    }
+  }
   return Array.from(merged.values()).sort((a, b) => {
     const aLive = a.altitude !== undefined || a.distance_km !== undefined;
     const bLive = b.altitude !== undefined || b.distance_km !== undefined;

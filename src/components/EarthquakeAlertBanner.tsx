@@ -6,6 +6,7 @@ import { formatRelativeTime } from "@/lib/time-utils";
 import { useMonitorStore } from "@/store/useMonitorStore";
 import { calculateDistanceKm } from "@/lib/geoUtils";
 import { formatMagnitude } from "@/lib/format";
+import { decodeHtmlEntities } from "@/lib/muglaRelevance";
 import { useUsgsEarthquakesQuery } from "@/queries/dashboardQueries";
 
 // Muğla merkez koordinatları
@@ -73,7 +74,7 @@ export const EarthquakeAlertBanner = () => {
       .map((q) => ({
         ...q,
         sourceName: "USGS",
-        place: q.place || (isEn ? "Unknown" : "Bilinmiyor"),
+        place: decodeHtmlEntities(q.place || (isEn ? "Unknown" : "Bilinmiyor")),
       }));
   }, [data?.quakes, isEn]);
   const lastFetch = useMemo(
@@ -98,13 +99,17 @@ export const EarthquakeAlertBanner = () => {
 
     // Bildirim Merkezi ile deprem banner'ı aynı USGS kaynağını ve aynı kayıtları kullanır:
     // kritik (M4+) son 24 saatlik depremler bir kez olarak merkezimize yazılır.
+    // Aynı Strict Muğla bounding-box filtresi uygulanır: uzak coğrafyalar (Carahue, Tonga,
+    // New Mexico, Perryville, Adak, Atka, Elfin Cove, Indonesia, Izu Islands vb.)
+    // bildirim merkezi'ne sızıp gelmez.
     const cutoff = Date.now() - QUAKE_WINDOW_MS;
     for (const q of data.quakes) {
+      if (!inMuglaBBox(q.lat, q.lng)) continue;
       const occurredAt = new Date(q.time).getTime();
       if (!Number.isFinite(occurredAt) || occurredAt < cutoff || occurredAt > Date.now()) continue;
       if (q.mag < 4.0) continue;
       useMonitorStore.getState().addCitizenAlert({
-        message: `Deprem: M${q.mag.toFixed(1)} - ${q.place || "Bilinmiyor"}`,
+        message: `Deprem: ${formatMagnitude(q.mag, "tr")} - ${decodeHtmlEntities(q.place || "Bilinmiyor")}`,
         severity: q.mag >= 5 ? "critical" : "warning",
         timestamp: occurredAt,
         sourceUrl: q.url,

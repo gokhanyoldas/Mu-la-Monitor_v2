@@ -29,6 +29,7 @@ import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/hooks/useAuth";
 import { useTranslation } from "@/hooks/useTranslation";
 import { useMonitorStore } from "@/store/useMonitorStore";
+import { decodeHtmlEntities } from "@/lib/muglaRelevance";
 
 export type AnalysisItem = {
   id?: string;
@@ -551,7 +552,7 @@ const SocialIntel = () => {
                             )}
                           </div>
                           <p className="text-[11px] font-mono text-foreground/90 leading-relaxed line-clamp-2">
-                            {item.content}
+                            {decodeHtmlEntities(item.content)}
                           </p>
                         </div>
                         <div className="flex flex-col items-end gap-1 flex-shrink-0">

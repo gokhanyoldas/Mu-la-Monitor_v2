@@ -154,7 +154,7 @@ export const SocialIntelSection = () => {
           <div className="text-[10px] font-mono text-muted-foreground uppercase tracking-wider mb-1.5">
             Haftalık Bahsetme Trendi
           </div>
-          <MiniChart data={mentionTrend} color="hsl(200, 80%, 50%)" height={50} showAxis />
+          <MiniChart data={mentionTrend} color="hsl(200, 80%, 50%)" height={50} />
         </div>
 
         <div className="flex justify-around mb-3">

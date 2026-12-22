@@ -18,6 +18,7 @@ import {
 import { extractLexiconMatches } from "@/services/livingLexiconService";
 import { formatRelativeTime } from "@/lib/time-utils";
 import { formatNumber } from "@/lib/format";
+import { decodeHtmlEntities, wholeWordMatch } from "@/lib/muglaRelevance";
 import {
   useMonitorStore,
   selectProtocolOverride,
@@ -485,7 +486,7 @@ function wholeWordMatch(text: string, word: string): boolean {
                       </span>
                     </div>
                     <p className="text-[11px] font-sans text-foreground/90 leading-relaxed">
-                      {p.content}
+                      {decodeHtmlEntities(p.content)}
                     </p>
                     {p.matchedTerms && p.matchedTerms.length > 0 && (
                       <div className="flex flex-wrap gap-1 mt-1.5">
@@ -524,7 +525,7 @@ function wholeWordMatch(text: string, word: string): boolean {
                           rel="noopener noreferrer"
                           className="block text-[9px] font-mono text-emerald-200/80 hover:underline truncate"
                         >
-                          ↗ {src.title || cleanSourceName(src.uri)}
+                          ↗ {decodeHtmlEntities(src.title || cleanSourceName(src.uri))}
                         </a>
                       ))}
                     </div>

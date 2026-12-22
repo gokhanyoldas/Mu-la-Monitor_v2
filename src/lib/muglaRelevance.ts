@@ -219,6 +219,43 @@ function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
+/**
+ * Türkçe-bilinçli kelime sınırı eşleşmesi. `word` metnin içinde tam kelime olarak
+ * geçiyorsa true döner; `ulaşım` içinde `ula`, `pusula` içinde `ula` gibi alt dize
+ * false positive'larını engeller. Kelime karakteri = [a-zçğıöşü0-9].
+ */
+export function wholeWordMatch(text: string, word: string): boolean {
+  const lower = text.toLocaleLowerCase("tr-TR");
+  const target = word.toLocaleLowerCase("tr-TR");
+  if (!target) return false;
+  const escaped = escapeRegExp(target);
+  const regex = new RegExp(`(^|[^a-zçğıöşü0-9])${escaped}([^a-zçğıöşü0-9]|$)`);
+  return regex.test(lower);
+}
+
+/**
+ * RSS / USGS / haber kaynağı metinlerindeki HTML varlıklarını güvenli çözümler
+ * (&nbsp; → boşluk, &deg; → °, &amp; → &, &#37; → %, vb.). DOM'a bağımlı değil.
+ */
+export function decodeHtmlEntities(input: string): string {
+  return String(input ?? "")
+    .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, "$1")
+    .replace(/&amp;/gi, "&")
+    .replace(/&lt;/gi, "<")
+    .replace(/&gt;/gi, ">")
+    .replace(/&quot;/gi, '"')
+    .replace(/&apos;/gi, "'")
+    .replace(/&#0*39;/g, "'")
+    .replace(/&deg;/gi, "°")
+    .replace(/&nbsp;/gi, " ")
+    .replace(/&#(\d+);/g, (_match, code: string) => {
+      const codePoint = Number(code);
+      return Number.isFinite(codePoint) ? String.fromCodePoint(codePoint) : "";
+    })
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
 /** Muğla relevance raporu: bir öğe kabul edilip edilmediği ve nedeni. */
 export interface MuğlaRelevanceReport {
   relevant: boolean;

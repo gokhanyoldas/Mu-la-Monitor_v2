@@ -42,6 +42,7 @@ import {
   useSecurityIntelligence,
 } from "@/services/topicGroundingService";
 import { useMonitorStore, selectMonitorTabs, selectEarthquakes } from "@/store/useMonitorStore";
+import { formatMagnitude } from "@/lib/format";
 // Sekme başına iki sütunlu içerik, tek merkezde tanımlı (Ulaşım sekmesi Çok Modlu Rota Planlayıcı içerir)
 import { getTwoColumnTabContent } from "./dashboard/tabContent";
 import {
@@ -350,7 +351,6 @@ const Index = () => {
   const ecoIntel = useEconomyIntelligence();
   const secIntel = useSecurityIntelligence();
   const { data: demoData } = useLiveData<any>("demographics", { refetchInterval: 24 * 60 * 60 * 1000 });
-  const { data: liveQuakes } = useLiveData<any>("earthquakes", { refetchInterval: 5 * 60 * 1000 });
   const monitorTabs = useMonitorStore(selectMonitorTabs);
   const storeQuakes = useMonitorStore(selectEarthquakes);
 
@@ -379,23 +379,13 @@ const Index = () => {
   const avgDamVal      = damIntel.avgOccupancy ?? tabDamAvg ?? OFFICIAL_DAM_REFERENCE_AVG;
   const avgDam         = `${avgDamVal}%`;
 
-  const liveQuakeList: Array<{ magnitude?: number; mag?: number }> = Array.isArray(liveQuakes?.earthquakes)
-    ? liveQuakes.earthquakes
-    : Array.isArray(liveQuakes)
-    ? liveQuakes
-    : [];
-  const topLiveMag = Number(liveQuakeList[0]?.magnitude ?? liveQuakeList[0]?.mag);
+  // Tek tekil kaynak: store'daki deprem kayıtları (EarthquakeAlertBanner ve
+  // useSecurityIntelligence ikisi de useMonitorStore.setEarthquakes ile aynı state'e yazar).
   const topStoreMag = Number(storeQuakes.items[0]?.magnitude);
 
   const securityOverviewVal =
-    secIntel.overviewValue && secIntel.overviewValue !== "—"
-      ? secIntel.overviewValue
-      : secIntel.latestQuake
-      ? `M${secIntel.latestQuake.magnitude.toFixed(1)}`
-      : Number.isFinite(topLiveMag) && topLiveMag > 0
-      ? `M${topLiveMag.toFixed(1)}`
-      : Number.isFinite(topStoreMag) && topStoreMag > 0
-      ? `M${topStoreMag.toFixed(1)}`
+    Number.isFinite(topStoreMag) && topStoreMag > 0
+      ? formatMagnitude(topStoreMag, "tr")
       : "Normal";
 
   const aqiColor =

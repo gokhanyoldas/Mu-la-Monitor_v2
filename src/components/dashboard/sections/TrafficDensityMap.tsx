@@ -124,7 +124,14 @@ export const TrafficDensityMap = () => {
         }))
       : fallbackZones;
   const hasTrafficPayload = Boolean(trafficData?.hotspots?.length || trafficData?.zones?.length);
-  const trafficStatus = trafficData?.status === "partial" || trafficData?.partial || trafficData?.stale
+
+  // Yaş bazlı bayatlık: fetched_at/updated_at 24 saatten eskiyse veri bayat sayılır,
+  // hatta stale bayrağı sıfır olsa bile "ÖNBELLEK/BAYAT" olarak gösterilir.
+  const fetchedAtStr = typeof trafficData?.fetched_at === "string" ? trafficData.fetched_at : typeof trafficData?.updated_at === "string" ? trafficData.updated_at : null;
+  const fetchedTime = fetchedAtStr ? new Date(fetchedAtStr).getTime() : Number.NaN;
+  const isAgeStale = Number.isFinite(fetchedTime) && Date.now() - fetchedTime > 24 * 60 * 60 * 1000;
+
+  const trafficStatus = (trafficData?.status === "partial" || trafficData?.partial || trafficData?.stale || isAgeStale)
     ? "partial"
     : trafficData?.cache_hit || trafficData?.isCached
       ? "cached"
