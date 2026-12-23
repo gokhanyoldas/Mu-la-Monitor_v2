@@ -4,6 +4,7 @@ import { getCorsHeaders, handleCorsPreflight } from '../_shared/cors.ts';
 import { authorizeRequest, buildRateLimitResponse, checkRateLimit } from '../_shared/auth.ts';
 import { readLiveCache, writeLiveCache, getServiceClient } from '../_shared/cache.ts';
 import { recordSourceHealth } from '../_shared/source-health.ts';
+import { logCron, logWarn, logError } from '../_shared/log.ts';
 import { mergeTrafficHotspots, type TrafficHotspot } from '../_shared/traffic.ts';
 import { mapWithConcurrency } from '../_shared/fetch.ts';
 
@@ -62,7 +63,7 @@ async function fetchTrafficDensity() {
     ?? (typeof previousData?.fetched_at === 'string' ? previousData.fetched_at : null);
 
   if (!apiKey) {
-    console.error('[traffic] TOMTOM_API_KEY secret tanimli degil');
+    logError("reference-data", new Error("TOMTOM_API_KEY secret tanimli degil"), { phase: "traffic" });
     // Heartbeat: TomTom anahtarı eksik → iştirim başarısız.
     await recordSourceHealth(getServiceClient(), { name: "traffic_density", ok: false, error: "TOMTOM_API_KEY secret eksik" });
     const merged = mergeTrafficHotspots(TRAFFIC_POINTS, [], previousHotspots, previousFetchedAt ?? '');
@@ -86,6 +87,7 @@ async function fetchTrafficDensity() {
   const todo = TRAFFIC_POINTS;
 
   // Bounded concurrency (max 3) instead of an unbounded 13-request burst.
+  const trafficErrors: { name: string; message: string }[] = [];
   const results = await mapWithConcurrency(
     todo,
     3,
@@ -100,11 +102,18 @@ async function fetchTrafficDensity() {
           anomaly: r.density >= 50,
         };
       } catch (e) {
-        console.error(`[traffic] TomTom hata ${p.name}:`, e);
+        trafficErrors.push({ name: p.name, message: e instanceof Error ? e.message : String(e) });
         return null;
       }
     },
   );
+  if (trafficErrors.length > 0) {
+    // Tek satırlık özet: 13 ilçe için ayrı ayrı satır yerine tek hata özeti.
+    logWarn("reference-data", "tomtom_district_errors", {
+      count: trafficErrors.length,
+      districts: trafficErrors.slice(0, 5).map((e) => e.name).join(","),
+    });
+  }
 
   const fetchedAt = new Date().toISOString();
   const freshHotspots = results
@@ -398,7 +407,9 @@ async function fetchCulture() {
       }
     }
   } catch (err) {
-    console.error('Error fetching live culture events:', err);
+    logWarn("reference-data", "culture_events_rss", {
+      message: err instanceof Error ? err.message : String(err),
+    });
   }
 
   // 2025 güncel etkinlik takvimi (Kültür ve Turizm Bakanlığı + belediye duyuruları)
@@ -494,6 +505,7 @@ Deno.serve(async (req: Request) => {
     if (cached?.fresh) {
       // Heartbeat: tetikleme başarılı (taze önbellek servis ediliyor).
       await recordSourceHealth(getServiceClient(), { name: type, ok: true });
+      logCron("reference-data", "ok", { type, cache_hit: true, written: 0, skipped: 1 });
       return new Response(
         JSON.stringify({ data: { ...cached.data, cache_hit: true, fetched_at: cached.fetched_at } }),
         { headers: { ...cors, 'Content-Type': 'application/json' } },
@@ -515,10 +527,15 @@ Deno.serve(async (req: Request) => {
         // Heartbeat (collector): handler başarıyla tamamlandı.
         await recordSourceHealth(getServiceClient(), { name: type, ok: true });
       }
-      if (!preserveCache) {
-        writeLiveCache(type, data, ttl, (data as { source?: string })?.source)
-          .catch((e) => console.error('[reference-data] cache write:', e));
-      }
+      const cacheWrite = preserveCache
+        ? { written: false, skipped: true, hash: "", reason: "unchanged" as const }
+        : await writeLiveCache(type, data, ttl, (data as { source?: string })?.source);
+      logCron("reference-data", cacheWrite.reason === "error" || preserveCache ? "partial" : "ok", {
+        type,
+        written: cacheWrite.written ? 1 : 0,
+        skipped: cacheWrite.skipped ? 1 : 0,
+        stale: preserveCache,
+      });
       const { preserve_cache: _preserveCache, ...responseData } = data as Record<string, unknown>;
       return new Response(JSON.stringify({ data: responseData }), {
         headers: { ...cors, 'Content-Type': 'application/json' },
@@ -536,7 +553,7 @@ Deno.serve(async (req: Request) => {
       throw fetchErr;
     }
   } catch (err) {
-    console.error('[reference-data] error:', err);
+    logError("reference-data", err, { phase: "handler" });
     return new Response(
       JSON.stringify({ error: err instanceof Error ? err.message : String(err) }),
       { status: 500, headers: { ...cors, 'Content-Type': 'application/json' } }

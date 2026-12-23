@@ -5,6 +5,7 @@
 import { handleCorsPreflight } from "../_shared/cors.ts";
 import { authorizeRequest } from "../_shared/auth.ts";
 import { getServiceClient } from "../_shared/cache.ts";
+import { logCron } from "../_shared/log.ts";
 
 const SPIKE_THRESHOLD = 3.0; // +300%
 const MIN_BASELINE = 2;      // çok düşük tabanlarda gürültüyü önle
@@ -95,6 +96,10 @@ Deno.serve(async (req) => {
     });
   }
 
+  // Sadece gerçek anomaly/snapshot üretildiğinde özet loglanır (sessiz cron).
+  if (spikes.length > 0) {
+    logCron("spike-scan", "ok", { spikes: spikes.length });
+  }
   return new Response(JSON.stringify({ ok: true, spikes: spikes.length, details: spikes }),
     { headers: { "Content-Type": "application/json" } });
 });

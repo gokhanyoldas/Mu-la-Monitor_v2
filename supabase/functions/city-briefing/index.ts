@@ -8,6 +8,8 @@ import {
   buildRateLimitResponse,
 } from "../_shared/auth.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { saveRowIfChanged } from "../_shared/cache.ts";
+import { logCron, logWarn, logError } from "../_shared/log.ts";
 
 const GEMINI_URL =
   "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent";
@@ -305,21 +307,33 @@ Deno.serve(async (req) => {
         briefing = parsed ?? buildFallback(ctx);
         if (!parsed) source = "template";
       } catch (err) {
-        console.warn("[city-briefing] fallback:", err);
+        logWarn("city-briefing", "gemini_fallback", {
+          message: err instanceof Error ? err.message : String(err),
+        });
         briefing = buildFallback(ctx);
         source = "template";
       }
     }
 
-    await sb.from("ai_summaries").upsert(
-      {
+    const saved = await saveRowIfChanged({
+      table: "ai_summaries",
+      match: { type, date: today },
+      row: {
         type,
         summary: JSON.stringify(briefing),
         generated_at: new Date().toISOString(),
         date: today,
       },
-      { onConflict: "type,date" }
-    );
+      hashInput: (row: any) => ({ type: row.type, summary: row.summary, date: row.date }),
+    });
+    if (saved.reason === "error") {
+      logError("city-briefing", new Error(saved.error ?? "ai_summaries write failed"), { type });
+    }
+    logCron("city-briefing", saved.reason === "error" ? "partial" : "ok", {
+      written: saved.written ? 1 : 0,
+      skipped: saved.skipped ? 1 : 0,
+      source,
+    });
 
     return new Response(
       JSON.stringify({ ok: true, source, briefing, context: { total: ctx.total } }),

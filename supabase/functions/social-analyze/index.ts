@@ -6,6 +6,7 @@
 import { getCorsHeaders, handleCorsPreflight } from "../_shared/cors.ts";
 import { authorizeRequest, buildRateLimitResponse, checkRateLimit } from "../_shared/auth.ts";
 import { analyzeText } from "../_shared/nlp.ts";
+import { logError } from "../_shared/log.ts";
 
 interface SentimentResult {
   text: string;
@@ -60,7 +61,7 @@ async function analyzeWithHuggingFace(texts: string[]): Promise<SentimentResult[
     
     return results;
   } catch (e) {
-    console.error("HuggingFace error:", e);
+    logError("social-analyze", e, { phase: "huggingface" });
     return null;
   }
 }

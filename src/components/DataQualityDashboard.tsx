@@ -115,7 +115,7 @@ export const DataQualityDashboard = ({ embedded = false }: DataQualityDashboardP
 
     window.addEventListener("open-data-quality-agent", handleOpenEvent);
 
-    const interval = setInterval(updateQualityMetrics, 15000);
+    const interval = setInterval(updateQualityMetrics, 5 * 60 * 1000);
     return () => {
       unsubAgent();
       window.removeEventListener("open-data-quality-agent", handleOpenEvent);

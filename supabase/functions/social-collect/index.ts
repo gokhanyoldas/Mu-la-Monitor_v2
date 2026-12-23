@@ -8,7 +8,9 @@ import { authorizeRequest, buildRateLimitResponse, checkRateLimit } from "../_sh
 import { canonicalizeUrl, dedupeByCanonical } from "../_shared/url.ts";
 import { analyzeText } from "../_shared/nlp.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { saveRowIfChanged } from "../_shared/cache.ts";
 import { recordSourceHealth } from "../_shared/source-health.ts";
+import { logCron, logError } from "../_shared/log.ts";
 
 interface CollectedPost {
   platform: string;
@@ -45,7 +47,7 @@ async function fetchBluesky(keywords: string[]): Promise<CollectedPost[]> {
         const matched = keywords.filter((k) => text.toLocaleLowerCase("tr-TR").includes(k.toLocaleLowerCase("tr-TR")));
         posts.push({ platform: "bluesky", source_type: "bluesky", source_instance: "api.bsky.app", content: text.slice(0, 2000), author: post?.author?.handle || "unknown", url: post?.uri ? `https://bsky.app/profile/${post.author?.handle}/post/${post.uri.split("/").pop()}` : "", published_at: record.createdAt || post?.indexedAt || new Date().toISOString(), keywords_matched: matched.length ? matched : [keyword] });
       }
-    } catch (e) { console.error("Bluesky fetch error:", e); }
+    } catch (e) { logError("social-collect", e, { source: "bluesky", phase: "fetch" }); }
   }
   return posts;
 }
@@ -67,7 +69,7 @@ async function fetchMastodon(keywords: string[]): Promise<CollectedPost[]> {
         const matched = keywords.filter((k) => content.toLocaleLowerCase("tr-TR").includes(k.toLocaleLowerCase("tr-TR")));
         posts.push({ platform: "mastodon", source_type: "mastodon", source_instance: instance, content: content.slice(0, 2000), author: post?.account?.acct || "unknown", url: post?.url || "", published_at: post?.created_at || new Date().toISOString(), keywords_matched: matched.length ? matched : [keyword] });
       }
-    } catch (e) { console.error("Mastodon fetch error:", e); }
+    } catch (e) { logError("social-collect", e, { source: "mastodon", phase: "fetch" }); }
   }
   return posts;
 }
@@ -110,7 +112,7 @@ async function fetchGoogleNews(keywords: string[]): Promise<CollectedPost[]> {
         }
       }
     } catch (e) {
-      console.error("Google News fetch error:", e);
+      logError("social-collect", e, { source: "google-news", phase: "fetch" });
     }
   }
   return posts;
@@ -151,7 +153,7 @@ async function fetchReddit(keywords: string[]): Promise<CollectedPost[]> {
         }
       }
     } catch (e) {
-      console.error("Reddit fetch error:", e);
+      logError("social-collect", e, { source: "reddit", phase: "fetch" });
     }
   }
   return posts;
@@ -196,7 +198,7 @@ async function fetchEksiSozluk(keywords: string[]): Promise<CollectedPost[]> {
         }
       }
     } catch (e) {
-      console.error("Ekşi Sözlük fetch error:", e);
+      logError("social-collect", e, { source: "eksisozluk", phase: "fetch" });
     }
   }
   return posts;
@@ -253,11 +255,11 @@ async function fetchLocalNewsSources(supabase: any, keywords: string[]): Promise
           });
         }
       } catch (e) {
-        console.error(`RSS fetch error for ${src.name}:`, e);
+        logError("social-collect", e, { source: src.name, phase: "rss" });
       }
     }
   } catch (e) {
-    console.error("fetchLocalNewsSources error:", e);
+    logError("social-collect", e, { source: "local-rss", phase: "fetch" });
   }
 
   return posts;
@@ -392,7 +394,7 @@ async function processEmailAlerts(supabase: any, keywords: string[]): Promise<Co
       await supabase.from("email_alerts").update({ processed: true }).eq("id", alert.id);
     }
   } catch (e) {
-    console.error("processEmailAlerts error:", e);
+    logError("social-collect", e, { source: "email-alerts", phase: "process" });
   }
   return posts;
 }
@@ -400,7 +402,9 @@ async function processEmailAlerts(supabase: any, keywords: string[]): Promise<Co
 async function persistToDB(posts: CollectedPost[], keywords: string[]) {
   const supabaseUrl = Deno.env.get("SUPABASE_URL");
   const supabaseKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
-  if (!supabaseUrl || !supabaseKey) return;
+  if (!supabaseUrl || !supabaseKey) {
+    return { postsPrepared: 0, trendsWritten: 0, trendsSkipped: 0, runLogged: false };
+  }
 
   const supabase = createClient(supabaseUrl, supabaseKey);
 
@@ -441,7 +445,7 @@ async function persistToDB(posts: CollectedPost[], keywords: string[]) {
     const { error } = await supabase
       .from("social_posts")
       .upsert(postsToInsert, { onConflict: "content_hash", ignoreDuplicates: true });
-    if (error) console.error("Posts insert error:", error.message);
+    if (error) logError("social-collect", error, { phase: "posts-insert", count: postsToInsert.length });
   }
 
   // 2. Update source reliability
@@ -502,24 +506,56 @@ async function persistToDB(posts: CollectedPost[], keywords: string[]) {
     regionGroups.get(region)!.total++;
   }
 
-  // Insert overall trend (sentiment will be updated after analysis)
-  await supabase.from("social_trends").insert({
+  // Insert overall trend (sentiment will be updated after analysis).
+  // Yazmayı atlamak için SHA-256 içerik kontrolü: aynı saatte yeni gönderi
+  // yoksa mention_count/top_keywords değiştiği için yazılır, değilse atlanır.
+  const trendRow = {
     period_start: periodStart.toISOString(),
     period_end: periodEnd.toISOString(),
     period_type: "hourly",
     mention_count: posts.length,
     top_keywords: keywords.slice(0, 5),
-    created_at: now.toISOString(),
+  };
+  const trend = await saveRowIfChanged({
+    table: "social_trends",
+    match: { period_start: trendRow.period_start, period_type: "hourly" },
+    row: trendRow,
+    fields: {
+      period_start: trendRow.period_start,
+      period_end: trendRow.period_end,
+      period_type: trendRow.period_type,
+      mention_count: trendRow.mention_count,
+      top_keywords: trendRow.top_keywords,
+    },
+    orderBy: "created_at",
+    hashInput: (row: any) => ({
+      period_start: row.period_start,
+      period_end: row.period_end,
+      period_type: row.period_type,
+      mention_count: row.mention_count,
+      top_keywords: row.top_keywords,
+    }),
   });
+  if (trend.reason === "error") {
+    logError("social-collect", new Error(trend.error ?? "social_trends write failed"), { phase: "trend" });
+  }
 
   // 4. Log collection run
-  await supabase.from("social_collection_runs").insert({
+  const { error: runError } = await supabase.from("social_collection_runs").insert({
     platforms_queried: [...new Set(posts.map(p => p.platform))],
     keywords_used: keywords,
     posts_collected: posts.length,
     status: "completed",
     completed_at: now.toISOString(),
   });
+  if (runError) logError("social-collect", runError, { phase: "collection-run" });
+
+  return {
+    postsPrepared: postsToInsert.length,
+    trendsWritten: trend.written ? 1 : 0,
+    trendsSkipped: trend.skipped ? 1 : 0,
+    runLogged: !runError,
+  };
 }
 
 // ─── Main Handler ───
@@ -582,8 +618,21 @@ Deno.serve(async (req: Request) => {
     // Heartbeat (collector): social-collect çalıştı (toplama + persist tetiklendi).
     await recordSourceHealth(supabase, { name: "social-collect", ok: true });
 
-    // Persist to DB (fire-and-forget, don't block response)
-    persistToDB(results, keywords).catch(e => console.error("Persist error:", e));
+    // Persist to DB before responding so the run summary and writes are
+    // guaranteed to complete (and be logged) within this invocation.
+    const persist = await persistToDB(results, keywords).catch((e) => {
+      logError("social-collect", e, { phase: "persist" });
+      return null;
+    });
+
+    logCron("social-collect", persist ? "ok" : "partial", {
+      collected: results.length,
+      posts_prepared: persist?.postsPrepared ?? 0,
+      trends_written: persist?.trendsWritten ?? 0,
+      trends_skipped: persist?.trendsSkipped ?? 0,
+      run_logged: persist?.runLogged ? 1 : 0,
+      source_errors: errors.length,
+    });
 
     return new Response(
       JSON.stringify({
@@ -599,6 +648,7 @@ Deno.serve(async (req: Request) => {
       { headers: { ...cors, "Content-Type": "application/json" } }
     );
   } catch (error) {
+    logError("social-collect", error, { phase: "handler" });
     // Heartbeat (collector): social-collect hatası kaydedildi.
     try {
       const url = Deno.env.get("SUPABASE_URL");
