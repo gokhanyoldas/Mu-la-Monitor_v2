@@ -8,6 +8,8 @@ import {
   buildRateLimitResponse,
 } from "../_shared/auth.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { saveRowIfChanged } from "../_shared/cache.ts";
+import { logCron, logWarn, logError } from "../_shared/log.ts";
 
 const GEMINI_URL =
   "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent";
@@ -243,7 +245,9 @@ Deno.serve(async (req) => {
         report = gemData?.candidates?.[0]?.content?.parts?.[0]?.text ?? "";
         if (!report) throw new Error("Boş Gemini yanıtı");
       } catch (err) {
-        console.warn("[executive-report] Gemini fallback:", err);
+        logWarn("executive-report", "gemini_fallback", {
+          message: err instanceof Error ? err.message : String(err),
+        });
         report = buildFallbackReport(ctx, periodLabel);
         source = "template";
       }
@@ -251,10 +255,21 @@ Deno.serve(async (req) => {
 
     const today = new Date().toISOString().split("T")[0];
     const type = period === "weekly" ? "executive_weekly" : "executive";
-    await sb.from("ai_summaries").upsert(
-      { type, summary: report, generated_at: new Date().toISOString(), date: today },
-      { onConflict: "type,date" }
-    );
+    const saved = await saveRowIfChanged({
+      table: "ai_summaries",
+      match: { type, date: today },
+      row: { type, summary: report, generated_at: new Date().toISOString(), date: today },
+      hashInput: (row: any) => ({ type: row.type, summary: row.summary, date: row.date }),
+    });
+    if (saved.reason === "error") {
+      logError("executive-report", new Error(saved.error ?? "ai_summaries write failed"), { type });
+    }
+    logCron("executive-report", saved.reason === "error" ? "partial" : "ok", {
+      type,
+      written: saved.written ? 1 : 0,
+      skipped: saved.skipped ? 1 : 0,
+      source,
+    });
 
     return new Response(
       JSON.stringify({

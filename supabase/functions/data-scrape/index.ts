@@ -4,6 +4,7 @@ import { getCorsHeaders, handleCorsPreflight } from '../_shared/cors.ts';
 import { authorizeRequest, checkRateLimit, buildRateLimitResponse } from '../_shared/auth.ts';
 import { getServiceClient, readLiveCache, writeLiveCache, writeCacheError } from '../_shared/cache.ts';
 import { recordSourceHealth } from '../_shared/source-health.ts';
+import { logCron, logError } from '../_shared/log.ts';
 
 const MUGLA_LAT = 37.2153;
 const MUGLA_LON = 28.3636;
@@ -830,6 +831,7 @@ Deno.serve(async (req: Request) => {
     if (cached?.fresh) {
       // Heartbeat: tetikleme başarılı (taze önbellek servis ediliyor).
       await recordSourceHealth(getServiceClient(), { name: type, ok: true });
+      logCron("data-scrape", "ok", { type, cache_hit: true, written: 0, skipped: 1 });
       return new Response(
         JSON.stringify({ data: { ...cached.data, cache_hit: true, fetched_at: cached.fetched_at } }),
         { headers: { ...cors, 'Content-Type': 'application/json' } },
@@ -843,11 +845,16 @@ Deno.serve(async (req: Request) => {
       const data = await handler();
       const latencyMs = Date.now() - startedAt;
       await recordSourceHealth(getServiceClient(), { name: type, ok: true, latencyMs });
-      writeLiveCache(type, data, ttl, (data as any)?.source)
-        .catch((e) => console.error('[data-scrape] cache write:', e));
+      const cacheWrite = await writeLiveCache(type, data, ttl, (data as any)?.source);
+      logCron("data-scrape", cacheWrite.reason === "error" ? "partial" : "ok", {
+        type,
+        written: cacheWrite.written ? 1 : 0,
+        skipped: cacheWrite.skipped ? 1 : 0,
+        latency_ms: latencyMs,
+      });
       if (type === 'earthquakes') {
         detectSignificantQuakes(data)
-          .catch((e) => console.error('[data-scrape] quake detect:', e));
+          .catch((e) => logError('data-scrape', e, { type, phase: 'quake-detect' }));
       }
       return new Response(JSON.stringify({ data }), {
         headers: { ...cors, 'Content-Type': 'application/json' },
@@ -860,6 +867,7 @@ Deno.serve(async (req: Request) => {
       await recordSourceHealth(getServiceClient(), { name: type, ok: false, error: errMsg, latencyMs });
       if (cached) {
         writeCacheError(type, errMsg).catch(() => {});
+        logError('data-scrape', fetchErr, { type, stale_fallback: true, latency_ms: latencyMs });
         return new Response(
           JSON.stringify({ data: { ...cached.data, stale: true, fetched_at: cached.fetched_at } }),
           { headers: { ...cors, 'Content-Type': 'application/json' } },
@@ -868,7 +876,7 @@ Deno.serve(async (req: Request) => {
       throw fetchErr;
     }
   } catch (err) {
-    console.error('[data-scrape] error:', err);
+    logError('data-scrape', err, { phase: 'handler' });
     return new Response(
       JSON.stringify({ error: err instanceof Error ? err.message : String(err) }),
       { status: 500, headers: { ...cors, 'Content-Type': 'application/json' } }

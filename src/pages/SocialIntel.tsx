@@ -324,7 +324,7 @@ const SocialIntel = () => {
   // Auto-refresh
   useEffect(() => {
     if (!autoRefresh) return;
-    const interval = setInterval(collectData, 5 * 60 * 1000);
+    const interval = setInterval(collectData, 15 * 60 * 1000);
     return () => clearInterval(interval);
   }, [autoRefresh, collectData]);
 

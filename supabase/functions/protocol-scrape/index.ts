@@ -10,6 +10,8 @@ import {
   validateProtocolSnapshot,
   type ProtocolRecord,
 } from "./protocol-parser.ts";
+import { saveRowIfChanged } from "../_shared/cache.ts";
+import { logCron, logError } from "../_shared/log.ts";
 
 const SOURCE_URL = "https://www.mugla.gov.tr/il-protokol-listesi";
 
@@ -72,6 +74,7 @@ Deno.serve(async (req: Request) => {
     const sbKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
     let changesSummary: { added: number; removed: number; updated: number } | null = null;
     let stored = false;
+    let statusWritten = 0;
     if (sbUrl && sbKey) {
       const { createClient } = await import("https://esm.sh/@supabase/supabase-js@2");
       const sb = createClient(sbUrl, sbKey);
@@ -253,14 +256,28 @@ Deno.serve(async (req: Request) => {
         }
       }
       changesSummary = { added, removed, updated };
-      const { error: statusError } = await sb.from("protocol_scrape_status").upsert({
-        id: true,
-        scraped_at: scrapedAt,
-        member_count: protocol.length,
-        complete: true,
-        source: SOURCE_URL,
-      }, { onConflict: "id" });
-      if (statusError) throw new Error(`Could not record successful protocol scrape: ${statusError.message}`);
+      const status = await saveRowIfChanged({
+        table: "protocol_scrape_status",
+        match: { id: true },
+        row: {
+          id: true,
+          scraped_at: scrapedAt,
+          member_count: protocol.length,
+          complete: true,
+          source: SOURCE_URL,
+        },
+        // scraped_at metadata'dur; içeriğin (üyü sayısı/complete/source) aynı
+        // ise günlük cron güncellemesini atla.
+        hashInput: (row: any) => ({
+          member_count: row.member_count,
+          complete: row.complete,
+          source: row.source,
+        }),
+      });
+      if (status.reason === "error") {
+        throw new Error(`Could not record successful protocol scrape: ${status.error}`);
+      }
+      statusWritten = status.written ? 1 : 0;
       stored = true;
     }
 
@@ -278,8 +295,17 @@ Deno.serve(async (req: Request) => {
       }),
       { headers: { ...cors, "Content-Type": "application/json" } }
     );
+
+    logCron("protocol-scrape", stored ? "ok" : "partial", {
+      members: protocol.length,
+      added: changesSummary?.added ?? 0,
+      removed: changesSummary?.removed ?? 0,
+      updated: changesSummary?.updated ?? 0,
+      stored: stored ? 1 : 0,
+      status_written: statusWritten,
+    });
   } catch (error) {
-    console.error("Protocol scrape error:", error);
+    logError("protocol-scrape", error, { phase: "handler" });
     return new Response(
       JSON.stringify({ success: false, error: error instanceof Error ? error.message : String(error), protocol: [] }),
       { status: 500, headers: { ...cors, "Content-Type": "application/json" } }

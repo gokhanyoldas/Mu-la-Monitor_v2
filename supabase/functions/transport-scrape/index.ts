@@ -5,6 +5,7 @@ import { authorizeRequest, buildRateLimitResponse, checkRateLimit } from "../_sh
 import { readLiveCache, writeLiveCache, getServiceClient } from "../_shared/cache.ts";
 import { recordSourceHealth } from "../_shared/source-health.ts";
 import { mapWithConcurrency } from "../_shared/fetch.ts";
+import { logCron, logWarn, logError } from "../_shared/log.ts";
 import { normalizeAirportCodes, scrapeAdsbAirports } from "./airports.ts";
 
 const BUS_CACHE_TYPE = "bus_schedule";
@@ -29,7 +30,7 @@ async function scrapeFlight(apiKey: string, airportCode: string): Promise<any> {
     });
 
     if (!res.ok) {
-      console.error(`Firecrawl scrape error for ${airportCode}:`, res.status);
+      logWarn("transport-scrape", "firecrawl_scrape_error", { airport: airportCode, status: res.status });
       return null;
     }
 
@@ -37,7 +38,10 @@ async function scrapeFlight(apiKey: string, airportCode: string): Promise<any> {
     const json = data?.data?.json || data?.json;
     return json;
   } catch (e) {
-    console.error(`Flight scrape error ${airportCode}:`, e);
+    logWarn("transport-scrape", "flight_scrape_error", {
+      airport: airportCode,
+      message: e instanceof Error ? e.message : String(e),
+    });
     return null;
   }
 }
@@ -212,6 +216,7 @@ serve(async (req) => {
         };
       });
 
+      logCron("transport-scrape", "ok", { type: "flights", airports: airportData.length, written: 0, skipped: 0 });
       return new Response(JSON.stringify({ airports: airportData, scraped_at: new Date().toISOString() }), {
         headers: { ...cors, "Content-Type": "application/json" },
       });
@@ -224,6 +229,7 @@ serve(async (req) => {
       if (cached?.fresh) {
         // Heartbeat: taze cache servis ediliyor (cron 30 dk'ta yeniden tarar).
         await recordSourceHealth(getServiceClient(), { name: BUS_CACHE_TYPE, ok: true });
+        logCron("transport-scrape", "ok", { type: "bus", cache_hit: true, written: 0, skipped: 1 });
         return new Response(JSON.stringify({
           routes: cached.data.routes,
           source: "Kalıcı cache (MUTTAŞ + obilet.com)",
@@ -297,9 +303,15 @@ serve(async (req) => {
       // Kalıcı cache'e yaz — cron bu veriyi arka planda güncel tutar,
       // frontend her açılışta obilet'e istek atmaz ve sunucu yeniden başlasa
       // bile en son canlı veri mock'a düşmeden gösterilir.
-      await writeLiveCache(BUS_CACHE_TYPE, { routes, scraped_at: new Date().toISOString() }, BUS_CACHE_TTL, "MUTTAŞ + obilet.com");
+      const cacheWrite = await writeLiveCache(BUS_CACHE_TYPE, { routes, scraped_at: new Date().toISOString() }, BUS_CACHE_TTL, "MUTTAŞ + obilet.com");
       // Heartbeat (collector): bus scrape başarılı.
       await recordSourceHealth(getServiceClient(), { name: BUS_CACHE_TYPE, ok: true });
+      logCron("transport-scrape", cacheWrite.reason === "error" ? "partial" : "ok", {
+        type: "bus",
+        routes: routes.length,
+        written: cacheWrite.written ? 1 : 0,
+        skipped: cacheWrite.skipped ? 1 : 0,
+      });
 
       return new Response(JSON.stringify({
         routes,
@@ -316,7 +328,7 @@ serve(async (req) => {
       headers: { ...cors, "Content-Type": "application/json" },
     });
   } catch (e) {
-    console.error("transport-scrape error:", e);
+    logError("transport-scrape", e, { phase: "handler" });
     return new Response(JSON.stringify({ error: e instanceof Error ? e.message : "Unknown error" }), {
       status: 500,
       headers: { ...cors, "Content-Type": "application/json" },

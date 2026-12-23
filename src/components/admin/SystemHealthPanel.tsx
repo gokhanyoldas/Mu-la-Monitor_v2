@@ -181,7 +181,7 @@ export function SystemHealthPanel() {
   useEffect(() => {
     runHealthChecks();
     if (autoRefresh) {
-      const interval = setInterval(runHealthChecks, 60 * 1000);
+      const interval = setInterval(runHealthChecks, 5 * 60 * 1000);
       return () => clearInterval(interval);
     }
   }, [autoRefresh, runHealthChecks]);
