@@ -58,7 +58,8 @@ export const WeatherClimatePanel = () => {
         badge={isLiveWeather ? "CANLI" : "REFERANS VERİ"}
         badgeVariant={isLiveWeather ? "live" : "info"}
       >
-        <div className="absolute top-2 right-12 opacity-75">
+        {/* Freshness indicator: normal akış içinde, panel başlık rozetiyle örtüşmez. */}
+        <div className="flex justify-end mb-1 opacity-75">
           <DataFreshnessIndicator category="weather" size="sm" />
         </div>
         <div className="flex items-center justify-end mb-2">

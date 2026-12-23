@@ -23,6 +23,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { relativeTime } from "@/lib/time-utils";
+import { decodeHtmlEntities } from "@/lib/muglaRelevance";
 import { useAuth } from "@/hooks/useAuth";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
@@ -414,7 +415,7 @@ function GeoMonitor() {
                   </span>
                 </div>
                 <p className="text-[10px] font-mono text-slate-300 line-clamp-2 leading-relaxed mb-1">
-                  {p.content}
+                  {decodeHtmlEntities(p.content)}
                 </p>
                 {p.url && p.url !== "#" && (
                   <a href={p.url} target="_blank" rel="noopener noreferrer"
@@ -705,7 +706,7 @@ function ImageIntel() {
 
                 {/* Content */}
                 <p className="text-[10px] font-mono text-slate-200 line-clamp-3 leading-relaxed mb-1.5">
-                  {p.content}
+                  {decodeHtmlEntities(p.content)}
                 </p>
 
                 {/* Extracted images */}

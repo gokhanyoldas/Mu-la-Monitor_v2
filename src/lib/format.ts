@@ -11,8 +11,18 @@ function toFiniteNumber(value: number | string | null | undefined): number | nul
   if (typeof value !== "string") return null;
   const trimmed = value.trim();
   if (!trimmed) return null;
-  // "1.074.605", "10,8", "4,2 Mn", "—" gibi girdileri güvenle ayrıştırır.
-  const cleaned = trimmed.replace(/\s/g, "").replace(/[^\d.,-]/g, "");
+  // "1.074.605", "10,8", "4,2 Mn", "3.74M", "—" gibi girdileri güvenle ayrıştırır.
+  // "M" / "k" sonekli compact dizelerde (örn. "3.74M" = 3.740.000) sonek
+  // silinmeden önce çarpan olarak yakalanır, aksi halde 3.74 gibi yanlış bir
+  // değer elde edilir ve biçimlendirme "4" şeklinde bozulur.
+  let multiplier = 1;
+  let core = trimmed;
+  const suffixMatch = trimmed.match(/^([\d.,]+)\s*([MkK])$/);
+  if (suffixMatch) {
+    core = suffixMatch[1];
+    multiplier = suffixMatch[2].toUpperCase() === "M" ? 1_000_000 : 1_000;
+  }
+  const cleaned = core.replace(/\s/g, "").replace(/[^\d.,-]/g, "");
   if (!cleaned) return null;
   const lastComma = cleaned.lastIndexOf(",");
   const lastDot = cleaned.lastIndexOf(".");
@@ -34,7 +44,7 @@ function toFiniteNumber(value: number | string | null | undefined): number | nul
   }
   // Tek ayırıcı (virgül veya nokta) ondalık değerdir.
   const num = Number(normalized);
-  return Number.isFinite(num) ? num : null;
+  return Number.isFinite(num) ? num * multiplier : null;
 }
 
 export function formatNumber(

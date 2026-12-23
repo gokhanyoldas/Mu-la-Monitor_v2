@@ -135,10 +135,10 @@ export function filterSocialAnalyses(
       if (!searchable.includes(keyword)) return false;
     }
     if (protocolFilter && !mentionsMember(item.content, protocolFilter)) return false;
-    // USGS deprem kayıtları: Muğla bounding-box dışındaki coğrafyalara (Chile, Tonga,
-    // Alaska, İndonezya, Japonya vb.) ait kayıtlar Muğla feed'inden çıkarıldır.
-    // Koordinatsız USGS kaydı daMuğla konumu doğrulanamadığı nedeniyle dışlanır.
-    if (item.platform === "USGS" && !inMuglaBBox(item.lat, item.lon)) return false;
+    // Coğrafi filtre: Muğla bounding-box dışındaki herhangi bir etiketli kayıt
+    // (USGS depremleri dahil, platform bağımsız) Muğla akışından çıkarıldır.
+    // Koordinatsız kayıtlar burada filtrelemeğe girmez (diğer kurallar yürürür).
+    if (item.lat != null && item.lon != null && !inMuglaBBox(item.lat, item.lon)) return false;
     return true;
   });
 }

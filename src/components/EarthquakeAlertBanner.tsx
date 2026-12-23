@@ -90,7 +90,7 @@ export const EarthquakeAlertBanner = () => {
       if (!Number.isFinite(occurredAt) || occurredAt < cutoff || occurredAt > Date.now()) continue;
       if (q.mag < 4.0) continue;
       useMonitorStore.getState().addCitizenAlert({
-        message: `Deprem: ${formatMagnitude(q.mag, "tr")} - ${decodeHtmlEntities(q.place || "Bilinmiyor")}`,
+        message: `Deprem: ${formatMagnitude(q.mag, lang)} - ${decodeHtmlEntities(q.place || "Bilinmiyor")}`,
         severity: q.mag >= 5 ? "critical" : "warning",
         timestamp: occurredAt,
         sourceUrl: q.url,
@@ -98,7 +98,7 @@ export const EarthquakeAlertBanner = () => {
         refId: `quake:${q.id}`,
       });
     }
-  }, [data, isEn]);
+  }, [data, lang, isEn]);
 
   const visible = quakes.filter((q) => !dismissed.has(q.id));
   if (visible.length === 0) return null;
