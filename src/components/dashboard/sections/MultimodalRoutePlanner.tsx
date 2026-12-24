@@ -11,8 +11,6 @@
 //   beklemelerinde Overpass API (5 km) "Gece Konaklama Alternatifleri".
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import L from "leaflet";
-import "leaflet/dist/leaflet.css";
 import { DashboardPanel } from "../DashboardPanel";
 import {
   Route,
@@ -54,9 +52,11 @@ import {
 } from "@/utils/muglaTransitGraph";
 import { calculateDistanceKm } from "@/lib/geoUtils";
 import { istanbulNow } from "@/lib/istanbulTime";
-import { useLeafletHeatmap, useMuglaHeatmapPoints } from "@/hooks/useLeafletHeatmap";
-import { loadMuglaDistrictsTopo } from "@/lib/muglaDistrictsTopo";
+import { useMuglaHeatmapPoints } from "@/hooks/useLeafletHeatmap";
+import { MUGLA_DISTRICTS_GEOJSON } from "@/data/muglaDistrictsGeoJSON";
 import { HeatmapToggleButton } from "@/components/map/HeatmapToggleButton";
+import { MapLibreMap, type MapMarker, type MapLibreMapRef } from "@/components/map/MapLibreMap";
+import type { Map as MaplibreMap } from "maplibre-gl";
 import {
   getOfflineGeoCatalog,
   searchOfflinePlaces,
@@ -284,11 +284,10 @@ export const MultimodalRoutePlanner = () => {
   const planSeqRef = useRef(0);
   const abortRef = useRef<AbortController | null>(null);
 
-  const mapElRef = useRef<HTMLDivElement>(null);
-  const mapRef = useRef<L.Map | null>(null);
-  const [mapInstance, setMapInstance] = useState<L.Map | null>(null);
-  const layerRef = useRef<L.LayerGroup | null>(null);
-  const districtLayerRef = useRef<L.LayerGroup | null>(null);
+  const mapLibreRef = useRef<MapLibreMapRef | null>(null);
+  const [mapInstance, setMapInstance] = useState<MaplibreMap | null>(null);
+  const [routeLine, setRouteLine] = useState<GeoJSON.Feature<GeoJSON.LineString> | null>(null);
+  const [routeMarkers, setRouteMarkers] = useState<MapMarker[]>([]);
   const [showHeatmap, setShowHeatmap] = useState(false);
 
   // Doğrulanmış MUTTAŞ hat seferleri (public.bus_schedule) — yüklemeden önce boş.
@@ -330,62 +329,64 @@ export const MultimodalRoutePlanner = () => {
     abortRef.current = null;
   }, []);
 
-  // Leaflet haritası (yalnızca bir kez)
-  useEffect(() => {
-    if (!mapElRef.current || mapRef.current) return;
-    const map = L.map(mapElRef.current, { zoomControl: true, attributionControl: false }).setView(
-      [37.0, 28.3],
-      8
-    );
-    L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
-      maxZoom: 18,
-      attribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>',
-    }).addTo(map);
-    layerRef.current = L.layerGroup().addTo(map);
-    districtLayerRef.current = L.layerGroup().addTo(map);
-    mapRef.current = map;
+  // MapLibre dark-vector haritası (OpenFreeMap Dark, keyless). Rota koridoru ve
+  // durak pinleri declarative `routeLine` / `routeMarkers` prop'larıyla çizilir;
+  // zoom/pan/fit için `mapLibreRef` kullanılır.
+  const handleMapLoad = useCallback((map: MaplibreMap) => {
     setMapInstance(map);
-    return () => {
-      map.remove();
-      mapRef.current = null;
-      layerRef.current = null;
-      districtLayerRef.current = null;
-      setMapInstance(null);
-    };
   }, []);
 
-  // TopoJSON tabanlı 13 ilçe katmanları (public/data/mugla-districts.topo.json)
+  // İsteğe bağlı "Yoğunluk Isı Haritası" katmanı (varsayılan kapalı — rota
+  // işaretçilerini karıştırmaz). MapLibre heatmap layer olarak eklenir.
   useEffect(() => {
-    let cancelled = false;
-    loadMuglaDistrictsTopo()
-      .then((features) => {
-        if (cancelled || !districtLayerRef.current || features.length === 0) return;
-        const layer = L.geoJSON(features);
-        layer.addTo(districtLayerRef.current as L.LayerGroup);
-        // Test ve doğrulama için katman sayısını DOM'a yaz (test hook).
-        const mapEl = mapElRef.current;
-        if (mapEl) {
-          (mapEl as HTMLElement).dataset.muglaDistrictLayerCount = String(features.length);
-        }
-      })
-      .catch(() => {
-        // TopoJSON yüklenemezse rota katmanları etkilenmez
-      });
-    return () => {
-      cancelled = true;
+    const map = mapInstance;
+    if (!map) return;
+    const SRC = "planner-heat-source";
+    const LY = "planner-heat-layer";
+    try {
+      if (map.getLayer(LY)) map.removeLayer(LY);
+      if (map.getSource(SRC)) map.removeSource(SRC);
+    } catch {
+      // ignore
+    }
+    if (!showHeatmap || heatmapPoints.length === 0) return;
+    const fc = {
+      type: "FeatureCollection" as const,
+      features: heatmapPoints.map(([lat, lng, weight]) => ({
+        type: "Feature" as const,
+        geometry: { type: "Point" as const, coordinates: [lng, lat] },
+        properties: { weight: Math.max(0.01, Math.min(1, weight)) },
+      })),
     };
-  }, []);
-
-  // İsteğe bağlı "Yoğunluk Isı Haritası" katmanı (varsayılan kapalı — rota işaretçilerini karıştırmaz)
-  useLeafletHeatmap(mapInstance, heatmapPoints, showHeatmap);
+    try {
+      map.addSource(SRC, { type: "geojson", data: fc });
+      map.addLayer({
+        id: LY,
+        type: "heatmap",
+        source: SRC,
+        paint: {
+          "heatmap-weight": ["get", "weight"],
+          "heatmap-color": [
+            "interpolate",
+            ["linear"],
+            ["heatmap-density"],
+            0, "rgba(0,0,0,0)",
+            0.4, "#10b981",
+            0.65, "#f59e0b",
+            0.85, "#f97316",
+            1, "#ef4444",
+          ],
+          "heatmap-radius": 28,
+          "heatmap-opacity": 0.65,
+        },
+      });
+    } catch {
+      // Heatmap eklenemezse rota koridoru yine de görüntülenecek
+    }
+  }, [mapInstance, showHeatmap, heatmapPoints]);
 
   const drawRoute = useCallback(
     async (result: RoutePlan) => {
-      const map = mapRef.current;
-      const layer = layerRef.current;
-      if (!map || !layer) return;
-      layer.clearLayers();
-
       interface Waypoint {
         lat: number;
         lon: number;
@@ -416,48 +417,39 @@ export const MultimodalRoutePlanner = () => {
 
       if (waypoints.length === 0) return;
 
-      // Ham düğüm koordinatlarıyla anında çiz (çevrimdışı güvenli başlangıç)
-      let line: [number, number][] = waypoints.map((w) => [w.lat, w.lon]);
-      L.polyline(line, { color: "#22d3ee", weight: 4, opacity: 0.85, dashArray: "6 6" }).addTo(layer);
+      // Rota koridoru: gerçek durak düğümlerinin koordinatlarından oluşan çizgi
+      // (üzerinden geçilen noktalar gerçek, uydurma ek yok). Hassas yol geometrisi
+      // Özel Araç / Yürüyüş modunda handleOsrmPlan'de hesaplanır.
+      const line: GeoJSON.Feature<GeoJSON.LineString> = {
+        type: "Feature",
+        properties: {},
+        geometry: { type: "LineString", coordinates: waypoints.map((w) => [w.lon, w.lat]) },
+      };
+      setRouteLine(line);
 
-      // Uçuş veya feribot içermiyorsa ücretsiz OSRM ile gerçek yol geometrisini dene
-      const hasWaterOrAir = result.legs.some((l) => l.mode === "ferry" || l.mode === "flight");
-      if (!hasWaterOrAir && waypoints.length >= 2) {
-        try {
-          const coords = waypoints.map((w) => `${w.lon},${w.lat}`).join(";");
-          const resp = await fetch(
-            `https://router.project-osrm.org/route/v1/driving/${coords}?overview=full&geometries=geojson`
-          );
-          if (resp.ok) {
-            const json = (await resp.json()) as {
-              routes?: { geometry?: { coordinates?: [number, number][] } }[];
-            };
-            const geometry = json.routes?.[0]?.geometry?.coordinates;
-            if (Array.isArray(geometry) && geometry.length > 1) {
-              layer.clearLayers();
-              line = geometry.map(([lon, lat]) => [lat, lon]);
-              L.polyline(line, { color: "#22c55e", weight: 4, opacity: 0.9 }).addTo(layer);
-            }
-          }
-        } catch {
-          /* OSRM erişilemezse düz çizgi kalır */
-        }
+      const markers: MapMarker[] = waypoints.map((w, i) => ({
+        id: `wp-${i}`,
+        lat: w.lat,
+        lon: w.lon,
+        label: w.label,
+        kind: i === 0 ? "route-origin" : i === waypoints.length - 1 ? "route-destination" : undefined,
+        pinned: i === 0 || i === waypoints.length - 1,
+      }));
+      setRouteMarkers(markers);
+
+      // Koridoru görünümüne yakınlaştır.
+      const mapLibre = mapLibreRef.current;
+      if (mapLibre && waypoints.length >= 2) {
+        const lats = waypoints.map((w) => w.lat);
+        const lons = waypoints.map((w) => w.lon);
+        mapLibre.fitBounds(
+          [
+            [Math.min(...lons), Math.min(...lats)],
+            [Math.max(...lons), Math.max(...lats)],
+          ],
+          { padding: 40, duration: 700 }
+        );
       }
-
-      waypoints.forEach((w, i) => {
-        const isEnd = i === 0 || i === waypoints.length - 1;
-        L.circleMarker([w.lat, w.lon], {
-          radius: isEnd ? 7 : 5,
-          color: isEnd ? "#f59e0b" : "#22d3ee",
-          fillColor: isEnd ? "#f59e0b" : "#0f172a",
-          fillOpacity: 1,
-          weight: 2,
-        })
-          .bindTooltip(w.label, { direction: "top" })
-          .addTo(layer);
-      });
-
-      map.fitBounds(L.latLngBounds(line), { padding: [24, 24] });
     },
     [lang]
   );
@@ -562,19 +554,28 @@ export const MultimodalRoutePlanner = () => {
           return;
         }
         setOsrmRoute(result);
-        // Gerçek rota geometrisini haritaya çiz
-        const map = mapRef.current;
-        const layer = layerRef.current;
-        if (map && layer && result.geometry.length >= 2) {
-          layer.clearLayers();
-          L.polyline(
-            result.geometry.map(([lon, lat]) => [lat, lon]),
-            { color: "#f59e0b", weight: 5, opacity: 0.9 }
-          ).addTo(layer);
-          map.fitBounds(
-            L.latLngBounds(result.geometry.map(([lon, lat]) => [lat, lon])),
-            { padding: [24, 24] }
-          );
+        // Gerçek rota geometrisini haritaya çiz (MapLibre)
+        const coords: [number, number][] = result.geometry.map(([lon, lat]) => [lon, lat]);
+        if (coords.length >= 2) {
+          const line: GeoJSON.Feature<GeoJSON.LineString> = {
+            type: "Feature",
+            properties: {},
+            geometry: { type: "LineString", coordinates: coords },
+          };
+          setRouteLine(line);
+          setRouteMarkers([
+            { id: "osrm-origin", lat: origin.lat, lon: origin.lon, label: tr(origin.nameEn, origin.name), kind: "route-origin", pinned: true },
+            { id: "osrm-dest", lat: dest.lat, lon: dest.lon, label: tr(dest.nameEn, dest.name), kind: "route-destination", pinned: true },
+          ]);
+          const mapLibre = mapLibreRef.current;
+          if (mapLibre) {
+            const lats = coords.map((c) => c[1]);
+            const lons = coords.map((c) => c[0]);
+            mapLibre.fitBounds(
+              [[Math.min(...lons), Math.min(...lats)], [Math.max(...lons), Math.max(...lats)]],
+              { padding: 40, duration: 700 }
+            );
+          }
         }
       } finally {
         if (seq === planSeqRef.current) setLoading(false);
@@ -841,13 +842,19 @@ export const MultimodalRoutePlanner = () => {
       )}
 
       {/* Harita + isteğe bağlı ısı haritası kontrolü */}
-      <div className="relative w-full mb-2">
-        <div
-          ref={mapElRef}
-          data-testid="route-map"
-          className="w-full rounded border border-border"
-          style={{ height: 220, background: "#0f172a" }}
-          aria-label={tr("Route map", "Rota haritası")}
+      <div className="relative w-full mb-2" data-testid="route-map" aria-label={tr("Route map", "Rota haritası")}>
+        <MapLibreMap
+          ref={mapLibreRef}
+          className="h-[220px] w-full rounded"
+          height="220px"
+          width="100%"
+          initialCenter={[28.3636, 37.2153]}
+          initialZoom={9}
+          districts={MUGLA_DISTRICTS_GEOJSON.features}
+          routeLine={routeLine}
+          markers={routeMarkers}
+          onLoad={handleMapLoad}
+          showControls
         />
         <div className="absolute top-2 right-2 z-[500]">
           <HeatmapToggleButton

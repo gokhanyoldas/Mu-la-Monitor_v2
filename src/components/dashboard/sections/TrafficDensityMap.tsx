@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState, useCallback } from "react";
 import { DashboardPanel } from "../DashboardPanel";
 import { StatCard } from "../StatCard";
 import { Map, Loader2, AlertTriangle, X } from "lucide-react";
@@ -8,10 +8,12 @@ import { useTranslation } from "@/hooks/useTranslation";
 import type { GroundTruthTrafficPatch } from "@/services/fieldArbitrationEngine";
 import { DEFAULT_TRAFFIC_HOTSPOTS } from "@/data/officialReferenceData";
 import { toIstanbul } from "@/lib/istanbulTime";
-import { CityMap } from "@/components/map/CityMap";
+import { MapLibreMap, type MapMarker, type MapLibreMapRef } from "@/components/map/MapLibreMap";
+import { MUGLA_DISTRICTS_GEOJSON } from "@/data/muglaDistrictsGeoJSON";
 import { cn } from "@/lib/utils";
 
 type DistrictZone = {
+  key: string;
   name: string;
   lat: number;
   lng: number;
@@ -23,7 +25,21 @@ type DistrictZone = {
   fetched_at?: string;
 };
 
+const MUĞLA_MIN_LNG = 27.2;
+const MUĞLA_MAX_LNG = 29.5;
+const MUĞLA_MIN_LAT = 36.5;
+const MUĞLA_MAX_LAT = 37.55;
+
+// Lat/lng -> pixel within a projected Muğla box (used only for the lightweight
+// warning-patch overlay markers, which stay DOM buttons so they remain
+// clickable even when WebGL is unavailable, e.g. jsdom / locked-down browsers).
+const projectLatLng = (lat: number, lng: number, w: number, h: number) => ({
+  x: ((lng - MUĞLA_MIN_LNG) / (MUĞLA_MAX_LNG - MUĞLA_MIN_LNG)) * w,
+  y: ((MUĞLA_MAX_LAT - lat) / (MUĞLA_MAX_LAT - MUĞLA_MIN_LAT)) * h,
+});
+
 const fallbackZones: DistrictZone[] = DEFAULT_TRAFFIC_HOTSPOTS.map((h) => ({
+  key: h.name,
   name: h.name,
   lat: h.lat,
   lng: h.lon,
@@ -33,15 +49,18 @@ const fallbackZones: DistrictZone[] = DEFAULT_TRAFFIC_HOTSPOTS.map((h) => ({
   confidence: h.confidence,
 }));
 
-const getDensityColor = (density: number) => {
-  if (density >= 70) return "hsl(var(--destructive))";
-  if (density >= 50) return "hsl(var(--warning))";
-  if (density >= 30) return "hsl(var(--accent))";
-  return "hsl(var(--success))";
+const severityFor = (density: number, stale?: boolean): MapMarker["severity"] => {
+  if (stale) return "slate";
+  if (density > 50) return "rose";
+  if (density >= 25) return "amber";
+  return "emerald";
 };
 
-const getDensityOpacity = (density: number) => {
-  return 0.2 + (density / 100) * 0.5;
+const densityLabel = (density: number, isEn: boolean) => {
+  if (density >= 70) return isEn ? "Heavy" : "Yoğun";
+  if (density >= 50) return isEn ? "Moderate" : "Orta";
+  if (density >= 30) return isEn ? "Light" : "Hafif";
+  return isEn ? "Clear" : "Akıcı";
 };
 
 /**
@@ -102,7 +121,7 @@ export const TrafficDensityMap = () => {
   const { lang } = useTranslation();
   const isEn = lang === "en";
   const dateLocale = isEn ? "en-US" : lang === "de" ? "de-DE" : "tr-TR";
-  const [hoveredZone, setHoveredZone] = useState<string | null>(null);
+  const [selectedZoneKey, setSelectedZoneKey] = useState<string | null>(null);
   const [selectedPatchId, setSelectedPatchId] = useState<string | null>(null);
   const { data: trafficData, isLoading } = useLiveData<any>("traffic_density", {
     refetchInterval: 10 * 60 * 1000,
@@ -112,6 +131,7 @@ export const TrafficDensityMap = () => {
   const districtZones: DistrictZone[] =
     Array.isArray(rawZones) && rawZones.length
       ? rawZones.map((z: Record<string, unknown>) => ({
+          key: String(z.key ?? z.name ?? ""),
           name: String(z.name ?? ""),
           lat: Number(z.lat ?? 0),
           lng: Number(z.lng ?? z.lon ?? 0),
@@ -144,26 +164,45 @@ export const TrafficDensityMap = () => {
         ? (isEn ? "PARTIAL DATA" : "KISMİ VERİ")
         : (isEn ? "REFERENCE" : "REFERANS");
 
-  // Convert district zones to heatmap points for CityMap traffic overlay (on-demand)
-  const trafficHeatPoints: Array<[number, number, number]> = districtZones
-    .filter((z) => z.lat && z.lng && z.density > 0)
-    .map((z) => [z.lat, z.lng, Math.min(1, z.density / 100)] as [number, number, number]);
+  // Map ref for programmatic flyTo when a warning patch is focused.
+  const mapRef = useRef<MapLibreMapRef | null>(null);
 
-  const trafficHeatEnabled = trafficStatus === "live" || trafficStatus === "cached";
+  // Measure the map container so overlay warning markers project correctly.
+  // Falls back to a nominal Muğla-sized box when the container has no layout
+  // (e.g. jsdom / SSR), which keeps markers spread and clickable.
+  const wrapRef = useRef<HTMLDivElement>(null);
+  const [mapSize, setMapSize] = useState({ w: 420, h: 300 });
+  useEffect(() => {
+    const el = wrapRef.current;
+    if (!el) return;
+    const update = () => {
+      const r = el.getBoundingClientRect();
+      if (r.width > 0 && r.height > 0) setMapSize({ w: Math.round(r.width), h: Math.round(r.height) });
+    };
+    update();
+    const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(update) : null;
+    if (ro) ro.observe(el);
+    window.addEventListener("resize", update);
+    return () => {
+      ro?.disconnect();
+      window.removeEventListener("resize", update);
+    };
+  }, []);
 
   const hub = useOptionalUnifiedIntelligence();
   const groundTruthPatches = hub?.groundTruthPatches ?? [];
   const selectedPatch = groundTruthPatches.find((p) => p.id === selectedPatchId) ?? null;
+  const selectedZone = districtZones.find((z) => z.key === selectedZoneKey) ?? null;
 
-  const mapWidth = 420;
-  const mapHeight = 300;
-  const minLat = 36.5,
-    maxLat = 37.55;
-  const minLng = 27.2,
-    maxLng = 29.5;
-
-  const toX = (lng: number) => ((lng - minLng) / (maxLng - minLng)) * (mapWidth - 40) + 20;
-  const toY = (lat: number) => ((maxLat - lat) / (maxLat - minLat)) * (mapHeight - 40) + 20;
+  // Live severity-scaled district pins (replaces the static GeoJSON densities
+  // that CityMap used to draw, so the map reflects the same data as the stats).
+  const districtMarkers: MapMarker[] = districtZones.map((z) => ({
+    id: `zone-${z.key}`,
+    lat: z.lat,
+    lon: z.lng,
+    label: `${z.name} ${z.density}%`,
+    severity: severityFor(z.density, z.stale || isAgeStale),
+  }));
 
   const avgDensity = Math.round(
     districtZones.reduce((a, z) => a + z.density, 0) / districtZones.length
@@ -172,6 +211,10 @@ export const TrafficDensityMap = () => {
     (a, z) => (z.density > a.density ? z : a),
     districtZones[0]
   );
+
+  const handleDistrictMarker = useCallback((id: string) => {
+    setSelectedZoneKey(id.startsWith("zone-") ? id.slice(5) : id);
+  }, []);
 
   return (
     <DashboardPanel
@@ -203,41 +246,77 @@ export const TrafficDensityMap = () => {
         />
       </div>
 
-      <div className="relative w-full">
-        <CityMap
-          variant="public"
+      <div ref={wrapRef} className="relative w-full">
+        <MapLibreMap
+          ref={mapRef}
+          className="h-[300px] w-full"
           height="300px"
-          heatPoints={trafficHeatPoints}
-          trafficHeatEnabled={trafficHeatEnabled}
-          syncStore={false}
+          width="100%"
+          initialCenter={[28.3636, 37.2153]}
+          initialZoom={10}
+          districts={MUGLA_DISTRICTS_GEOJSON.features}
+          selectedDistrictId={selectedZoneKey ?? null}
+          markers={districtMarkers}
+          onMarkerClick={handleDistrictMarker}
+          layerToggles={[
+            { id: "trafik", label: isEn ? "Traffic" : "Trafik" },
+          ]}
+          activeLayers={selectedZoneKey ? new Set(["trafik"]) : new Set<string>()}
+          onLayerToggle={(id) => {
+            if (id === "trafik") setSelectedZoneKey(null);
+          }}
         />
 
-        {selectedPatch && (
+        {/* Floating detail card: selected district pin (live metric, freshness, source). */}
+        {selectedZone && (
           <div
-            data-testid="traffic-plain-notice"
-            className="absolute bottom-2 left-2 right-2 bg-card/95 border border-warning/50 rounded-md px-3 py-2 shadow-lg flex items-center justify-between gap-2"
+            className="absolute top-2 left-2 z-30 w-56 bg-card/95 backdrop-blur border border-border rounded-md px-3 py-2 shadow-lg pointer-events-auto"
+            data-testid="traffic-district-detail"
           >
-            <div className="flex items-center gap-2 min-w-0">
-              <AlertTriangle size={14} className="text-warning shrink-0" aria-hidden="true" />
-              <p className="text-xs font-sans text-foreground leading-snug">
-                {formatPlainTrafficNotice(selectedPatch, lang)}
-              </p>
+            <div className="flex items-center justify-between mb-1">
+              <span className="text-xs font-mono font-bold text-foreground">{selectedZone.name}</span>
+              <button
+                type="button"
+                onClick={() => setSelectedZoneKey(null)}
+                className="text-muted-foreground hover:text-foreground p-0.5 rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                aria-label={isEn ? "Close details" : "Ayarları kapat"}
+              >
+                <X size={12} aria-hidden="true" />
+              </button>
             </div>
-            <button
-              type="button"
-              onClick={() => setSelectedPatchId(null)}
-              className="text-muted-foreground hover:text-foreground shrink-0 p-0.5 rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
-              aria-label={isEn ? "Dismiss notice" : "Uyarıyı kapat"}
-            >
-              <X size={13} aria-hidden="true" />
-            </button>
+            <div className="text-[10px] font-mono text-muted-foreground">
+              {isEn ? "Congestion" : "Yoğunluk"}:{" "}
+              <span className="font-bold" style={{ color: selectedZone.density > 50 ? "var(--destructive)" : selectedZone.density >= 25 ? "var(--warning)" : "var(--success)" }}>
+                {selectedZone.density}% ({densityLabel(selectedZone.density, isEn)})
+              </span>
+            </div>
+            {selectedZone.speed != null && (
+              <div className="text-[10px] font-mono text-muted-foreground">
+                {isEn ? "Live Speed" : "Anlık Hız"}:{" "}
+                <span className="font-bold">{selectedZone.speed} {isEn ? "km/h" : "km/s"}</span>
+                {selectedZone.freeFlow != null && (
+                  <span className="text-muted-foreground"> / {selectedZone.freeFlow}</span>
+                )}
+              </div>
+            )}
+            <div className="mt-1 text-[9px] font-mono text-muted-foreground">
+              {selectedZone.stale || isAgeStale
+                ? (isEn ? "⚠ Stale / last known" : "⚠ Bayat / son bilinen")
+                : isEn ? "● Live" : "● Canlı"}
+              {selectedZone.confidence != null && <> · {isEn ? "Conf." : "Güven."} {selectedZone.confidence}%</>}
+              {selectedZone.fetched_at && (
+                <> · {toIstanbul(selectedZone.fetched_at).toLocaleTimeString(dateLocale)}</>
+              )}
+            </div>
           </div>
         )}
 
-        {/* Clickable traffic warning markers overlaid on the CityMap container */}
+        {/* Clickable warning-patch markers (plain overlay DOM buttons so they
+            remain interactive even when WebGL is unavailable). */}
         {groundTruthPatches.map((patch) => {
-          const px = toX(patch.lng);
-          const py = toY(patch.lat);
+          const p = projectLatLng(patch.lat, patch.lng, mapSize.w, mapSize.h);
+          const x = Math.min(Math.max(p.x, 12), mapSize.w - 12);
+          const y = Math.min(Math.max(p.y, 12), mapSize.h - 12);
           const isSelected = selectedPatchId === patch.id;
           return (
             <button
@@ -255,44 +334,39 @@ export const TrafficDensityMap = () => {
                 }
               }}
               className={cn(
-                "absolute rounded-full border border-background/60 shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary",
+                "absolute rounded-full border border-background/60 shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary z-20",
                 isSelected
-                  ? "bg-warning text-background border-warning w-5 h-5 text-[7px] font-bold"
-                  : "bg-background/80 text-warning border-warning/60 w-4 h-4 text-[6px] font-bold"
+                  ? "bg-warning text-background border-warning w-6 h-6 text-[8px] font-bold"
+                  : "bg-background/80 text-warning border-warning/60 w-5 h-5 text-[7px] font-bold"
               )}
-              style={{ left: `${px}px`, top: `${py}px` }}
+              style={{ left: `${x}px`, top: `${y}px`, transform: "translate(-50%, -50%)" }}
             >
               !
             </button>
           );
         })}
 
-        {hoveredZone &&
-          !selectedPatch &&
-          (() => {
-            const zone = districtZones.find((z) => z.name === hoveredZone)!;
-            return (
-              <div className="absolute top-2 right-2 bg-card border border-border rounded-md px-3 py-2 shadow-lg">
-                <div className="text-xs font-mono font-bold text-foreground">{zone.name}</div>
-                <div className="text-[10px] font-mono text-muted-foreground">
-                  {isEn ? "Congestion" : "Yoğunluk"}:{" "}
-                  <span className="font-bold" style={{ color: getDensityColor(zone.density) }}>
-                    {zone.density}%
-                  </span>
-                </div>
-                {zone.speed != null && (
-                  <div className="text-[10px] font-mono text-muted-foreground">
-                    {zone.stale
-                      ? (isEn ? "Last known speed" : "Son bilinen hız")
-                      : (isEn ? "Live Speed" : "Anlık Hız")}:{" "}
-                    <span className="font-bold">
-                      {zone.speed} {isEn ? "km/h" : "km/s"}
-                    </span>
-                  </div>
-                )}
-              </div>
-            );
-          })()}
+        {selectedPatch && (
+          <div
+            data-testid="traffic-plain-notice"
+            className="absolute bottom-2 left-2 right-2 bg-card/95 border border-warning/50 rounded-md px-3 py-2 shadow-lg flex items-center justify-between gap-2 pointer-events-auto"
+          >
+            <div className="flex items-center gap-2 min-w-0">
+              <AlertTriangle size={14} className="text-warning shrink-0" aria-hidden="true" />
+              <p className="text-xs font-sans text-foreground leading-snug">
+                {formatPlainTrafficNotice(selectedPatch, lang)}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setSelectedPatchId(null)}
+              className="text-muted-foreground hover:text-foreground shrink-0 p-0.5 rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+              aria-label={isEn ? "Dismiss notice" : "Uyarıyı kapat"}
+            >
+              <X size={13} aria-hidden="true" />
+            </button>
+          </div>
+        )}
       </div>
 
       <div className="flex items-center justify-center gap-3 mt-2.5 flex-wrap">
