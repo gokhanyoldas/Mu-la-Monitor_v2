@@ -675,7 +675,19 @@ export function clusterMediaItems(rawItems = [], options = {}) {
     else clusters.push(buildCluster(item));
   }
 
-  return clusters.map(finalizeCluster).sort(compareNewestFirst);
+  const finalized = clusters.map(finalizeCluster).filter((cluster) => {
+    const quake = isQuakeText(`${cluster.title} ${cluster.summary}`);
+    if (!quake) return true;
+    const maxMag = Math.max(...(cluster.magnitudes || []).map(Number).filter(Number.isFinite), -Infinity);
+    const multi = (cluster.sourceCount || 1) >= 2;
+    if (!multi && Number.isFinite(maxMag) && maxMag < 3.0) return false;
+    return true;
+  });
+  return finalized.sort((a, b) => {
+    const srcDiff = (b.sourceCount || 1) - (a.sourceCount || 1);
+    if (srcDiff !== 0) return srcDiff;
+    return compareNewestFirst(a, b);
+  });
 }
 
 /** Aliased deterministic dedupe API. */
