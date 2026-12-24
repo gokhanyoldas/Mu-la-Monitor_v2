@@ -1,4 +1,4 @@
-import React, { useState, Suspense } from "react";
+import React, { useState, Suspense, useEffect } from "react";
 import { Send } from "lucide-react";
 import { useTranslation } from "@/hooks/useTranslation";
 import { DashboardHeader, resolveTelegramChannelUrl, type DashboardTab } from "@/components/dashboard/DashboardHeader";
@@ -25,7 +25,6 @@ import { AISummaryCard } from "@/components/AISummaryCard";
 import { NewsletterSignupWidget } from "@/components/dashboard/NewsletterSignupWidget";
 import { PublicFooterLegal } from "@/components/PublicFooterLegal";
 import { InvestigationHub } from "@/components/investigation/InvestigationHub";
-import { formatMagnitude } from "@/lib/format";
 
 const EconomyOverviewPanel = React.lazy(
   () => import("../components/dashboard/sections/EconomySection").then((m) => ({ default: m.EconomyOverviewPanel }))
@@ -43,6 +42,14 @@ import {
   useSecurityIntelligence,
 } from "@/services/topicGroundingService";
 import { useMonitorStore, selectMonitorTabs, selectEarthquakes } from "@/store/useMonitorStore";
+import {
+  formatCompact,
+  formatMagnitude,
+  formatNumber,
+  formatPercent,
+  formatTemperature,
+  toFiniteNumber,
+} from "@/lib/format";
 // Sekme başına iki sütunlu içerik, tek merkezde tanımlı (Ulaşım sekmesi Çok Modlu Rota Planlayıcı içerir)
 import { getTwoColumnTabContent } from "./dashboard/tabContent";
 import {
@@ -349,12 +356,26 @@ const Index = () => {
   const ecoIntel = useEconomyIntelligence();
   const secIntel = useSecurityIntelligence();
   const { data: demoData } = useLiveData<any>("demographics", { refetchInterval: 24 * 60 * 60 * 1000 });
-  const { data: liveQuakes } = useLiveData<any>("earthquakes", { refetchInterval: 5 * 60 * 1000 });
   const monitorTabs = useMonitorStore(selectMonitorTabs);
   const storeQuakes = useMonitorStore(selectEarthquakes);
 
   const tabTourists = readMonitorTabMetricString(monitorTabs, "turizm", ["annualTourists", "annual_tourists", "turist"]);
   const tabOccupancy = readMonitorTabMetricNumber(monitorTabs, "turizm", ["hotelOccupancyPct", "hotel_occupancy", "doluluk"]);
+
+  // "3.74" gibi metrik tablosunda milyon cinsinden saklanan değer (3,74 milyon)
+  // 3.740.000'e dönüştürülür; "3.74M" sonekli değerler zaten doğru parse edilir.
+  // formatNumber ile 3.74 tek başına yuvarlanarak "4" yapılmamalıdır.
+  function resolveAnnualTourists(raw: string | null): number | null {
+    if (raw == null) return null;
+    const parsed = toFiniteNumber(raw);
+    if (parsed === null) return null;
+    // Sonek yok ve 1000'den küçükse milyon cinsinden kabul edip 1e6 ile çarp.
+    const plain = Number(String(raw).replace(/[^\d.,-]/g, "").replace(",", "."));
+    if (parsed < 1000 && Number.isFinite(plain) && plain > 0 && plain < 1000) {
+      return plain * 1_000_000;
+    }
+    return parsed;
+  }
   const tabUnemployment = readMonitorTabMetricNumber(monitorTabs, "ekonomi", ["unemploymentRate", "unemployment_rate", "issizlik"]);
   const tabDamAvg = readMonitorTabMetricNumber(monitorTabs, "cevre", ["avgDamOccupancy", "dam_occupancy", "baraj_doluluk"]);
 
@@ -367,35 +388,49 @@ const Index = () => {
       ? Number(aqData.aqi)
       : DEFAULT_AQI_SNAPSHOT.aqi;
 
-  const population     = demoData?.population ?? "1.07M";
-  const annualTourists = tourismIntel.annualTourists ?? tabTourists ?? OFFICIAL_TOURISM_REFERENCE.annualTourists;
+  const population     = demoData?.population != null ? formatNumber(demoData.population, lang) : "1.07M";
+  const annualTouristsRaw = tourismIntel.annualTourists ?? tabTourists ?? OFFICIAL_TOURISM_REFERENCE.annualTourists;
+  const annualTourists = resolveAnnualTourists(annualTouristsRaw);
   const unemploymentVal = ecoIntel.unemploymentRate ?? tabUnemployment ?? OFFICIAL_ECONOMY_REFERENCE.unemploymentRate;
-  const unemployment   = `${unemploymentVal}%`;
-  const temperature    = `${resolvedWeatherTemp}°C`;
+  const unemployment   = formatPercent(unemploymentVal, lang);
+  const temperature    = formatTemperature(resolvedWeatherTemp, lang);
   const aqi            = String(resolvedAqi);
   const hotelOccVal    = tourismIntel.hotelOccupancyPct ?? tabOccupancy ?? OFFICIAL_TOURISM_REFERENCE.hotelOccupancyPct;
-  const hotelOccupancy = `${hotelOccVal}%`;
+  const hotelOccupancy = formatPercent(hotelOccVal, lang);
   const avgDamVal      = damIntel.avgOccupancy ?? tabDamAvg ?? OFFICIAL_DAM_REFERENCE_AVG;
-  const avgDam         = `${avgDamVal}%`;
+  const avgDam         = formatPercent(avgDamVal, lang);
 
-  const liveQuakeList: Array<{ magnitude?: number; mag?: number }> = Array.isArray(liveQuakes?.earthquakes)
-    ? liveQuakes.earthquakes
-    : Array.isArray(liveQuakes)
-    ? liveQuakes
-    : [];
-  const topLiveMag = Number(liveQuakeList[0]?.magnitude ?? liveQuakeList[0]?.mag);
+  // Tek tekil kaynak: store'daki deprem kayıtları (EarthquakeAlertBanner ve
+  // useSecurityIntelligence ikisi de useMonitorStore.setEarthquakes ile aynı state'e yazar).
   const topStoreMag = Number(storeQuakes.items[0]?.magnitude);
 
   const securityOverviewVal =
-    secIntel.overviewValue && secIntel.overviewValue !== "—"
-      ? secIntel.overviewValue
-      : secIntel.latestQuake
-      ? formatMagnitude(secIntel.latestQuake.magnitude, lang)
-      : Number.isFinite(topLiveMag) && topLiveMag > 0
-      ? formatMagnitude(topLiveMag, lang)
-      : Number.isFinite(topStoreMag) && topStoreMag > 0
+    Number.isFinite(topStoreMag) && topStoreMag > 0
       ? formatMagnitude(topStoreMag, lang)
       : "Normal";
+
+  // KPI ile Güvenlik sekmesi tarafından gösterilen en son deprem, Bildirim Merkezi'ne
+  // de yansıtılmalı: M4 ve üzeri bir deprem store'da varsa (ve zaten eklenmediyse)
+  // citizen alert olarak yazılır; böylece "Aktif Uyarı: 1" ile "0 okunmamış" çelişmesi
+  // ortadan kalkar (USGS doğrudan sorgusu boş dönse bile store'daki son kayıt sayılır).
+  const topQuake = storeQuakes.items[0];
+  useEffect(() => {
+    if (!topQuake || !Number.isFinite(topQuake.magnitude) || topQuake.magnitude < 4.0) return;
+    const refId = `quake:${topQuake.id}`;
+    const already = useMonitorStore
+      .getState()
+      .citizenAlerts.items.some((a) => a.refId === refId);
+    if (!already) {
+      useMonitorStore.getState().addCitizenAlert({
+        message: `Deprem: ${formatMagnitude(topQuake.magnitude, lang)} - ${topQuake.location}`,
+        severity: topQuake.magnitude >= 5 ? "critical" : "warning",
+        timestamp: topQuake.occurredAt ? new Date(topQuake.occurredAt).getTime() : Date.now(),
+        sourceUrl: topQuake.url,
+        sourceLabel: "USGS",
+        refId,
+      });
+    }
+  }, [topQuake, lang]);
 
   const aqiColor =
     resolvedAqi <= 40 ? "text-success" : resolvedAqi <= 60 ? "text-warning" : "text-destructive";
@@ -407,7 +442,7 @@ const Index = () => {
     "Nüfus": { label: "Nüfus", value: population, color: "text-primary", category: "demographics", targetTab: "sosyal" },
     "Turist/Yıl": {
       label: "Turist/Yıl",
-      value: annualTourists,
+      value: annualTourists !== null ? formatCompact(annualTourists, lang) : "—",
       color: "text-accent",
       category: "tourism",
       targetTab: "turizm",

@@ -8,7 +8,7 @@ import { supabase, isSupabaseClientConfigured } from "@/integrations/supabase/cl
 import { useLiveData } from "@/hooks/useLiveData";
 import { isValidVerificationUrl } from "@/services/fieldArbitrationEngine";
 import { useMonitorStore } from "@/store/useMonitorStore";
-import { stripRepeatedTitleHalf } from "@/lib/muglaRelevance";
+import { stripRepeatedTitleHalf, inMuglaBBox } from "@/lib/muglaRelevance";
 
 export type SectorTopicKey =
   | "environment_dams"
@@ -1093,13 +1093,20 @@ export function mergeSecurityIntelligence(params: {
   const { earthquakeCache, groundedEvents = [] } = params;
 
   const quakes: MergedQuakeRecord[] = [];
-  const rawCacheList = Array.isArray(earthquakeCache)
+  const rawList = Array.isArray(earthquakeCache)
     ? earthquakeCache
     : Array.isArray(earthquakeCache?.earthquakes)
     ? earthquakeCache.earthquakes
     : Array.isArray(earthquakeCache?.events)
     ? earthquakeCache.events
     : [];
+  // Muğla bounding-box dışındaki (Kalkan vb.) küresel kayıtlar KPI/Güvenlik/
+  // Bildirim Merkezi akışına sızıp gelmez; tüm kaynaklar tek coğrafi filtreyle uyumlu.
+  // Koordinatsız kayıtlar (metinle Muğla olarak nitelendirilebilenler) dışarı atılmaz,
+  // yalnızca koordinatı bildiğimiz ve Muğla dışında olanlar düşürülür.
+  const rawCacheList = rawList.filter(
+    (q: any) => q?.lat == null || q?.lng == null || inMuglaBBox(q.lat, q.lng)
+  );
 
   for (let i = 0; i < rawCacheList.length; i++) {
     const q = rawCacheList[i];

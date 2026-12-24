@@ -2,6 +2,7 @@
 import { useState } from "react";
 import { DashboardPanel } from "@/components/dashboard/DashboardPanel";
 import { Zap, TrendingUp, TrendingDown, Minus } from "lucide-react";
+import { decodeHtmlEntities } from "@/lib/muglaRelevance";
 
 interface CorrelatedEvent {
   id: string;
@@ -119,7 +120,7 @@ export const NewsDataCorrelation = ({ analyses }: { analyses: SocialCorrelationP
                         : "—"}
                     </span>
                   </div>
-                  <p className="text-[10px] font-mono text-foreground/80 line-clamp-1">{e.content}</p>
+                  <p className="text-[10px] font-mono text-foreground/80 line-clamp-1">{decodeHtmlEntities(e.content)}</p>
                   <span className="text-[8px] font-mono text-muted-foreground/60">{e.platform}</span>
                 </div>
               </div>

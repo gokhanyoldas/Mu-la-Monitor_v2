@@ -132,7 +132,7 @@ export function feedStatus(
 export const MUGLA_DISTRICTS = [
   "Bodrum", "Dalaman", "Datça", "Fethiye", "Kavaklıdere",
   "Köyceğiz", "Marmaris", "Menteşe", "Milas", "Ortaca",
-  "Seydikemer", "Yatağan", "Muğla Merkez"
+  "Seydikemer", "Ula", "Yatağan"
 ] as const;
 
 export type MuglaDistrict = typeof MUGLA_DISTRICTS[number];
@@ -162,7 +162,8 @@ export function detectRegion(text: string): string | null {
     "hisarönü": "Fethiye",
     "dalyan": "Ortaca",
     "akyaka": "Menteşe",
-    "muğla": "Muğla Merkez",
+    "muğla": "Menteşe",
+    "muğla merkez": "Menteşe",
   };
 
   for (const [key, region] of Object.entries(regionMap)) {

@@ -10,7 +10,7 @@ interface MiniChartProps {
 export const MiniChart = ({ data, color = "hsl(160, 60%, 45%)", height = 60, showAxis = false }: MiniChartProps) => {
   return (
     <ResponsiveContainer width="100%" height={height}>
-      <AreaChart data={data} margin={{ top: 2, right: 2, left: 2, bottom: 2 }}>
+      <AreaChart data={data} margin={{ top: 2, right: 2, left: 2, bottom: showAxis ? 22 : 2 }}>
         <defs>
           <linearGradient id={`grad-${color.replace(/[^a-z0-9]/gi, '')}`} x1="0" y1="0" x2="0" y2="1">
             <stop offset="0%" stopColor={color} stopOpacity={0.3} />

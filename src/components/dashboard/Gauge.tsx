@@ -21,11 +21,12 @@ const gaugeColors = {
 // ölçeklenir, kısaltılmaya / kırpılmaya gerek yoktur.
 function gaugeFontSize(size: number, valueStr: string): number {
   // Yaklaşık monospace karakter genişliği oranı ve halkaya sığan maksimum genişlik.
-  const maxWidthRatio = 0.80;
-  const approxCharWidth = 0.62;
+  // "280 MW" / "17.4 µg/m³" gibi değerlerin halkanın dışına taşmasını engeller.
+  const maxWidthRatio = 0.78;
+  const approxCharWidth = 0.72;
   const fitSize = (size * maxWidthRatio) / (valueStr.length * approxCharWidth);
   const base = Math.round((size / 2) * 0.55);
-  return Math.max(8, Math.min(base, Math.round(fitSize)));
+  return Math.max(7, Math.min(base, Math.round(fitSize)));
 }
 
 export const Gauge = ({
