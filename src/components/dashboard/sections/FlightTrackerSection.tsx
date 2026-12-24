@@ -52,6 +52,15 @@ const statusColor = (s: string) =>
 
 const flightKey = (flightNo: string) => flightNo.toUpperCase().replace(/\s+/g, "");
 
+// Canlı ADS-B verisinde "scheduled"/"estimated" alanlarına bazen durum metni
+// (örn. "PLANLI"/"PLANLI") yazılabilir. Bu alanlar gerçek HH:MM zamanı değilse
+// referans DHMİ saati korunur; canlı-only uçuşlarda plan alanlarının silinmesini
+// veya durum metniyle overwrite edilmesini engeller.
+const isHhMm = (v: string | null | undefined): boolean => {
+  if (!v || typeof v !== "string") return false;
+  return /^\d{2}:\d{2}$/.test(v);
+};
+
 // Canlı ADS-B verisi yalnızca konum/alan verilerini içerir (altitude, velocity,
 // distance_km, aircraft_type, status). Plan/Tahmin/Kapı alanları referans
 // DHMİ sefer takviminden gelmelidir; canlı uçuş bu alanları boşaltmamalıdır.
@@ -65,13 +74,14 @@ const mergeFlights = (live: Flight[], reference: Flight[]): Flight[] => {
     const key = flightKey(liveFlight.flightNo);
     const ref = byRef.get(key);
     if (ref) {
-      // Canlı alanlar referans üzerinden yazılır; eksik plan/tahmin/kapı alanları
-      // referans değerini korur (VF 4136 gibi canlı-only uçuşlarda plan alanlarının silinmesini engeller).
+      // Canlı alanlar referans üzerinden yazılır; eksik/geçersiz plan/tahmin/kapı
+      // alanları referans değerini korur (VF 4136 gibi canlı-only uçuşlarda plan
+      // alanlarının durum metniyle overwrite edilmesini engeller).
       merged.set(key, {
         ...ref,
         ...liveFlight,
-        scheduled: liveFlight.scheduled ?? ref.scheduled,
-        estimated: liveFlight.estimated ?? ref.estimated,
+        scheduled: isHhMm(liveFlight.scheduled) ? liveFlight.scheduled : ref.scheduled,
+        estimated: isHhMm(liveFlight.estimated) ? liveFlight.estimated : ref.estimated,
         gate: liveFlight.gate ?? ref.gate,
         destination: liveFlight.destination ?? ref.destination,
       });

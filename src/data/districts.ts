@@ -43,7 +43,7 @@ export const DISTRICTS: District[] = [
     slug: "fethiye",
     name: "Fethiye",
     lat: 36.622, lng: 29.126, type: "coastal", emoji: "🧿",
-    aliases: ["fethiye", "göcek", "ölüdeniz", "olüdeniz", "hisarönü", "ovacık", "çalış", "babadağ", "kayaköy"],
+    aliases: ["fethiye", "göcek", "ölüdeniz", "hisarönü", "ovacık", "çalış", "babadağ", "kayaköy"],
     population: 165000, area_km2: 3062,
     description: "Mavi yolculuğun kalbi, tarihi Likya yolu başlangıcıdır.",
     tags: ["turizm", "doğa", "tarih", "deniz", "yamaç paraşütü"],

@@ -385,7 +385,7 @@ const Index = () => {
 
   const securityOverviewVal =
     Number.isFinite(topStoreMag) && topStoreMag > 0
-      ? formatMagnitude(topStoreMag, "tr")
+      ? formatMagnitude(topStoreMag, lang)
       : "Normal";
 
   const aqiColor =

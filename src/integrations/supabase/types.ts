@@ -908,6 +908,31 @@ export type Database = {
         }
         Relationships: []
       }
+      // public.protocol_scrape_status — migration 20261128000002_harden_protocol_and_signals
+      protocol_scrape_status: {
+        Row: {
+          id: boolean
+          scraped_at: string
+          member_count: number
+          complete: boolean
+          source: string
+        }
+        Insert: {
+          id?: boolean
+          scraped_at: string
+          member_count: number
+          complete: boolean
+          source: string
+        }
+        Update: {
+          id?: boolean
+          scraped_at?: string
+          member_count?: number
+          complete?: boolean
+          source?: string
+        }
+        Relationships: []
+      }
       civic_entities: {
         Row: {
           canonical_name: string

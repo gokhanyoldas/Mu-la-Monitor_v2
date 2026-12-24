@@ -7,6 +7,23 @@ import { recordSourceHealth } from "../_shared/source-health.ts";
 import { mapWithConcurrency } from "../_shared/fetch.ts";
 import { logCron, logWarn, logError } from "../_shared/log.ts";
 import { normalizeAirportCodes, scrapeAdsbAirports } from "./airports.ts";
+import { runMuttasScrapeDeno } from "./muttas-parser.ts";
+
+const MUTTAS_DISTRICTS = [
+  "mentese",
+  "bodrum",
+  "fethiye",
+  "marmaris",
+  "milas",
+  "seydikemer",
+  "ortaca",
+  "dalaman",
+  "koycegiz",
+  "ula",
+  "datca",
+  "yatagan",
+  "kavaklidere",
+];
 
 const BUS_CACHE_TYPE = "bus_schedule";
 const BUS_CACHE_TTL = 30 * 60 * 1000; // 30 dk — panel canlı olduğundan sık tazeleme gerekmez
@@ -323,7 +340,43 @@ serve(async (req) => {
       });
     }
 
-    return new Response(JSON.stringify({ error: "Invalid type. Use 'flights' or 'bus'." }), {
+    if (type === "muttas") {
+      // UYARI: Bu tür 30-dk Edge Function cron'una bağlanmayın.
+      // Tam 13-ilçe senkronizasyonu günde bir kez (.github/workflows/muttas-transit-sync.yml,
+      // 15 1 * * * UTC = 04:15 Europe/Istanbul) GitHub Actions üzerinden çalıştırılır.
+      // Bu, ücretsiz Supabase kota ve MUTTAŞ sunucu yükünü korur.
+      // Yapılandırılmış MUTTAŞ hat tarayıcısı: ilçe indexleri → /hat/* sayfaları,
+      // SHA-256 content_hash, değişiklik yoksa yazma yok, public.bus_schedule'a upsert.
+      const result = await runMuttasScrapeDeno({
+        baseUrl: "https://ulasim.muttas.com.tr",
+        districts: MUTTAS_DISTRICTS,
+        concurrency: 3,
+        delayMs: 1000,
+        timeoutMs: 15000,
+        maxRetries: 3,
+        log: (msg) => console.log(msg),
+      });
+      await recordSourceHealth(getServiceClient(), {
+        name: "muttas_bus_schedule",
+        ok: result.linesWritten > 0 || result.linesUnchanged > 0,
+        error: result.failures.length > 0 ? `${result.failures.length} başarısız URL` : undefined,
+      });
+      return new Response(JSON.stringify({
+        source: "ulasim.muttas.com.tr (yapılandırılmış MUTTAŞ tarayıcısı)",
+        districts: result.districts,
+        linesDiscovered: result.linesDiscovered,
+        linesFetched: result.linesFetched,
+        linesWritten: result.linesWritten,
+        linesUnchanged: result.linesUnchanged,
+        linesSkipped: result.linesSkipped,
+        failures: result.failures,
+        scraped_at: new Date().toISOString(),
+      }), {
+        headers: { ...cors, "Content-Type": "application/json" },
+      });
+    }
+
+    return new Response(JSON.stringify({ error: "Invalid type. Use 'flights', 'bus' or 'muttas'." }), {
       status: 400,
       headers: { ...cors, "Content-Type": "application/json" },
     });
