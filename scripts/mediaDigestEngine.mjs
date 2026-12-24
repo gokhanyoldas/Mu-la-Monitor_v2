@@ -225,6 +225,16 @@ function toSourceRecord(item) {
 export function normalizeMediaItems(rawItems = [], options = {}) {
   const now = options.now instanceof Date ? options.now : new Date();
   const items = Array.isArray(rawItems) ? rawItems : [];
+  const stats = options.stats;
+  if (stats && !stats.initialized) {
+    stats.input = items.length;
+    stats.initialized = true;
+  }
+  const drop = (reason = "geo") => {
+    if (!stats || stats.inClustering) return;
+    if (reason === "quake") stats.dropped_quake = (stats.dropped_quake || 0) + 1;
+    else stats.dropped_geo = (stats.dropped_geo || 0) + 1;
+  };
   const normalized = [];
 
   for (const raw of items) {
@@ -232,7 +242,10 @@ export function normalizeMediaItems(rawItems = [], options = {}) {
     try {
       // Dashboard snapshot'ları ("tabKey", `{`/`[`) ve bot/scanner alert'leri
       // sessizce elenir; hiçbir hata/başlık e-posta veya Telegram'a sızmaz.
-      if (isInternalSnapshotOrScannerItem(raw)) continue;
+      if (isInternalSnapshotOrScannerItem(raw)) {
+        drop("geo");
+        continue;
+      }
 
       const title = sanitizeDigestText(
         pickString(raw.title, raw.headline, raw.summary_title, raw.content, raw.description, raw.body),
@@ -263,12 +276,21 @@ export function normalizeMediaItems(rawItems = [], options = {}) {
       const text = `${title} ${summary} ${source}`;
       // Meme/tek-teşhis "bodrum katı" / "dip nokta" ve Muğla kurumu-olmayan
       // teknoloji spam'i (Huawei Pura X, iPhone, Samsung) bültenlenmez.
-      if (isNonGeographicDeepLevelNoise(text)) continue;
-      if (isUnrelatedMemeOrTechNoise(text)) continue;
+      if (isNonGeographicDeepLevelNoise(text)) {
+        drop("geo");
+        continue;
+      }
+      if (isUnrelatedMemeOrTechNoise(text)) {
+        drop("geo");
+        continue;
+      }
       // Strict geography: yabancı/bounds dışı depremler (Alaska, CA, Kimbe,
       // koordinat 35.0–38.2 / 26.0–30.5 dışı, koordinatsız yabancı yer) sessizce
       // elenir; "Muğla açıklarında" etiketi asla yanlış coğrafyaya yazılmaz.
-      if (isQuakeText(text) && isForeignOrOutOfRangeQuake(text)) continue;
+      if (isQuakeText(text) && isForeignOrOutOfRangeQuake(text)) {
+        drop("geo");
+        continue;
+      }
       const institutions = extractInstitutions(text);
       const eventRegions = extractEventRegions(text);
       const magnitudes = extractMagnitudes(text);
@@ -664,7 +686,9 @@ export function clusterMediaItems(rawItems = [], options = {}) {
   const windowHours = Number.isFinite(Number(options.windowHours))
     ? Number(options.windowHours)
     : 24;
-  const normalized = normalizeMediaItems(rawItems, { now });
+  const stats = options.stats;
+  if (stats) stats.inClustering = true;
+  const normalized = normalizeMediaItems(rawItems, { now, stats });
   const clusters = [];
 
   for (const item of [...normalized].sort(compareNewestFirst)) {
@@ -683,9 +707,13 @@ export function clusterMediaItems(rawItems = [], options = {}) {
     if (!quake) return true;
     const maxMag = Math.max(...(cluster.magnitudes || []).map(Number).filter(Number.isFinite), -Infinity);
     const multi = (cluster.sourceCount || 1) >= 2;
-    if (!multi && Number.isFinite(maxMag) && maxMag < 3.0) return false;
+    if (!multi && Number.isFinite(maxMag) && maxMag < 3.0) {
+      if (stats) stats.dropped_quake = (stats.dropped_quake || 0) + 1;
+      return false;
+    }
     return true;
   });
+  if (stats) stats.inClustering = false;
   return finalized.sort((a, b) => {
     const srcDiff = (b.sourceCount || 1) - (a.sourceCount || 1);
     if (srcDiff !== 0) return srcDiff;
@@ -772,14 +800,16 @@ export function buildMediaDigest(inputs = {}) {
   } catch (error) {
     console.warn("[Medya] Girdi okunamadı: boş bültenle devam ediliyor");
   }
-  const normalized = normalizeMediaItems(rawItems, { now });
+  const stats = { input: rawItems.length, dropped_geo: 0, dropped_quake: 0, dropped_no_url: 0, kept: 0 };
+  const normalized = normalizeMediaItems(rawItems, { now, stats });
 
   let clusters;
   try {
-    clusters = clusterMediaItems(normalized, { now });
+    clusters = clusterMediaItems(normalized, { now, stats });
   } catch (error) {
     // Kümeleme hatası olsa bile tekil kayıtlarla devam et; teslimat durmasın.
     console.warn("[Medya] Kümeleme hatası: tekil kayıtlarla devam ediliyor");
+    if (stats) stats.inClustering = false;
     clusters = normalized.map((item) => ({
       ...item,
       sources: [item.sourceRecord].filter(Boolean),
@@ -822,10 +852,17 @@ export function buildMediaDigest(inputs = {}) {
     MEDIA_SECTIONS.map((definition) => [definition.id, sections.find((s) => s.id === definition.id)?.items.length ?? 0])
   );
 
+  const gateDiagnostics = {
+    ...stats,
+    dropped_no_url: items.filter((item) => !item.url).length,
+    kept: items.length,
+  };
+
   return {
     generatedAt: now.toISOString(),
     items,
     sections,
+    gateDiagnostics,
     counts: {
       total: items.length,
       sources: items.reduce((sum, item) => sum + item.sourceCount, 0),
@@ -1243,6 +1280,119 @@ export function buildMediaMonitoringEmail(inputs = {}) {
 export function buildMediaMonitoringText(inputs = {}) {
   const digest = buildMediaDigest(inputs);
   return renderMediaDigestText(digest, { now: inputs.now, siteUrl: inputs.siteUrl });
+}
+
+const GATE_BANNED_PATTERNS = [
+  /ortalama duygu/i,
+  /baseline\s*~?\s*[\d.,]+\s*\/?\s*(?:sa|saat)/i,
+  /[×x]\s*[\d.,]+\s*art[iı][şs]/i,
+  /\bspike[ _-]?scan(?:ner)?\b/i,
+  /\bşehir\s+nabz[ıi]\b/i,
+  /\bani\s+yo[ğg]unluk\s+s[ıi][çc]ramas[ıi]/i,
+  /\bprotocol\s+change:/i,
+  /\bprotokol\s+değişikliği\b/i,
+  /\bDEMO\b/i,
+  /\bgenel\b(?=\s*:)/i,
+  /\b\d+\s+(?:kayıt|sinyal|gönderi|gelişme|başlık)\s+(?:işlendi|incelendi|analiz\s+edildi)/i,
+  /\bolumlu\s+\d+\s*\/\s*olumsuz\s+\d+\s*\/\s*n[oö]tr\s+\d+/i,
+];
+
+function stripTagsLite(value) {
+  return String(value ?? "")
+    .replace(/<[^>]+>/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function isValidHttpUrl(value) {
+  const match = String(value ?? "").match(/href=["'](https?:\/\/[^"']+)["']/i)
+    || String(value ?? "").match(/(https?:\/\/[^\s<>"']+)/i);
+  if (!match) return false;
+  try {
+    const parsed = new URL(match[1]);
+    return parsed.protocol === "http:" || parsed.protocol === "https:";
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Quality gate sayacı — düz (Google Alerts) akış ile eski bullet akışını birlikte
+ * tanır. PR #125'in düz akışına geçmesiyle `•`/`<li>` tabanlı sayaç 0 dönüyordu;
+ * şimdi HTML item bloklarını (veya metin bloklarını) doğrudan sayar.
+ * Kriter: metin ≥15 karakter, yasaklı telemetri yokü ve (HTML'de) geçerli kaynak linki.
+ */
+export function countVerifiedDigestItemsFromContent({ html = "", text = "" } = {}) {
+  const htmlStr = String(html ?? "");
+  const textStr = String(text ?? "");
+  const flatCandidates = new Map();
+  const legacyCandidates = new Map();
+  const addFlat = (raw) => {
+    const clean = stripTagsLite(raw);
+    if (!clean) return;
+    if (/Canlı Panel|Saha gözlemlerinizi|Muğla Monitör'ü Aç|Bu bülten yalnızca/i.test(clean)) return;
+    flatCandidates.set(clean, raw);
+  };
+  const addLegacy = (raw) => {
+    const clean = stripTagsLite(raw);
+    if (clean) legacyCandidates.set(clean, raw);
+  };
+
+  // Telegram düz akış: boş satırlarla ayrılmış bloklar; <b> başlık + geçerli link.
+  for (const block of htmlStr.split(/\n{2,}/)) {
+    if (/<b>[^<]{15,}/.test(block) && /href=["']https?:\/\//i.test(block) && !/^[•\-\*]\s*/m.test(block)) {
+      addFlat(block);
+    }
+  }
+
+  // E-posta düz akış: her öğe `padding:14px 0 16px;border-top:...` div'inde başlar.
+  for (const block of htmlStr.split(/padding:14px 0 16px;border-top:1px solid #e5e7eb/i)) {
+    if (/font-size:16px/.test(block) && /<a href=["']https?:\/\//i.test(block) && !/^[•\-\*]\s*/m.test(block)) {
+      addFlat(block);
+    }
+  }
+
+  const usedFlat = flatCandidates.size > 0;
+  const candidates = usedFlat ? flatCandidates : legacyCandidates;
+
+  // Eski akış (• / <li>) ve "Günün Özeti" paragrafları yalnızca düz akış yoksa.
+  if (!usedFlat) {
+    for (const line of `${htmlStr}\n${textStr}`.split("\n")) {
+      const trimmed = line.trim();
+      if (/^[•\-\*]/.test(trimmed) || /^<li[^>]*>/i.test(trimmed)) addLegacy(trimmed);
+    }
+    const summary = `${htmlStr}\n${textStr}`.split(/Günün Özeti|GÜNÜN ÖZETİ/i)[1];
+    if (summary) {
+      for (const paragraph of summary.split(/<\/p>|\n\n|\.\s+/)) {
+        const clean = stripTagsLite(paragraph);
+        if (clean.length >= 20) addLegacy(clean);
+      }
+    }
+  }
+
+  let count = 0;
+  for (const [candidate, raw] of candidates) {
+    if (candidate.length < 15) continue;
+    if (GATE_BANNED_PATTERNS.some((pattern) => pattern.test(candidate))) continue;
+    const hasUrl = /href=["']?https?:/i.test(raw) || /https?:\/\//i.test(candidate);
+    if (!hasUrl) continue;
+    if (!isValidHttpUrl(raw)) continue;
+    count += 1;
+  }
+  return count;
+}
+
+/** Eski imza: e-posta içeriği ({ html, text }) ile gate sayacı. */
+export function countVerifiedDigestItems(emailContent) {
+  return countVerifiedDigestItemsFromContent({
+    html: emailContent?.html ?? "",
+    text: emailContent?.text ?? "",
+  });
+}
+
+/** Eski imza: Telegram HTML ile gate sayacı. */
+export function countVerifiedDigestItemsTelegram(htmlText) {
+  return countVerifiedDigestItemsFromContent({ html: htmlText ?? "", text: "" });
 }
 
 export {

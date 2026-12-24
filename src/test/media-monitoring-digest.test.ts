@@ -33,6 +33,8 @@ import {
 } from "../../scripts/agent-collect.mjs";
 import { buildAgentTelegramDigestHtml } from "../../scripts/agent-format.mjs";
 import { buildNewsletterEmailContent } from "../../api/_lib/newsletterMailer.mjs";
+import { countVerifiedDigestItems } from "../../api/_lib/newsletterMailer.mjs";
+import { countVerifiedDigestItemsTelegram } from "../../api/_lib/telegramDigestFormatter.mjs";
 
 const NOW = new Date("2026-12-19T10:00:00Z");
 const SECTION_TITLES = [
@@ -1111,6 +1113,190 @@ describe("16:54 canlı veri kalitesi — strict coğrafya, aynı gün birleştir
       expect(telegram.trim().endsWith("…")).toBe(false);
       expect((telegram.match(/<\/a>/g) || []).length).toBe((telegram.match(/<a /g) || []).length);
       expect(telegram).toContain("Muğla Monitör — Günlük Bülten");
+    });
+
+    it("canlı şekil (213 social_posts + RSS başlıkları + alerts_derived) gate'ten geçer", () => {
+      const socialPosts = Array.from({ length: 10 }, (_, index) => ({
+        id: `social-${index}`,
+        title: `Bodrum'da yol bakımı çalışması ${index + 1}`,
+        summary: `İnşaat trafiğini kesiyor, vatandaşlar bilgilendirildi. ${index + 1}`,
+        url: `https://example.com/social/${index + 1}`,
+        source: "Twitter",
+        platform: "twitter",
+        sentiment: "neutral",
+        published_at: `2026-12-24T09:${String(index % 60).padStart(2, "0")}:00Z`,
+      }));
+      const rssHeadlines = Array.from({ length: 5 }, (_, index) => ({
+        id: `rss-${index}`,
+        title: `Marmaris'te asfalt yenileme işi ${index + 1}`,
+        summary: `Yol bakımı trafik yavaşlıyor, ehliyet velidarlığı duyuruldu. ${index + 1}`,
+        url: `https://example.com/rss/${index + 1}`,
+        source: "Yerel Gazete",
+        platform: "rss_fallback",
+        published_at: `2026-12-24T08:${String(index % 60).padStart(2, "0")}:00Z`,
+      }));
+      const alertsDerived = [
+        {
+          title: "Datça açıklarında 3,1 büyüklüğünde deprem",
+          summary: "AFAD verisine göre sarsıntı hissedildi.",
+          url: "https://example.com/alerts-31",
+          source: "AFAD",
+          platform: "rss_fallback",
+          published_at: "2026-12-24T07:00:00Z",
+        },
+        {
+          title: "Datça açıklarında 2,3 büyüklüğünde deprem",
+          summary: "Tek kaynak küçük sarsıntı.",
+          url: "https://example.com/alerts-23",
+          source: "USGS",
+          platform: "rss_fallback",
+          published_at: "2026-12-24T06:00:00Z",
+        },
+        {
+          title: "M 4.5 - 14 km SW of Hope, Alaska",
+          summary: "USGS kaydı.",
+          url: "https://example.com/alerts-alaska",
+          source: "USGS",
+          platform: "rss_fallback",
+          published_at: "2026-12-24T05:00:00Z",
+        },
+      ];
+
+      const email = buildMediaMonitoringEmail({
+        socialPosts,
+        monitorData: rssHeadlines,
+        alerts: alertsDerived,
+        now: NOW,
+        siteUrl: "https://muglamonitor.example.com",
+      });
+      const telegram = buildMediaMonitoringTelegramHtml({
+        socialPosts,
+        monitorData: rssHeadlines,
+        alerts: alertsDerived,
+        now: NOW,
+        siteUrl: "https://muglamonitor.example.com",
+      });
+
+      expect(email.text).toContain("3,1 büyüklüğünde deprem");
+      expect(email.text).not.toContain("Hope, Alaska");
+      expect(email.text).not.toContain("2,3 büyüklüğünde deprem");
+      expect(telegram).toContain("3,1 büyüklüğünde deprem");
+      expect(telegram).not.toContain("Hope, Alaska");
+      expect(telegram).not.toContain("2,3 büyüklüğünde deprem");
+
+      expect(countVerifiedDigestItems(email)).toBeGreaterThanOrEqual(2);
+      expect(countVerifiedDigestItemsTelegram(telegram)).toBeGreaterThanOrEqual(2);
+    });
+
+    it("canlı şema (social_posts 'content' + RSS 'content' + [İlçe] alert_events) her iki kanalda da gate'ten geçer", () => {
+      // Gerçek social_posts şeması: content/region/url, 'title' yok.
+      const socialPosts = Array.from({ length: 213 }, (_, i) => {
+        const districts = ["Bodrum", "Marmaris", "Fethiye", "Menteşe", "Milas", "Datça", "Ula"];
+        const district = districts[i % districts.length];
+        return {
+          id: `social-${i}`,
+          platform: "twitter",
+          author: "Yerel Paylaşımcı",
+          content: `${district}'da yol bakımı ve inşaat çalışması devam ediyor. Vatandaşlar trafik yoğunluğunu bildiriyor. #${i}`,
+          sentiment: "neutral",
+          region: district,
+          url: `https://example.com/social/${i + 1}`,
+          keywords_matched: [district, "yol bakımı"],
+          raw_metadata: { origin: "twitter-collect" },
+          published_at: `2026-12-24T09:${String(i % 60).padStart(2, "0")}:00Z`,
+          collected_at: `2026-12-24T09:${String(i % 60).padStart(2, "0")}:00Z`,
+        };
+      });
+
+      // fetchOpenSourceRssFallback şekli: content = başlık, region.
+      const rssHeadlines = Array.from({ length: 15 }, (_, i) => {
+        const districts = ["Marmaris", "Bodrum", "Fethiye", "Milas", "Datça"];
+        const district = districts[i % districts.length];
+        return {
+          id: `rss-${i}`,
+          platform: "rss_fallback",
+          author: "Yerel Gazete",
+          content: `${district}'da asfalt yenileme ve yol kapatması ${i + 1}`,
+          description: `Yol bakımı ekipleri çalışıyor, trafik yavaşlaması bekleniyor. ${i + 1}`,
+          contentSnippet: `Yol bakımı ekipleri çalışıyor, trafik yavaşlaması bekleniyor. ${i + 1}`,
+          sentiment: "neutral",
+          region: district,
+          url: `https://example.com/rss/${i + 1}`,
+          keywords_matched: [district, "asfalt"],
+          raw_metadata: { origin: "google_news_rss_fallback:Google News (Muğla Genel)" },
+          published_at: `2026-12-24T08:${String(i % 60).padStart(2, "0")}:00Z`,
+          collected_at: NOW.toISOString(),
+        };
+      });
+
+      // agent-dedupe köprüsü biçimi: title = "[İlçe] ..." (köşeli ayraçla başlıyor).
+      const alertsDerived = [
+        {
+          type: "deprem",
+          severity: "high",
+          title: "[Datça] Deprem hissedildi 3,1 büyüklüğünde",
+          body: "AFAD verisine göre sarsıntı hissedildi.",
+          source: "autonomous-intel-agent",
+          url: "https://example.com/alerts-31",
+          metadata: { district: "Datça", source_url: "https://example.com/alerts-31", origin: "social_posts_bridge", published_at: "2026-12-24T07:00:00Z" },
+          created_at: "2026-12-24T07:00:00Z",
+        },
+        {
+          type: "deprem",
+          severity: "medium",
+          title: "[Datça] Küçük sarsıntı 2,3 büyüklüğünde",
+          body: "Tek kaynak küçük sarsıntı.",
+          source: "autonomous-intel-agent",
+          url: "https://example.com/alerts-23",
+          metadata: { district: "Datça", source_url: "https://example.com/alerts-23", origin: "social_posts_bridge", published_at: "2026-12-24T06:00:00Z" },
+          created_at: "2026-12-24T06:00:00Z",
+        },
+        {
+          type: "deprem",
+          severity: "medium",
+          title: "[Hope] M 4.5 deprem ABD'de",
+          body: "USGS kaydı.",
+          source: "autonomous-intel-agent",
+          url: "https://example.com/alerts-alaska",
+          metadata: { district: "Hope", source_url: "https://example.com/alerts-alaska", origin: "social_posts_bridge", published_at: "2026-12-24T05:00:00Z" },
+          created_at: "2026-12-24T05:00:00Z",
+        },
+      ];
+
+      const allSocial = [...socialPosts, ...rssHeadlines];
+
+      const telegram = buildAgentTelegramDigestHtml({
+        socialPosts: allSocial,
+        monitorData: rssHeadlines,
+        alerts: alertsDerived,
+        now: NOW,
+        siteUrl: "https://muglamonitor.example.com",
+      });
+
+      const email = buildNewsletterEmailContent({
+        socialPosts: allSocial,
+        monitorData: rssHeadlines,
+        alerts: alertsDerived,
+        now: NOW,
+        siteUrl: "https://muglamonitor.example.com",
+      });
+
+      // Coğrafya filtresi: Hope/ABD depremi çıkarılmamalı
+      expect(telegram).not.toContain("Hope");
+      expect(email.text).not.toContain("Hope");
+      expect(email.html).not.toContain("Hope");
+
+      // M < 3.0 filtresi: Datça 2,3 tek-kaynaklı deprem çıkarılmamalı
+      expect(telegram).not.toContain("2,3 büyüklüğünde deprem");
+      expect(email.text).not.toContain("2,3 büyüklüğünde deprem");
+
+      // M >= 3.0 Muğla depremi korunmalı
+      expect(telegram).toContain("3,1 büyüklüğünde deprem");
+      expect(email.text).toContain("3,1 büyüklüğünde deprem");
+
+      // Kalite kapısı: her iki kanalda da en az 2 doğrulanmış öğe (gate eşiği)
+      expect(countVerifiedDigestItems(email)).toBeGreaterThanOrEqual(2);
+      expect(countVerifiedDigestItemsTelegram(telegram)).toBeGreaterThanOrEqual(2);
     });
   });
 });

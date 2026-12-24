@@ -9,7 +9,7 @@
 // 4. "Mutfak-Salon" ayrımını uygular: dahili senkronizasyon/düğüm/0-sinyal ifadelerini vatandaş bülteninden temizler.
 // 5. Protokol doğruluk koruması: yalnızca aktif Muğla protokol kayıtlarını alır, güncel Vali bilgisini doğrular.
 
-import { buildMediaDigest, renderMediaDigestTelegramHtml } from "../../scripts/mediaDigestEngine.mjs";
+import { buildMediaDigest, countVerifiedDigestItemsFromContent, renderMediaDigestTelegramHtml } from "../../scripts/mediaDigestEngine.mjs";
 import { isMuğlaRelevant } from "../../scripts/muglaRelevance.mjs";
 
 export const TELEGRAM_MAX_MESSAGE_LENGTH = 3900;
@@ -2615,63 +2615,5 @@ export function buildDailyDigestHtml({
  * Kriter: öğe metni ≥15 karakter VE (sourceUrl varsa geçerli http/https) VE yasaklı telemetri kalıbı YOK.
  */
 export function countVerifiedDigestItemsTelegram(htmlText) {
-  const bannedPatterns = [
-    /ortalama duygu/i,
-    /baseline\s*~?\s*[\d.,]+\s*\/?\s*(?:sa|saat)/i,
-    /[×x]\s*[\d.,]+\s*art[iı][şs]/i,
-    /\bspike[ _-]?scan(?:ner)?\b/i,
-    /\bşehir\s+nabz[ıi]\b/i,
-    /\bani\s+yo[ğg]unluk\s+s[ıi][çc]ramas[ıi]/i,
-    /\bprotocol\s+change:/i,
-    /\bprotokol\s+değişikliği\b/i,
-    /\bDEMO\b/i,
-    /\bgenel\b(?=\s*:)/i, // "Genel:" gibi ham kategori etiketi
-    /\b\d+\s+(?:kayıt|sinyal|gönderi|gelişme|başlık)\s+(?:işlendi|incelendi|analiz\s+edildi)/i,
-    /\bolumlu\s+\d+\s*\/\s*olumsuz\s+\d+\s*\/\s*n[oö]tr\s+\d+/i,
-  ];
-
-  function isBanned(text) {
-    return bannedPatterns.some((re) => re.test(text));
-  }
-
-  function hasValidSourceUrl(text) {
-    const urlMatch = text.match(/href=["'](https?:\/\/[^"']+)["']/i);
-    if (!urlMatch) return false;
-    try {
-      const u = new URL(urlMatch[1]);
-      return u.protocol === "http:" || u.protocol === "https:";
-    } catch {
-      return false;
-    }
-  }
-
-  // Bullet maddelerini ara (• ile başlayan satırlar)
-  const bulletLines = htmlText.split("\n").filter((line) => {
-    const trimmed = line.trim();
-    return /^[•]/.test(trimmed) || trimmed.startsWith("•");
-  });
-
-  let count = 0;
-  for (const line of bulletLines) {
-    const cleanText = line.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
-    if (cleanText.length < 15) continue;
-    if (isBanned(cleanText)) continue;
-    const hasSource = /Kaynak\s*↗|href=["']https?:\/\//i.test(line);
-    if (hasSource && !hasValidSourceUrl(line)) continue;
-    count += 1;
-  }
-
-  // Ayrıca Günün Özeti bölümündeki anlamlı paragrafları da say (bullet yoksa)
-  if (count === 0) {
-    const summarySection = htmlText.split(/Günün Özeti/i)[1];
-    if (summarySection) {
-      const paras = summarySection
-        .split(/<\/p>|\n\n|\.\s+/)
-        .map((p) => p.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim())
-        .filter((p) => p.length >= 20 && !isBanned(p));
-      count = Math.min(paras.length, 3);
-    }
-  }
-
-  return count;
+  return countVerifiedDigestItemsFromContent({ html: htmlText ?? "", text: "" });
 }

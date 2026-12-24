@@ -135,6 +135,22 @@ export async function sendDailyTelegramDigestFromAgent({
     const verifiedItemCount = countVerifiedDigestItemsTelegram(htmlText);
     if (verifiedItemCount < 2) {
       const warnMsg = `Quality gate failed: only ${verifiedItemCount} verified item(s) in Telegram digest; aborting dispatch.`;
+      let diagnostics = null;
+      try {
+        diagnostics = buildMediaDigest({
+          socialPosts: fallbackSocialPosts,
+          monitorData,
+          alerts,
+          protocolMembers,
+          now,
+        }).gateDiagnostics;
+      } catch {
+        diagnostics = null;
+      }
+      console.warn("[1. Ajan] quality gate rejected", {
+        verified: verifiedItemCount,
+        ...(diagnostics || {}),
+      });
       recordWarning("Telegram günlük bülten quality gate", warnMsg);
       console.log(`[1. Ajan] ${warnMsg}`);
       return {
