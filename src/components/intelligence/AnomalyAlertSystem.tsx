@@ -20,7 +20,7 @@ export const AnomalyAlertSystem = () => {
 
   useEffect(() => {
     checkForAnomalies();
-    const interval = setInterval(checkForAnomalies, 10000);
+    const interval = setInterval(checkForAnomalies, 5 * 60 * 1000);
     return () => clearInterval(interval);
     // The interval intentionally captures the initial checker for this mounted alert surface.
     // eslint-disable-next-line react-hooks/exhaustive-deps

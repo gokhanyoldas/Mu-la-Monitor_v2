@@ -2,8 +2,15 @@
 // Edge functions call readLiveCache before hitting external APIs and
 // writeLiveCache after a successful fetch, so the dashboard keeps working
 // (with stale data) even when an upstream API is down.
+//
+// writeLiveCache compares a SHA-256 hash of the incoming payload (volatile
+// timestamps excluded) with the stored payload and skips the upsert when the
+// content is unchanged. saveRowIfChanged does the same for row-level tables
+// (social_trends, ai_summaries, anomaly_alerts, protocol_scrape_status).
 
 import { createClient, type SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { hashContent } from "./content-hash.ts";
+import { logError } from "./log.ts";
 
 let client: SupabaseClient | null = null;
 
@@ -38,30 +45,164 @@ export async function readLiveCache<T = unknown>(
   return { data: data.data as T, fetched_at: data.fetched_at, fresh: ageMs < ttlMs };
 }
 
+export interface CacheWriteResult {
+  written: boolean;
+  skipped: boolean;
+  hash: string;
+  reason?: "no-client" | "unchanged" | "error";
+  error?: string;
+}
+
+/**
+ * Write a live_data_cache row only when its content changed.
+ * Volatile timestamps are ignored for the comparison, so a cron run that
+ * returns identical data does not write (or Realtime-broadcast) the row.
+ */
 export async function writeLiveCache(
   dataType: string,
   payload: unknown,
   ttlMs: number,
   source?: string,
-): Promise<void> {
+): Promise<CacheWriteResult> {
   const sb = getServiceClient();
-  if (!sb) return;
+  if (!sb) return { written: false, skipped: true, hash: "", reason: "no-client" };
+
+  const hash = await safeHash(payload);
+  const { data: existing, error: selectError } = await sb
+    .from("live_data_cache")
+    .select("data, error")
+    .eq("data_type", dataType)
+    .maybeSingle();
+
+  if (selectError) {
+    // Fail open: a failed read must not prevent the refresh.
+    logError("live_data_cache", selectError, { dataType, phase: "hash-check" });
+  } else if (existing?.data && !existing.error && hash) {
+    const existingHash = await safeHash(existing.data);
+    if (existingHash && existingHash === hash) {
+      return { written: false, skipped: true, hash, reason: "unchanged" };
+    }
+  }
+
+  const now = new Date().toISOString();
   const { error } = await sb.from("live_data_cache").upsert(
     {
       data_type: dataType,
       data: payload,
-      fetched_at: new Date().toISOString(),
+      fetched_at: now,
       expires_at: new Date(Date.now() + ttlMs).toISOString(),
       source: source ?? null,
       error: null,
     },
     { onConflict: "data_type" },
   );
-  if (error) console.error(`[cache] write failed for ${dataType}:`, error.message);
+  if (error) {
+    logError("live_data_cache", error, { dataType, phase: "write" });
+    return { written: false, skipped: false, hash, reason: "error", error: error.message };
+  }
+  return { written: true, skipped: false, hash };
 }
 
 export async function writeCacheError(dataType: string, message: string): Promise<void> {
   const sb = getServiceClient();
   if (!sb) return;
   await sb.from("live_data_cache").update({ error: message }).eq("data_type", dataType);
+}
+
+async function safeHash(value: unknown): Promise<string> {
+  try {
+    return await hashContent(value);
+  } catch (err) {
+    logError("_shared/content-hash", err, { phase: "hash" });
+    return "";
+  }
+}
+
+export interface SaveIfChangedOptions<T extends Record<string, unknown>> {
+  table: string;
+  /** Column values used to find the row (and to update it if it has no id). */
+  match: Record<string, unknown>;
+  /** Full row to insert when no match exists. */
+  row: T;
+  /** When the row exists, update only these columns (defaults to the full row). */
+  fields?: Record<string, unknown>;
+  /** Pick the latest matching row when the key is not unique. */
+  orderBy?: string;
+  /** Stable hash input for both the new and existing row. Defaults to `fields ?? row`. */
+  hashInput?: (row: T) => unknown;
+  select?: string;
+}
+
+export interface SaveResult {
+  written: boolean;
+  skipped: boolean;
+  hash: string;
+  reason?: "no-client" | "unchanged" | "error";
+  error?: string;
+}
+
+type Row = Record<string, any>;
+
+function pick(
+  source: Record<string, unknown>,
+  keys: Record<string, unknown> | undefined,
+): Record<string, unknown> {
+  if (!keys) return source;
+  const out: Record<string, unknown> = {};
+  for (const key of Object.keys(keys)) out[key] = source[key];
+  return out;
+}
+
+/**
+ * Insert or update a row only when its stable content differs from the stored
+ * row. Used by cron collectors so unchanged snapshots do not cause writes or
+ * Realtime broadcasts. The update is scoped to the row id (or the match key).
+ */
+export async function saveRowIfChanged<T extends Record<string, unknown>>(
+  opts: SaveIfChangedOptions<T>,
+): Promise<SaveResult> {
+  const sb = getServiceClient();
+  if (!sb) return { written: false, skipped: true, hash: "", reason: "no-client" };
+
+  const hashInput = opts.hashInput
+    ?? ((row: T) => pick(row as Record<string, unknown>, opts.fields));
+  const hash = await safeHash(hashInput(opts.row));
+  const selectCols = opts.select ?? "*";
+
+  let query = sb.from(opts.table).select(selectCols).match(opts.match);
+  if (opts.orderBy) query = query.order(opts.orderBy, { ascending: false }).limit(1);
+  const { data: existingRows, error: selectError } = await query;
+  if (selectError) {
+    logError(opts.table, selectError, { phase: "select", table: opts.table });
+    return { written: false, skipped: false, hash, reason: "error", error: selectError.message };
+  }
+
+  const existing = (Array.isArray(existingRows) ? existingRows[0] : existingRows) as Row | undefined;
+  if (existing) {
+    const existingHash = opts.hashInput
+      ? await safeHash(opts.hashInput(existing as T))
+      : await safeHash(pick(existing, opts.fields));
+    if (hash && existingHash && existingHash === hash) {
+      return { written: false, skipped: true, hash, reason: "unchanged" };
+    }
+
+    const payload = opts.fields ?? opts.row;
+    const update = sb.from(opts.table).update(payload);
+    const { id } = existing;
+    const { error } = id
+      ? await update.eq("id", id)
+      : await update.match(opts.match);
+    if (error) {
+      logError(opts.table, error, { phase: "update", table: opts.table });
+      return { written: false, skipped: false, hash, reason: "error", error: error.message };
+    }
+    return { written: true, skipped: false, hash };
+  }
+
+  const { error } = await sb.from(opts.table).insert(opts.row);
+  if (error) {
+    logError(opts.table, error, { phase: "insert", table: opts.table });
+    return { written: false, skipped: false, hash, reason: "error", error: error.message };
+  }
+  return { written: true, skipped: false, hash };
 }

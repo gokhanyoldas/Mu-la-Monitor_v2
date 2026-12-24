@@ -23,7 +23,7 @@ class DataSyncService {
   };
 
   private listeners: Set<(status: SyncStatus) => void> = new Set();
-  private refreshIntervalMs = 5 * 60 * 1000; // 5 minutes
+  private refreshIntervalMs = 15 * 60 * 1000; // 15 minutes
 
   async startSync(intervalMs?: number) {
     if (intervalMs) {

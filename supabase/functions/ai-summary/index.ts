@@ -6,6 +6,8 @@ import {
   checkRateLimit,
   buildRateLimitResponse,
 } from "../_shared/auth.ts";
+import { saveRowIfChanged } from "../_shared/cache.ts";
+import { logCron, logError } from "../_shared/log.ts";
 
 const GEMINI_URL =
   "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent";
@@ -179,10 +181,21 @@ serve(async (req) => {
     const gemData = await gemRes.json();
     const summary = gemData?.candidates?.[0]?.content?.parts?.[0]?.text ?? "Özet üretilemedi.";
     const today = new Date().toISOString().split("T")[0];
-    await supabase.from("ai_summaries").upsert(
-      { type: body.type, summary, generated_at: new Date().toISOString(), date: today },
-      { onConflict: "type,date" }
-    );
+    const saved = await saveRowIfChanged({
+      table: "ai_summaries",
+      match: { type: body.type, date: today },
+      row: { type: body.type, summary, generated_at: new Date().toISOString(), date: today },
+      // generated_at artefaktıdır; metin aynıysa yeniden yazma.
+      hashInput: (row: any) => ({ type: row.type, summary: row.summary, date: row.date }),
+    });
+    if (saved.reason === "error") {
+      logError("ai-summary", new Error(saved.error ?? "ai_summaries write failed"), { type: body.type });
+    }
+    logCron("ai-summary", saved.reason === "error" ? "partial" : "ok", {
+      type: body.type,
+      written: saved.written ? 1 : 0,
+      skipped: saved.skipped ? 1 : 0,
+    });
 
     return new Response(
       JSON.stringify({

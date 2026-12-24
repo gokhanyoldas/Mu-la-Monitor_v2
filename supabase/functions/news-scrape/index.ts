@@ -14,6 +14,7 @@ import { analyzeText } from "../_shared/nlp.ts";
 import { canonicalizeUrl } from "../_shared/url.ts";
 import { fetchWithRetry, mapWithConcurrency } from "../_shared/fetch.ts";
 import { loadOpenCircuitNames, recordSourceHealth } from "../_shared/source-health.ts";
+import { logCron, logWarn } from "../_shared/log.ts";
 
 const USER_AGENTS = [
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36",
@@ -278,7 +279,6 @@ Deno.serve(async (req) => {
         latencyMs: outcome.latencyMs,
       });
     } catch (err) {
-      console.warn(`[news-scrape] ${src.name} işlenemedi:`, err);
       stats[src.name].status = "error";
       await recordSourceHealth(sb, {
         name: src.name,
@@ -290,6 +290,16 @@ Deno.serve(async (req) => {
       });
     }
   });
+
+  const failedSources = Object.keys(stats)
+    .filter((name) => stats[name].status === "error");
+  if (failedSources.length > 0) {
+    // 13+ kaynak için tek satırlık özet (kaynak başına ayrı log yok).
+    logWarn("news-scrape", "source_errors", {
+      count: failedSources.length,
+      sources: failedSources.slice(0, 5).join(","),
+    });
+  }
 
   const summary = Object.values(stats).reduce(
     (acc, s) => {
@@ -303,6 +313,15 @@ Deno.serve(async (req) => {
     },
     { sources: 0, fetched: 0, inserted: 0, duplicates: 0, errors: 0, skipped: 0 },
   );
+
+  logCron("news-scrape", failedSources.length > 0 ? "partial" : "ok", {
+    batch: batch ?? "ALL",
+    written: summary.inserted,
+    skipped: summary.skipped,
+    sources: summary.sources,
+    duplicates: summary.duplicates,
+    failed_sources: failedSources.length,
+  });
 
   return new Response(JSON.stringify({ ok: true, batch: batch ?? "ALL", summary, stats }),
     { headers: { "Content-Type": "application/json" } });

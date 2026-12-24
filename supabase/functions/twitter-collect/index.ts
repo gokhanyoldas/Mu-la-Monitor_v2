@@ -8,6 +8,7 @@ import { authorizeRequest } from "../_shared/auth.ts";
 import { getServiceClient } from "../_shared/cache.ts";
 import { analyzeText } from "../_shared/nlp.ts";
 import { canonicalizeUrl } from "../_shared/url.ts";
+import { logCron, logWarn } from "../_shared/log.ts";
 
 const TWITTER_API = "https://api.twitter.com/2";
 const SEARCH_QUERY =
@@ -137,6 +138,7 @@ Deno.serve(async (req) => {
       job_type: "twitter_fetch", payload: { query: SEARCH_QUERY },
       run_after: new Date(Date.now() + backoffSec * 1000).toISOString(), priority: 50,
     });
+    logWarn("twitter-collect", "rate_limited", { retry_in_sec: backoffSec });
     return new Response(JSON.stringify({ ok: true, rateLimited: true, retryInSec: backoffSec }),
       { headers: { "Content-Type": "application/json" } });
   }
@@ -169,6 +171,14 @@ Deno.serve(async (req) => {
       lon: nlp.lon,
     }, { onConflict: "content_hash", ignoreDuplicates: true });
     if (!error) inserted++;
+  }
+
+  if (inserted > 0) {
+    logCron("twitter-collect", "ok", {
+      fetched: tweets.length,
+      written: inserted,
+      skipped: tweets.length - inserted,
+    });
   }
 
   return new Response(JSON.stringify({ ok: true, fetched: tweets.length, inserted }),
