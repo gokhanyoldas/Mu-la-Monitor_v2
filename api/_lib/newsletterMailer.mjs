@@ -40,8 +40,10 @@ import {
 } from "./telegramDigestFormatter.mjs";
 import {
   buildMediaDigest,
+  renderMediaDigestHtml,
   renderMediaDigestSectionsHtml,
   renderMediaDigestSectionsText,
+  renderMediaDigestText,
 } from "../../scripts/mediaDigestEngine.mjs";
 import { isEmergencyText } from "../../scripts/mediaWatchlist.mjs";
 
@@ -421,6 +423,20 @@ export function buildNewsletterEmailContent({
       console.warn("[Bülten] Medya bülteni oluşturulamadı, legacy akışa düşülüyor");
       mediaDigest = null;
     }
+  }
+
+  // Google Alerts / Talkwalker tarzı düz akış: tek beyaz e-posta, bölüm başlığı yok.
+  if (mediaDigest) {
+    return {
+      subject: NEWSLETTER_SUBJECT,
+      html: renderMediaDigestHtml(mediaDigest, {
+        now,
+        siteUrl: safeSiteUrl,
+        unsubscribeUrl,
+      }),
+      text: renderMediaDigestText(mediaDigest, { now, siteUrl: safeSiteUrl }),
+      counts: mediaDigest.counts,
+    };
   }
 
   const scopeLabel = hasSelectedDistricts

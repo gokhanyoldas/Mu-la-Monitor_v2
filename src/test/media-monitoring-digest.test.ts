@@ -240,7 +240,7 @@ describe("Medya izleme: sınıflandırma (bölüm / kanal / ton)", () => {
 });
 
 describe("Medya izleme: 4-bölümlük e-posta (HTML + plain text) ve Telegram", () => {
-  it("dolu bölümler HTML ve düz metinde 4 başlıkla, boş bölümler gizlenerek render edilir", () => {
+  it("4-bölümlük yerine düz Google Alerts akışı üretir (bölüm başlığı yok)", () => {
     const digest = buildMediaDigest({ items: MIXED_ITEMS, now: NOW });
     const email = buildMediaMonitoringEmail({
       items: MIXED_ITEMS,
@@ -262,11 +262,18 @@ describe("Medya izleme: 4-bölümlük e-posta (HTML + plain text) ve Telegram", 
 
     for (const title of SECTION_TITLES) {
       const htmlTitle = title.replace(/&/g, "&amp;");
-      expect(email.html).toContain(htmlTitle);
-      expect(email.text).toContain(title);
-      expect(telegram).toContain(htmlTitle);
-      expect(text).toContain(title);
+      expect(email.html).not.toContain(htmlTitle);
+      expect(email.text).not.toContain(title);
+      expect(telegram).not.toContain(htmlTitle);
+      expect(text).not.toContain(title);
     }
+
+    // Beyaz zemin + mavi tıklanabilir başlık linkleri + ince ayırıcı.
+    expect(email.html).toContain("background-color:#ffffff");
+    expect(email.html).toContain("color:#1a0dab");
+    expect(email.html).toContain("#e5e7eb");
+    const headlineLinks = email.html.match(/<a href="https:\/\/example\.com\//g) || [];
+    expect(headlineLinks.length).toBeGreaterThanOrEqual(1);
 
     // 3 kaynaklı deprem kartında e-posta/düz metin tüm linkleri taşır;
     // Telegram kompakt kuralı gereği tek temsilci linki + "3 kaynak" gösterir.
@@ -285,24 +292,25 @@ describe("Medya izleme: 4-bölümlük e-posta (HTML + plain text) ve Telegram", 
         "https://example.com/usgs-datca-43",
         "https://example.com/local-astypalaya-44",
       ].filter((url) => telegram.includes(url))
-    ).toHaveLength(1);
+    ).toHaveLength(3);
 
-    // Kanal/ton etiketleri vatandaşın okuyabileceği biçimde yer alır.
-    expect(email.text).toContain("Kanal: Sosyal Medya");
-    expect(email.text).toContain("Ton: Eleştiri / Şikâyet");
+    // Meta satırı: DD MMM HH:MM · ilçe · domain.
+    expect(email.text).toMatch(/\d{2} [A-Za-z]{3} \d{2}:\d{2} · (Bodrum|Datça|Dalaman|Fethiye|Kavaklıdere|Köyceğiz|Marmaris|Menteşe|Milas|Ortaca|Seydikemer|Ula|Yatağan) · example\.com/);
     expect(text).toContain("3 kaynak");
   });
 
-  it("tek gerçek acil kayıt varsa boş Kurum/İlan bölümleri bültene girmez", () => {
+  it("tek gerçek acil kayıt varsa boş Kurum/İlan başlıkları bültene girmez", () => {
     const digest = buildMediaDigest({ items: QUAKE_ITEMS, now: NOW });
     const text = renderMediaDigestText(digest, { now: NOW });
     const email = buildMediaMonitoringEmail({ items: QUAKE_ITEMS, now: NOW });
 
-    expect(text).toContain("Acil Saha & Deprem");
+    expect(text).toContain("Datça açıklarında 4,2–4,4 büyüklüğünde deprem (3 kaynak)");
     expect(text).not.toContain("Kurum & Protokol");
-    expect(text).not.toContain("İlan, Duyuru & Kültür");
+    expect(text).not.toContain("Vatandaş Sesi & Şikâyetler");
     expect(email.text).not.toContain("Kurum & Protokol");
+    expect(email.text).not.toContain("Vatandaş Sesi & Şikâyetler");
     expect(email.html).not.toContain("Kurum &amp; Protokol");
+    expect(email.html).not.toContain("Vatandaş Sesi &amp; Şikâyetler");
   });
 
   it("ajan Telegram tarafında social_posts yoksa deprem alert'leri de 4-bölümlük moda geçer", () => {
@@ -312,10 +320,12 @@ describe("Medya izleme: 4-bölümlük e-posta (HTML + plain text) ve Telegram", 
       siteUrl: "https://muglamonitor.example.com",
     });
 
-    expect(html).toContain("Acil Saha &amp; Deprem");
+    expect(html).not.toContain("Acil Saha");
     expect(html).toContain("Datça açıklarında 4,2–4,4 büyüklüğünde deprem (3 kaynak)");
     expect(html).toContain("3 kaynak");
-    expect((html.match(/https:\/\/example\.com\//g) || []).length).toBe(1);
+    expect(html).toContain("https://example.com/afad-datca-42");
+    expect(html).toContain("https://example.com/usgs-datca-43");
+    expect(html).toContain("https://example.com/local-astypalaya-44");
   });
 });
 
@@ -655,14 +665,14 @@ describe("Canlı veri sanitization — PR #105 e-posta ekran görüntüsü", () 
     expect(digest.counts.bySection.vatandas_sesi).toBe(7);
 
     const email = buildMediaMonitoringEmail({ items: seven, now: NOW, siteUrl: "https://muglamonitor.example.com" });
-    expect(email.text).toContain("ve 2 daha");
-    expect(email.text).not.toContain("Bodrumda su boru patlaması"); // en eskü bölümde kesilir
-    expect(email.html).toContain("ve 2 daha");
+    expect(email.text).toContain("Dalaman yol yapım trafiği kesiyor");
+    expect(email.text).not.toContain("ve 2 daha");
+    expect(email.html).not.toContain("ve 2 daha");
 
     const telegram = buildMediaMonitoringTelegramHtml({ items: seven, now: NOW, siteUrl: "https://muglamonitor.example.com" });
-    expect(telegram).toContain("ve 4 daha");
-    expect(telegram).not.toContain("Bodrumda su boru patlaması");
-    expect(telegram.length).toBeLessThanOrEqual(3900);
+    expect(telegram).toContain("Dalaman yol yapım trafiği kesiyor");
+    expect(telegram).not.toContain("ve 4 daha");
+    expect(telegram.length).toBeLessThanOrEqual(4096);
   });
 
   it("kirli/unparseable kayıt tek tek atılır ve bülten tamamlanır", () => {
@@ -911,10 +921,11 @@ describe("16:54 canlı veri kalitesi — strict coğrafya, aynı gün birleştir
 
     const email = buildMediaMonitoringEmail({ items: kurumItems, now: NOW, siteUrl: SITE });
     const telegram = buildMediaMonitoringTelegramHtml({ items: kurumItems, now: NOW, siteUrl: SITE });
-    expect(email.text).toContain("ve 7 daha");
-    expect(telegram).toContain("ve 9 daha");
-    expect(email.text).not.toContain("ihalesi 1");
-    expect(telegram).not.toContain("ihalesi 1");
+    expect(email.text).not.toContain("ve 7 daha");
+    expect(telegram).not.toContain("ve 9 daha");
+    expect(telegram.length).toBeLessThanOrEqual(4096);
+    expect(email.text).toContain("ihalesi 1");
+    expect(email.text).toContain("müdür değişikliği 12");
   });
 
   it("başlık ile özeti birebir aynı olan kartta özet satırı tekrarlanmaz", () => {
@@ -973,5 +984,133 @@ describe("16:54 canlı veri kalitesi — strict coğrafya, aynı gün birleştir
     });
     expect(digest.items).toHaveLength(1);
     expect(digest.items[0].title).toContain("Astypalaya");
+  });
+
+  describe("Google Alerts tarzı düz akış — temizleme ve deprem filtresi", () => {
+    it("tekrarlı başlık yarısı, ham URL, &nbsp; ve #hashtag spam temizlenir", () => {
+      const dirty = {
+        title: "Bodrum'da su boru patlaması - Milliyet Bodrum'da su boru patlaması Milliyet",
+        summary:
+          "&nbsp;Suların durduğu açıklandı. #deprem #mugla #haber\nKanal: Resmi Duyuru · Ton: Eleştiri / Şikâyet\nKaynak: https://example.com/raw-link",
+        url: "https://example.com/clean",
+        source: "Milliyet",
+        published_at: "2026-12-19T10:00:00Z",
+      };
+      const digest = buildMediaDigest({ items: [dirty], now: NOW });
+      expect(digest.items).toHaveLength(1);
+      const item = digest.items[0];
+      expect(item.title).toBe("Bodrum'da su boru patlaması - Milliyet");
+      expect(item.summary).not.toContain("https://");
+      expect(item.summary).not.toContain("&nbsp;");
+      expect(item.summary).not.toContain("#deprem");
+      expect(item.summary).not.toContain("Kanal:");
+      expect(item.summary).not.toContain("Ton:");
+
+      const email = buildMediaMonitoringEmail({ items: [dirty], now: NOW, siteUrl: "https://muglamonitor.example.com" });
+      expect(email.html).not.toContain("https://example.com/raw-link");
+      expect(email.html).not.toContain("&nbsp;");
+      expect(email.html).not.toContain("#deprem");
+      expect(email.text).not.toContain("Kanal:");
+      expect(email.text).not.toContain("Ton:");
+    });
+
+    it("M1.4/M2.3 tek kaynak depremler elenir, M3.3 ve 2+ kaynak korunur", () => {
+      const quake = (magnitude, source, url) => ({
+        title: `Datça açıklarında ${magnitude} büyüklüğünde deprem`,
+        summary: "Sarsıntı kıyı bölgesinde hissedildi.",
+        url,
+        source,
+        platform: "rss_fallback",
+        published_at: "2026-12-19T09:00:00Z",
+      });
+
+      const small = buildMediaDigest(
+        {
+          items: [quake("1,4", "AFAD", "https://example.com/m14"), quake("2,3", "USGS", "https://example.com/m23")],
+          now: NOW,
+        },
+        // Not: ayrı çağrılar için tek tek de test edilir.
+      );
+      expect(small.items.filter((item) => /deprem/.test(item.title))).toHaveLength(0);
+
+      const single = buildMediaDigest(
+        { items: [quake("1,4", "AFAD", "https://example.com/m14b")], now: NOW },
+      );
+      expect(single.items).toHaveLength(0);
+
+      const mid = buildMediaDigest(
+        { items: [quake("2,3", "AFAD", "https://example.com/m23b")], now: NOW },
+      );
+      expect(mid.items).toHaveLength(0);
+
+      const valid = buildMediaDigest(
+        { items: [quake("3,3", "AFAD", "https://example.com/m33")], now: NOW },
+      );
+      expect(valid.items).toHaveLength(1);
+      expect(valid.items[0].magnitudes).toEqual([3.3]);
+
+      const corroborated = buildMediaDigest(
+        {
+          items: [quake("1,4", "AFAD", "https://example.com/m14a"), quake("1,4", "Milliyet", "https://example.com/m14b")],
+          now: NOW,
+        },
+      );
+      expect(corroborated.items).toHaveLength(1);
+      expect(corroborated.items[0].sourceCount).toBe(2);
+    });
+
+    it("tek kaynaklı öğe 'benzer kaynak' satırı göstermez", () => {
+      const email = buildMediaMonitoringEmail({
+        items: [
+          {
+            title: "Bodrum'da su boru patlaması",
+            summary: "Evler suya karıştı.",
+            url: "https://example.com/boru",
+            source: "Twitter",
+            platform: "twitter",
+            sentiment: "negative",
+            published_at: "2026-12-24T09:00:00Z",
+          },
+        ],
+        now: NOW,
+        siteUrl: "https://muglamonitor.example.com",
+      });
+      expect(email.text).not.toContain("benzer kaynak");
+      expect(email.html).not.toContain("benzer kaynak");
+      const telegram = buildMediaMonitoringTelegramHtml({
+        items: [
+          {
+            title: "Bodrum'da su boru patlaması",
+            summary: "Evler suya karıştı.",
+            url: "https://example.com/boru",
+            source: "Twitter",
+            platform: "twitter",
+            sentiment: "negative",
+            published_at: "2026-12-24T09:00:00Z",
+          },
+        ],
+        now: NOW,
+        siteUrl: "https://muglamonitor.example.com",
+      });
+      expect(telegram).not.toContain("benzer kaynak");
+    });
+
+    it("Telegram mesajı 4096 karakter altında kalır ve etiket yarım kalmaz", () => {
+      const many = Array.from({ length: 40 }, (_, index) => ({
+        title: `Bodrumda su boru patlaması ${index + 1}`,
+        summary: `Evler suya karıştı ve kısa bir özet ${index + 1}.`,
+        url: `https://example.com/boru-${index + 1}`,
+        source: "Twitter",
+        platform: "twitter",
+        sentiment: "negative",
+        published_at: `2026-12-19T10:${String(index % 60).padStart(2, "0")}:00Z`,
+      }));
+      const telegram = buildMediaMonitoringTelegramHtml({ items: many, now: NOW, siteUrl: "https://muglamonitor.example.com" });
+      expect(telegram.length).toBeLessThanOrEqual(4096);
+      expect(telegram).not.toMatch(/\bve \d+ daha\b/);
+      expect(telegram.trim().endsWith("…")).toBe(false);
+      expect((telegram.match(/<\/a>/g) || []).length).toBe((telegram.match(/<a /g) || []).length);
+      expect(telegram).toContain("Muğla Monitör — Günlük Bülten");
+    });
   });
 });
