@@ -989,9 +989,9 @@ describe("16:54 canlı veri kalitesi — strict coğrafya, aynı gün birleştir
   describe("Google Alerts tarzı düz akış — temizleme ve deprem filtresi", () => {
     it("tekrarlı başlık yarısı, ham URL, &nbsp; ve #hashtag spam temizlenir", () => {
       const dirty = {
-        title: "Datça açıklarında 4,2 büyüklüğünde deprem - Milliyet Datça açıklarında 4,2 büyüklüğünde deprem Milliyet",
+        title: "Bodrum'da su boru patlaması - Milliyet Bodrum'da su boru patlaması Milliyet",
         summary:
-          "&nbsp;AFAD verisine göre sarsıntı hissedildi. #deprem #mugla #haber\nKanal: Resmi Duyuru · Ton: Eleştiri / Şikâyet\nKaynak: https://example.com/raw-link",
+          "&nbsp;Suların durduğu açıklandı. #deprem #mugla #haber\nKanal: Resmi Duyuru · Ton: Eleştiri / Şikâyet\nKaynak: https://example.com/raw-link",
         url: "https://example.com/clean",
         source: "Milliyet",
         published_at: "2026-12-19T10:00:00Z",
@@ -999,7 +999,7 @@ describe("16:54 canlı veri kalitesi — strict coğrafya, aynı gün birleştir
       const digest = buildMediaDigest({ items: [dirty], now: NOW });
       expect(digest.items).toHaveLength(1);
       const item = digest.items[0];
-      expect(item.title).toBe("Datça açıklarında 4,2 büyüklüğünde deprem");
+      expect(item.title).toBe("Bodrum'da su boru patlaması - Milliyet");
       expect(item.summary).not.toContain("https://");
       expect(item.summary).not.toContain("&nbsp;");
       expect(item.summary).not.toContain("#deprem");

@@ -50,6 +50,18 @@ export function stripRepeatedTitleHalf(title) {
     const head = value.slice(0, idx).trim();
     const tail = value.slice(idx + sep.length).trim();
     if (!head || !tail) continue;
+    // "X - Milliyet X Milliyet" / "Başlık - Kaynak Başlık Kaynak": aynı etiket
+    // başta ve sonda tekrarlıyorsa tekrarlanan yarıyı at, kaynağı koru.
+    if (head.length >= 1) {
+      const headIndex = tail.indexOf(head);
+      if (headIndex >= 0) {
+        const prefix = tail.slice(0, headIndex).trim();
+        const suffix = tail.slice(headIndex + head.length).trim();
+        if (prefix === suffix) {
+          return prefix ? `${head} - ${prefix}` : head;
+        }
+      }
+    }
     if (tail.startsWith(head)) {
       best = { head, tail };
       break;
@@ -58,11 +70,14 @@ export function stripRepeatedTitleHalf(title) {
       best = { head, tail };
       break;
     }
-    // "X - Milliyet X Milliyet" gibi kaynak etiketi aralıklı tekrar: head,
-    // tail içinde en az iki kez geçiyorsa tekrarlı yarıyı at.
-    if (head.length >= 6 && tail.split(head).length - 1 >= 2) {
-      best = { head, tail };
-      break;
+    // "X - Milliyet X Milliyet" gibi kaynak etiketi aralıklı tekrar: head, tail
+    // içinde en az iki kez geçiyorsa ilk tekrar önindeki kaynak etiketini koru.
+    if (head.length >= 6) {
+      const occurrences = tail.split(head).length - 1;
+      if (occurrences >= 2) {
+        const prefix = tail.slice(0, tail.indexOf(head)).trim();
+        return prefix ? `${head} - ${prefix}` : head;
+      }
     }
     // Kaynak etiketi aralıklı tekrar: "Başlık - Kaynak Başlık" → tail'in sonunda
     // head geçiyorsa (örn. "X - Gazete X") sadece head kalır.
