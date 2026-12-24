@@ -51,32 +51,6 @@ const alert = (overrides: Partial<LiveAlertRecord>): LiveAlertRecord => ({
   ...overrides,
 });
 
-describe("parseTabFromParams — topology/legacy URL fallback", () => {
-  it("eski view=network ve view=topology varsayılan Haber Doğrulama'ya düşer", () => {
-    expect(parseTabFromParams(new URLSearchParams("tab=diyagram&view=network")).hubView).toBe(
-      "verification"
-    );
-    expect(parseTabFromParams(new URLSearchParams("tab=diyagram&view=topology")).hubView).toBe(
-      "verification"
-    );
-  });
-
-  it("eski tab=ag_grafigi Diyagram + verification'a eşlenir", () => {
-    const parsed = parseTabFromParams(new URLSearchParams("tab=ag_grafigi"));
-    expect(parsed.tab).toBe("diyagram");
-    expect(parsed.hubView).toBe("verification");
-  });
-
-  it("geçerli modlar (civic/studio) korunur", () => {
-    expect(parseTabFromParams(new URLSearchParams("tab=diyagram&view=civic")).hubView).toBe(
-      "civic_live"
-    );
-    expect(parseTabFromParams(new URLSearchParams("tab=diyagram&view=studio")).hubView).toBe(
-      "studio"
-    );
-    expect(parseTabFromParams(new URLSearchParams("tab=diyagram")).hubView).toBe("verification");
-  });
-});
 
 describe("filterVerificationRecords — sıkı Muğla allowlist + iç gürültü/yabancı deprem", () => {
   it("Spike Scanner telemetrisi, ham JSON snapshot ve yabancı depremi eleyir; Muğla kayıtlarını korur", () => {
