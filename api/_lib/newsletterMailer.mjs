@@ -1049,7 +1049,8 @@ export async function dispatchDailyNewsletterDigest({
         : undefined;
 
     // QUALITY GATE: Önce genel bir bülten içeriği oluşturup doğrulanmış öğe sayısını kontrol et
-    // (abone spesifik kişiselleştirme öncesi). Eğer < 2 gerçek öğe varsa gönderimi iptal et.
+    // (abone spesifik kişiselleştirme öncesi). Eğer 0 gerçek öğe varsa gönderimi iptal et;
+    // tek bir geçerli öğe bile bülten olarak yeterli sayılır.
     const qualityCheckContent = buildNewsletterEmailContent({
       now,
       monitorData,
@@ -1064,7 +1065,7 @@ export async function dispatchDailyNewsletterDigest({
       siteUrl: resolvedSiteUrl,
     });
     const verifiedItemCount = countVerifiedDigestItems(qualityCheckContent);
-    if (verifiedItemCount < 2) {
+    if (verifiedItemCount < 1) {
       const warnMsg = `Quality gate failed: only ${verifiedItemCount} verified item(s) in digest; aborting dispatch.`;
       logger?.warn?.(`[Bülten] ${warnMsg}`);
       console.warn("[Bülten] quality gate rejected", {

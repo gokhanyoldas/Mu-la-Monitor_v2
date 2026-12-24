@@ -1374,9 +1374,13 @@ export function countVerifiedDigestItemsFromContent({ html = "", text = "" } = {
   for (const [candidate, raw] of candidates) {
     if (candidate.length < 15) continue;
     if (GATE_BANNED_PATTERNS.some((pattern) => pattern.test(candidate))) continue;
-    const hasUrl = /href=["']?https?:/i.test(raw) || /https?:\/\//i.test(candidate);
-    if (!hasUrl) continue;
-    if (!isValidHttpUrl(raw)) continue;
+    // Düz akış (HTML blokları): geçerli kaynak linki zorunludur.
+    // Eski akış (• / <li> / paragraf): link opsiyoneldir, başlık özeti sayılır.
+    if (usedFlat) {
+      const hasUrl = /href=["']?https?:/i.test(raw) || /https?:\/\//i.test(candidate);
+      if (!hasUrl) continue;
+      if (!isValidHttpUrl(raw)) continue;
+    }
     count += 1;
   }
   return count;

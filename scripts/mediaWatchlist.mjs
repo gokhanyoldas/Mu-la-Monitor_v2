@@ -852,7 +852,12 @@ export function isInternalSnapshotOrScannerItem(raw = {}) {
       : "";
   const haystack = `${title}\n${body}\n${source}\n${platform}\n${metadata}`;
 
-  if (/^\s*[\[{]/.test(title) || /^\s*[\[{]/.test(body)) return true;
+  // `{`-başlıklı JSON snapshot'ları (dashboard tabKey'li) elenir.
+  // `[İlçe] Başlık` biçimindeki alert_events (örn. agent-dedupe köprüsü) buradan
+  // GEÇMELidir; köşeli ayraçla başlayan her şeyi yutmamak için sadece `{` kontrolü kalır.
+  // `[...]` içeriği zaten "tabKey" kontrolü, spike-scanner kaynak/ön-eki ve
+  // "ani yoğunluk sıçraması" ön-eki kontrolleriyle ele alınır.
+  if (/^\s*\{/.test(title) || /^\s*\{/.test(body)) return true;
   if (/"tabKey"\s*:/i.test(haystack)) return true;
   if (/spike\s*scanner/i.test(`${source} ${platform}`)) return true;
   if (/^\s*spike\s*scanner\s*[-:]/i.test(`${title}\n${body}`)) return true;
