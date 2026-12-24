@@ -124,12 +124,19 @@ function wholeWordMatch(text: string, word: string): boolean {
         ...districtLexiconTerms,
       ])
     );
+
+    // "bodrum katı" ('Analogue bir bodrum katında doğdu') gibi ortak-isim
+    // kullanımları, Bodrum ilçesi akışında false positive üretmemesi için
+    // negatif bağlam filtresi (kelime sınırlı, "bodrum" + "kat" ailesi).
+    const bodrumCommonNoun = /\bbodrum\s+kat(ı|i|ında|ta|da|ların|lık|ları)?\b/;
+
     return rawSocialPosts
       .filter(
         (p) =>
           typeof p.content === "string" &&
           p.content.length > 0 &&
-          aliases.some((a) => wholeWordMatch(p.content!, a))
+          aliases.some((a) => wholeWordMatch(p.content!, a)) &&
+          !(district.slug === "bodrum" && bodrumCommonNoun.test(p.content!.toLocaleLowerCase("tr-TR")))
       )
       .slice(0, 50)
       .map((m, idx) => ({
@@ -217,8 +224,11 @@ function wholeWordMatch(text: string, word: string): boolean {
     const seen = new Set<string>();
     const deduped: PostItem[] = [];
     for (const item of combined) {
-      // Tekrar eden başlıklar (first line) deduplike edilir
-      const title = (item.content.split("\n")[0] ?? "").trim();
+      // Tekrar eden başlıklar (first line) deduplike edilir.
+      // stripRepeatedTitleHalf ile kaynak etiketiyle birleşmiş tekil başlıklar
+      // (örn. "X - Gazetesi X") tekilleştirilmeden önce normalize edilir.
+      const rawTitle = (item.content.split("\n")[0] ?? "").trim();
+      const title = stripRepeatedTitleHalf(rawTitle);
       const key = title.length > 0 ? title.toLocaleLowerCase("tr-TR") : item.content.slice(0, 80).toLocaleLowerCase("tr-TR");
       if (seen.has(key)) continue;
       seen.add(key);
@@ -329,7 +339,7 @@ function wholeWordMatch(text: string, word: string): boolean {
             </div>
             <StatusList items={[
               { label: "Toplam Gönderi", value: String(stats.total), status: stats.total > 2 ? "ok" : "warning" },
-              { label: "Pozitif Oran", value: `${sentimentRatio}%`, status: sentimentRatio >= 40 ? "ok" : "warning" },
+              { label: "Pozitif Oran", value: lang === "tr" ? `%${sentimentRatio}` : `${sentimentRatio}%`, status: sentimentRatio >= 40 ? "ok" : "warning" },
               ...(district.tags.map(tTag => ({ label: "Etiket", value: t(tTag, tTag), status: "info" as const }))).slice(0, 3),
             ]} />
           </DashboardPanel>

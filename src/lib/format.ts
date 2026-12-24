@@ -6,7 +6,7 @@ export type FormatLang = "tr" | "en" | "de";
 
 const localeFor = (lang: FormatLang) => (lang === "en" ? "en-US" : lang === "de" ? "de-DE" : "tr-TR");
 
-function toFiniteNumber(value: number | string | null | undefined): number | null {
+export function toFiniteNumber(value: number | string | null | undefined): number | null {
   if (typeof value === "number") return Number.isFinite(value) ? value : null;
   if (typeof value !== "string") return null;
   const trimmed = value.trim();

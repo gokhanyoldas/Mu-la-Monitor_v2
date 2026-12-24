@@ -1,8 +1,8 @@
 import { DashboardPanel } from "../DashboardPanel";
 import { StatCard } from "../StatCard";
 import { Gauge } from "../Gauge";
-import { DataFreshnessIndicator } from "@/components/DataFreshnessIndicator";
 import { DataFreshnessBadge } from "@/components/common/DataFreshnessBadge";
+import { DataFreshnessIndicator } from "@/components/DataFreshnessIndicator";
 import { Droplets, Wind, Loader as Loader2 } from "lucide-react";
 import { useLiveData } from "@/hooks/useLiveData";
 import { useTranslation } from "@/hooks/useTranslation";
@@ -58,10 +58,6 @@ export const WeatherClimatePanel = () => {
         badge={isLiveWeather ? "CANLI" : "REFERANS VERİ"}
         badgeVariant={isLiveWeather ? "live" : "info"}
       >
-        {/* Freshness indicator: normal akış içinde, panel başlık rozetiyle örtüşmez. */}
-        <div className="flex justify-end mb-1 opacity-75">
-          <DataFreshnessIndicator category="weather" size="sm" />
-        </div>
         <div className="flex items-center justify-end mb-2">
           <DataFreshnessBadge
             source="Meteoroloji"

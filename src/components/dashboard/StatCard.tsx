@@ -29,7 +29,7 @@ export const StatCard = ({ label, value, unit, change, icon, variant = "default"
   return (
     <div className="relative bg-muted/30 rounded-md p-2.5 border border-border/50 animate-slide-in">
       <div className="flex items-center justify-between mb-1">
-        <span className="text-[10px] font-mono uppercase tracking-wider text-muted-foreground flex items-center gap-1 min-w-0">
+        <span className="text-[10px] font-mono uppercase tracking-wider text-foreground/80 flex items-center gap-1 min-w-0">
           <span className="truncate">{t(label)}</span>
           {info && (
             <Popover>

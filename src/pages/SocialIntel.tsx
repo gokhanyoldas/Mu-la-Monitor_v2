@@ -135,12 +135,21 @@ export function filterSocialAnalyses(
       if (!searchable.includes(keyword)) return false;
     }
     if (protocolFilter && !mentionsMember(item.content, protocolFilter)) return false;
-    // Coğrafi filtre: Muğla bounding-box dışındaki herhangi bir etiketli kayıt
-    // (USGS depremleri dahil, platform bağımsız) Muğla akışından çıkarıldır.
-    // Koordinatsız kayıtlar burada filtrelemeğe girmez (diğer kurallar yürürür).
-    if (item.lat != null && item.lon != null && !inMuglaBBox(item.lat, item.lon)) return false;
+
+    // Deprem (USGS/AFAD) kayıtları için coğrafi filtre zorunludur: Muğla
+    // bounding-box dışındaki veya koordinatsız küresel kayıtlar (Alaska/Chignik/
+    // Perryville/Adak vb.) Muğla akışına sızıp gelmez.
+    if (isEarthquakeRecord(item) && !inMuglaBBox(item.lat, item.lon)) return false;
     return true;
   });
+}
+
+/** Bir öğenin USGS/AFAD deprem kaydı olup olmadığını (platform ya da içerik üzerinden) döndürür. */
+function isEarthquakeRecord(item: AnalysisItem): boolean {
+  const platform = String(item.platform ?? "").toLowerCase();
+  const content = String(item.content ?? "").toLowerCase();
+  if (platform === "usgs" || platform === "afad" || platform === "earthquake") return true;
+  return /(^|\s)m\s*\d+(?:[.,]\d+)?\b/.test(content) || /\b(deprem|earthquake|sismik)\b/.test(content);
 }
 
 type IntelSection = "feed" | "osint";
@@ -512,7 +521,7 @@ const SocialIntel = () => {
           {/* Left column: Feed */}
           <div className="lg:col-span-2 space-y-4">
             {/* Trend Chart */}
-            <DashboardPanel title="📈 Mention & Duygu Trendi" subtitle="Zaman serisi">
+            <DashboardPanel title="📈 Gündem & Duygu Trendi" subtitle="Zaman serisi">
               <SentimentHistoryChart analyses={filtered} />
               <NewsDataCorrelation analyses={filtered} />
               <TrendChart data={trendData} title="Mevcut Oturum Trendi" />

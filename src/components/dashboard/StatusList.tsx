@@ -27,7 +27,7 @@ export const StatusList = ({ items }: StatusListProps) => {
             {item.status && (
               <span className={`w-1.5 h-1.5 rounded-full ${statusColors[item.status]}`} />
             )}
-            <span className="text-xs text-muted-foreground">{t(item.label)}</span>
+            <span className="text-xs text-foreground/80">{t(item.label)}</span>
           </div>
           <span className="text-xs font-mono font-medium text-foreground">
             {typeof item.value === "string" ? t(item.value) : item.value}

@@ -113,13 +113,13 @@ const FlightRow = ({ flight, type, isEn }: { flight: Flight; type: "dep" | "arr"
       <span className="flex-1 text-foreground/80 truncate" title={detailLine}>
         {detailLine}
       </span>
-      <span className="w-10 text-center text-muted-foreground">{flight.scheduled || "—"}</span>
+      <span className="w-10 text-center text-muted-foreground">{isHhMm(flight.scheduled) ? flight.scheduled : "—"}</span>
       <span
         className={`w-10 text-center font-semibold ${
           flight.estimated !== flight.scheduled ? "text-warning" : "text-foreground/60"
         }`}
       >
-        {flight.estimated || "—"}
+        {isHhMm(flight.estimated) ? flight.estimated : "—"}
       </span>
       <span className="w-8 text-center text-accent">{flight.gate || "—"}</span>
       <span className={`px-1.5 py-0.5 rounded text-[8px] font-bold ${statusColor(displayStatus)}`}>

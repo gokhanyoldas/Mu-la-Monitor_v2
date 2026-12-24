@@ -65,17 +65,25 @@ export const EarthquakeAlertBanner = () => {
 
   useEffect(() => {
     if (!data?.quakes?.length) return;
-    const quakeItems = data.quakes.map((f) => ({
-      id: f.id,
-      magnitude: f.mag,
-      location: f.place || (isEn ? "Unknown" : "Bilinmiyor"),
-      depthKm: f.depth_km,
-      occurredAt: new Date(f.time).toISOString(),
-      lat: f.lat,
-      lng: f.lng,
-      url: f.url,
-      sourceName: "USGS",
-    }));
+    const quakeItems = data.quakes
+      .filter((f) => {
+        const t = new Date(f.time).getTime();
+        if (!Number.isFinite(t) || t < Date.now() - QUAKE_WINDOW_MS || t > Date.now()) return false;
+        // Store yalnızca Muğla bounding-box içindeki depremleri içersin; uzaktaki
+        // coğrafyalara (Kalkan vb.) ait eski kayıtlarla KPI / Bildirim Merkezi açışmasın.
+        return inMuglaBBox(f.lat, f.lng);
+      })
+      .map((f) => ({
+        id: f.id,
+        magnitude: f.mag,
+        location: f.place || (isEn ? "Unknown" : "Bilinmiyor"),
+        depthKm: f.depth_km,
+        occurredAt: new Date(f.time).toISOString(),
+        lat: f.lat,
+        lng: f.lng,
+        url: f.url,
+        sourceName: "USGS",
+      }));
     useMonitorStore.getState().setEarthquakes(quakeItems, data.fetchedAt);
 
     // Bildirim Merkezi ile deprem banner'ı aynı USGS kaynağını ve aynı kayıtları kullanır:
