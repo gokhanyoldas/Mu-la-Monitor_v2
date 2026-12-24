@@ -71,6 +71,7 @@ export function useMonitorUrlState() {
 
   useEffect(() => {
     if (!searchParams.has("view")) return;
+    if (searchParams.get("tab") === "diyagram" && searchParams.get("view") === "studio") return;
     const next = new URLSearchParams(searchParams);
     next.delete("view");
     setSearchParams(next, { replace: true });

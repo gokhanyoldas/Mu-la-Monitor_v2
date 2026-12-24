@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import React from "react";
 import { cleanup, render, screen } from "@testing-library/react";
+import { MemoryRouter } from "react-router-dom";
 import { InvestigationHub } from "@/components/investigation/InvestigationHub";
 import { parseTabFromParams } from "@/hooks/useMonitorUrlState";
 
@@ -24,10 +25,14 @@ describe("Diyagram — Canlı İlişki Ağı", () => {
 
   it("only renders the live relationship graph without removed verification or topology views", () => {
     const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
-    render(<InvestigationHub />);
+    render(
+      <MemoryRouter>
+        <InvestigationHub />
+      </MemoryRouter>
+    );
 
     expect(screen.getByTestId("live-civic-graph")).toBeInTheDocument();
-    expect(screen.getByText("Canlı İlişki Ağı")).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "Canlı İlişki Ağı" })).toBeInTheDocument();
     expect(screen.queryByText(/Haber Doğrulama/i)).not.toBeInTheDocument();
     expect(screen.queryByText(/13 İlçe Bağlantı Haritası/i)).not.toBeInTheDocument();
     expect(consoleError).not.toHaveBeenCalled();

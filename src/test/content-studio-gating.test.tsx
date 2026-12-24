@@ -145,7 +145,7 @@ const renderHub = (params: {
   setSessionRole(params.role);
   return render(
     <AuthProvider>
-      <MemoryRouter initialEntries={["/"]}>
+      <MemoryRouter initialEntries={["/?tab=diyagram&view=studio"]}>
         <InvestigationHub />
       </MemoryRouter>
     </AuthProvider>
@@ -215,15 +215,22 @@ describe("İçerik Stüdyosu — admin-only gate", () => {
 
   it("InvestigationHub admin için stüdyo butonu gösterir ve açılışta stüdyo render eder", async () => {
     renderHub({ role: "admin" });
+    await waitFor(() => expect(screen.getByTestId("hub-toggle-studio")).toBeInTheDocument());
     await waitFor(() => expect(screen.getByTestId("content-studio-root")).toBeInTheDocument());
-    expect(screen.queryByTestId("mock-investigation-graph")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("mock-civic")).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("tab", { name: "Canlı İlişki Ağı" }));
+    await waitFor(() => expect(screen.getByTestId("mock-civic")).toBeInTheDocument());
+    fireEvent.click(screen.getByRole("tab", { name: "İçerik Stüdyosu" }));
+    await waitFor(() => expect(screen.getByTestId("content-studio-root")).toBeInTheDocument());
   });
 
-  it("InvestigationHub analist için stüdyo butonu göstermez ve ?view=studio doğrudan verification'a düşer", async () => {
+  it("InvestigationHub analist için stüdyo butonu göstermez ve ?view=studio ile canlı ağa düşer", async () => {
     renderHub({ role: "analyst", canAccessStudio: false });
-    await waitFor(() => expect(screen.getByTestId("mock-evidence-cards")).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByTestId("mock-civic")).toBeInTheDocument());
     expect(screen.queryByTestId("hub-toggle-studio")).not.toBeInTheDocument();
     expect(screen.queryByTestId("content-studio-root")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("mock-evidence-cards")).not.toBeInTheDocument();
   });
 });
 

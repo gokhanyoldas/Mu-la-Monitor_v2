@@ -1,14 +1,70 @@
+import { useEffect } from "react";
+import { useSearchParams } from "react-router-dom";
+import { ContentStudio } from "@/components/content/ContentStudio";
 import { formatRelativeTime } from "@/lib/time-utils";
 import { useTranslation } from "@/hooks/useTranslation";
 import { LiveCivicGraph } from "@/components/investigation/LiveCivicGraph";
 import { selectDiagramEvents, useMonitorStore } from "@/store/useMonitorStore";
+import { useAuth } from "@/hooks/useAuth";
 
 export const InvestigationHub = () => {
   const { lang, translate } = useTranslation();
+  const { isAdmin, canRunAdminActions, isLoading } = useAuth();
+  const [searchParams, setSearchParams] = useSearchParams();
   const diagramEvents = useMonitorStore(selectDiagramEvents);
+  const canAccessStudio = isAdmin && canRunAdminActions;
+  const activeView = canAccessStudio && searchParams.get("view") === "studio" ? "studio" : "civic";
+
+  useEffect(() => {
+    if (isLoading || canAccessStudio || searchParams.get("view") !== "studio") return;
+    const next = new URLSearchParams(searchParams);
+    next.delete("view");
+    setSearchParams(next, { replace: true });
+  }, [canAccessStudio, isLoading, searchParams, setSearchParams]);
+
+  const selectView = (view: "civic" | "studio") => {
+    const next = new URLSearchParams(searchParams);
+    if (view === "studio" && canAccessStudio) {
+      next.set("view", "studio");
+    } else {
+      next.delete("view");
+    }
+    setSearchParams(next);
+  };
 
   return (
     <div className="space-y-4">
+      <div
+        role="tablist"
+        aria-label="Diyagram görünümleri"
+        className="flex flex-wrap items-center gap-1.5 bg-[#121624] p-1 rounded-lg border border-slate-700/80 font-mono text-xs"
+      >
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeView === "civic"}
+          onClick={() => selectView("civic")}
+          className={`px-3 py-1.5 rounded-md font-bold transition-all ${
+            activeView === "civic" ? "bg-sky-600 text-white" : "text-slate-400 hover:text-white"
+          }`}
+        >
+          Canlı İlişki Ağı
+        </button>
+        {canAccessStudio && (
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeView === "studio"}
+            data-testid="hub-toggle-studio"
+            onClick={() => selectView("studio")}
+            className={`px-3 py-1.5 rounded-md font-bold transition-all ${
+              activeView === "studio" ? "bg-amber-600 text-white" : "text-slate-400 hover:text-white"
+            }`}
+          >
+            İçerik Stüdyosu
+          </button>
+        )}
+      </div>
       {diagramEvents.length > 0 && (
         <div
           data-testid="diagram-live-signals"
@@ -51,7 +107,15 @@ export const InvestigationHub = () => {
           </div>
         </div>
       )}
-      <LiveCivicGraph />
+      {activeView === "studio" && canAccessStudio ? (
+        <div role="tabpanel" aria-label="İçerik Stüdyosu">
+          <ContentStudio />
+        </div>
+      ) : (
+        <div role="tabpanel" aria-label="Canlı İlişki Ağı">
+          <LiveCivicGraph />
+        </div>
+      )}
     </div>
   );
 };

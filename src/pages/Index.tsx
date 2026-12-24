@@ -470,7 +470,7 @@ const Index = () => {
     },
   };
 
-  const isGenel = activeTab === "genel";
+  const isGenel = activeTab === "genel" || (activeTab === "diyagram" && !isAuthorized);
 
   // Bağımsız Gösterge Kutucuğu Render Fonksiyonu
   const renderWidget = (
