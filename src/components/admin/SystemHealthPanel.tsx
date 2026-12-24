@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback } from "react";
 import { Server, Database, Zap, Wifi, CheckCircle2, AlertCircle, XCircle, Loader2, RefreshCw, Globe, Shield } from "lucide-react";
 import { useTranslation } from "@/hooks/useTranslation";
 import { supabase } from "@/integrations/supabase/client";
+import type { Database as SupabaseDatabase } from "@/integrations/supabase/types";
 
 type HealthStatus = "healthy" | "degraded" | "down" | "checking";
 
@@ -46,11 +47,25 @@ async function checkTomTomStatus(): Promise<{ status: HealthStatus; details: str
 // publicly readable Supabase tables. No browser HEAD requests to
 // functions/v1 and no apikey header is ever sent.
 // ─────────────────────────────────────────────────────────────
+// Only tables that are publicly readable via the anon role and present in
+// the generated Supabase types. job-worker is excluded (its job_queue table is
+// service_role-only) and handled as null below.
+type CheckedTable = "social_posts" | "alert_events" | "ai_summaries" | "protocol_scrape_status";
+
+// Union of every column that appears on any of the checked tables. Kept as a
+// narrow literal union (never `string`) so PostgrestQueryBuilder generics
+// resolve without excessive instantiation (TS2589).
+type CheckedColumn = {
+  [T in CheckedTable]: keyof SupabaseDatabase["public"]["Tables"][T]["Row"];
+}[CheckedTable];
+
 interface FnFreshnessCfg {
-  table: string;
-  column: string;
+  table: CheckedTable;
+  column: CheckedColumn;
   windowMs: number;
-  filter?: Record<string, string>;
+  // filter keys must be real columns of the checked table (never `string`) so
+  // PostgrestQueryBuilder generic instantiation stays bounded (no TS2589).
+  filter?: Partial<Record<CheckedColumn, string>>;
   // null => no publicly readable timestamp table (server-internal only)
 }
 
@@ -83,7 +98,11 @@ async function checkFnFreshness(fnName: string): Promise<{ status: HealthStatus;
     let query = supabase.from(cfg.table).select(cfg.column).order(cfg.column, { ascending: false }).limit(1);
     if (cfg.filter) {
       for (const [key, value] of Object.entries(cfg.filter)) {
-        query = query.eq(key, value);
+        // `key` is a narrow CheckedColumn literal. Pinning `eq` to return `this`
+        // (`typeof query`) keeps PostgrestFilterBuilder generic instantiation
+        // bounded on the union table type (avoids TS2589 recursion in
+        // ResolveFilterValue) without resorting to `any`.
+        query = (query as unknown as { eq: (k: string, v: string) => typeof query }).eq(key, value);
       }
     }
     const { data, error } = await query.maybeSingle();
