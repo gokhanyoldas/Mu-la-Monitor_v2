@@ -514,6 +514,11 @@ function drawDistricts(
 ) {
   if (!features?.length) return;
 
+  // Test hook: E2E, gerçek MapLibre kontenerında 13 ilçe kaydı varlığını doğrulayabilsin.
+  const container = map.getContainer() as HTMLElement;
+  container.dataset.muglaDistrictLayerCount = String(features.length);
+  container.dataset.muglaDistrictSource = DISTRICT_SOURCE_ID;
+
   const geojson = { type: "FeatureCollection" as const, features };
 
   const existing = map.getSource<GeoJSONSource>(DISTRICT_SOURCE_ID);
