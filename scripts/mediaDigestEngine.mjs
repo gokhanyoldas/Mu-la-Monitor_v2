@@ -35,6 +35,7 @@ import {
   normalizeMediaText,
   pickQuakePlace,
 } from "./mediaWatchlist.mjs";
+import { decodeHtmlEntities, stripRepeatedTitleHalf } from "./mediaText.mjs";
 
 export { MEDIA_SECTIONS, MEDIA_TONES, classifyMediaItem };
 
@@ -233,13 +234,15 @@ export function normalizeMediaItems(rawItems = [], options = {}) {
       // sessizce elenir; hiçbir hata/başlık e-posta veya Telegram'a sızmaz.
       if (isInternalSnapshotOrScannerItem(raw)) continue;
 
-      const title = cleanMediaText(
-        pickString(raw.title, raw.headline, raw.summary_title, raw.content, raw.description, raw.body)
+      const title = sanitizeDigestText(
+        pickString(raw.title, raw.headline, raw.summary_title, raw.content, raw.description, raw.body),
+        { max: 260, stripTitle: true }
       );
       if (!title) continue;
 
-      const summary = cleanMediaText(
-        pickString(raw.summary, raw.description, raw.body, raw.contentSnippet, raw.content, raw.text)
+      const summary = sanitizeDigestText(
+        pickString(raw.summary, raw.description, raw.body, raw.contentSnippet, raw.content, raw.text),
+        { max: 900 }
       );
       const content = title && summary && title !== summary ? `${title} — ${summary}` : title || summary;
       const source = cleanMediaText(
@@ -894,14 +897,6 @@ function sourceListHtml(item, max = 6) {
     .join(" · ");
 }
 
-function itemMetaText(item) {
-  const parts = [`Kanal: ${item.channel}`, `Ton: ${item.tone}`];
-  if (item.district) parts.push(`İlçe: ${item.district}`);
-  if (item.sourceCount > 1) parts.push(`${item.sourceCount} kaynak`);
-  if (item.magnitudes?.length) parts.push(`Büyüklük: ${formatMagnitudeRange(item.magnitudes)}`);
-  return parts.join(" · ");
-}
-
 /**
  * Düz metin (e-posta plain text / Telegram ön cevap) sürümü.
  * Boş bölümler atlanır; her öğede kaynak linkleri yer alır.
@@ -911,147 +906,223 @@ export function renderMediaDigestText(digest, options = {}) {
   const siteUrl = safeLink(options.siteUrl) || "https://muglamonitor.vercel.app";
   const body = renderMediaDigestSectionsText(digest, options);
   const lines = [
-    "Muğla Monitör — Medya İzleme Özeti",
+    "Muğla Monitör — Günlük Bülten",
     formatDigestDate(now),
     "",
     body,
     "",
-    `Canlı Panel: ${siteUrl}`,
-    "Saha gözlemlerinizi ve yerel bildirimlerinizi Muğla Monitör üzerinden iletebilirsiniz.",
+    `Muğla Monitör'ü Aç: ${siteUrl}`,
+    "Bu bülten yalnızca Muğla ile ilgili doğrulanmış gelişmeleri içerir.",
   ];
   return lines.filter((line, index, array) => !(line === "" && array[index - 1] === "")).join("\n").trim();
 }
 
-function renderMediaDigestSectionsHtml(digest, options = {}) {
-  const maxPerSection = Number.isFinite(Number(options.maxPerSection))
-    ? Number(options.maxPerSection)
-    : 5;
-  const sectionsHtml = (digest?.sections || [])
-    .filter((section) => section.items?.length > 0)
-    .map((section) => {
-      const cards = section.items.slice(0, maxPerSection).map((item) => {
-        return `
-          <tr>
-            <td style="padding:11px 12px;background:#111b29;border:1px solid #1e293b;border-radius:8px;">
-              <div style="font-size:12px;line-height:1.5;color:#f1f5f9;">
-                <span style="display:inline-block;padding:1px 7px;border-radius:4px;background:#064e3b;border:1px solid #10b981;color:#6ee7b7;font-size:10px;font-weight:700;margin-right:6px;">${escapeHtml(section.emoji)} ${escapeHtml(section.title)}</span>
-                <span style="color:#94a3b8;font-size:11px;">Kanal: ${escapeHtml(item.channel)} · Ton: ${escapeHtml(item.tone)}</span>
-              </div>
-              <div style="display:block;margin-top:5px;font-size:14px;line-height:1.5;color:#f8fafc;font-weight:600;">${escapeHtml(item.title)}</div>
-              ${
-                item.summary && !isRedundantSummary(item.title, item.summary, item.source)
-                  ? `<div style="font-size:12px;line-height:1.55;color:#cbd5e1;margin-top:4px;">${escapeHtml(item.summary)}</div>`
-                  : ""
-              }
-              <div style="font-size:11px;line-height:1.5;color:#94a3b8;margin-top:6px;">${escapeHtml(itemMetaText(item))}</div>
-              <div style="font-size:11px;line-height:1.5;color:#94a3b8;margin-top:2px;">${sourceListHtml(item)}</div>
-            </td>
-          </tr>
-          <tr style="height:6px;"><td style="font-size:0;line-height:0;"> </td></tr>`;
-      }).join("");
+const RAW_URL_IN_TEXT = /https?:\/\/\S+/gi;
+const HASHTAG_ONLY_LINE = /^#[\w\u00c0-\u024f-]+(?:\s+#\w+)*$/;
+const CHANNEL_TONE_LABEL = /(?:Kanal|Ton)\s*:\s*[^·|]{1,120}/gi;
 
-      return `
-        <tr>
-          <td style="padding:16px 24px 4px;">
-            <h2 style="margin:0 0 10px;font-size:15px;font-weight:700;color:#f8fafc;border-left:3px solid #10b981;padding-left:10px;">
-              ${escapeHtml(section.emoji)} ${escapeHtml(section.title)}
-            </h2>
-            <table role="presentation" width="100%" cellspacing="0" cellpadding="0">
-              ${cards}
-              ${section.items.length > maxPerSection ? `<tr><td style="padding:6px 12px 10px;font-size:11px;line-height:1.5;color:#94a3b8;">... ve ${section.items.length - maxPerSection} daha</td></tr>` : ""}
-            </table>
-          </td>
-        </tr>`;
-    })
-    .join("");
-
-  return sectionsHtml;
+function stripInlineUrls(text) {
+  return String(text ?? "")
+    .replace(RAW_URL_IN_TEXT, " ")
+    .replace(/\s+/g, " ")
+    .trim();
 }
 
-function renderMediaDigestSectionsText(digest, options = {}) {
-  const maxPerSection = Number.isFinite(Number(options.maxPerSection))
-    ? Number(options.maxPerSection)
-    : 5;
-  const lines = [];
+function stripHashtagSpam(text) {
+  const lines = String(text ?? "").split(/\n+/).filter((line) => {
+    const trimmed = line.trim();
+    if (!trimmed) return true;
+    return !HASHTAG_ONLY_LINE.test(trimmed);
+  });
+  let out = lines.join(" ");
+  out = out.replace(/\s*#[\w\u00c0-\u024f-]{2,}/g, " ");
+  return out.replace(/\s+/g, " ").trim();
+}
 
-  for (const section of digest?.sections || []) {
-    if (!section.items?.length) continue;
-    lines.push(`${section.emoji} ${section.title}`);
-    section.items.slice(0, maxPerSection).forEach((item, index) => {
-      lines.push(`${index + 1}. ${item.title}`);
-      if (item.summary && !isRedundantSummary(item.title, item.summary, item.source)) {
-        lines.push(`   ${truncate(item.summary, 500)}`);
-      }
-      lines.push(`   ${itemMetaText(item)}`);
-      const sources = (item.sources || []).slice(0, 6);
-      if (sources.length > 0) {
-        const sourceLine = sources
-          .map((source) => {
-            const label = source.source || source.platform || "Kaynak";
-            const url = safeLink(source.url);
-            return url ? `${label} — ${url}` : label;
-          })
-          .join(" · ");
-        lines.push(`   Kaynaklar: ${sourceLine}`);
-      }
-      if (item.sourceCount > sources.length) {
-        lines.push(`   ... ve ${item.sourceCount - sources.length} diğer kaynak`);
-      }
-    });
-    if (section.items.length > maxPerSection) {
-      lines.push(`   ... ve ${section.items.length - maxPerSection} daha`);
-    }
-    lines.push("");
-  }
-
-  return lines.join("\n").trim();
+function stripChannelToneLabels(text) {
+  return String(text ?? "")
+    .replace(CHANNEL_TONE_LABEL, " ")
+    .replace(/\s+/g, " ")
+    .trim();
 }
 
 /**
- * E-posta HTML sürümü. Koyu/zümrüt uyumlu, tek bir 620px kart içinde
- * 4 bölüm; yalnızca dolu bölümler yazılır.
+ * Tek ortak temizleme: HTML varlıkları (decodeHtmlEntities), tekrarlayan başlık
+ * yarısı (stripRepeatedTitleHalf), ham URL'ler, &nbsp; ve #hashtag spam,
+ * "Kanal: ... · Ton: ..." etiketleri kaldırır.
  */
+export function sanitizeDigestText(raw, options = {}) {
+  const { max = 0, stripTitle = false } = options;
+  let text = decodeHtmlEntities(raw);
+  text = stripChannelToneLabels(text);
+  text = stripInlineUrls(text);
+  text = stripHashtagSpam(text);
+  text = text.replace(/[\u200B-\u200D\u200E\u200F\uFEFF\u00AD]/g, "");
+  text = text.replace(/\s+/g, " ").trim();
+  if (stripTitle) text = stripRepeatedTitleHalf(text);
+  if (max > 0) text = truncate(text, max);
+  return text;
+}
+
+function formatItemTime(iso) {
+  const value = iso ? new Date(iso) : new Date();
+  if (Number.isNaN(value.getTime())) return "";
+  try {
+    return new Intl.DateTimeFormat("tr-TR", {
+      timeZone: "Europe/Istanbul",
+      day: "2-digit",
+      month: "short",
+      hour: "2-digit",
+      minute: "2-digit",
+      hour12: false,
+    }).format(value);
+  } catch {
+    return value.toISOString().slice(0, 16).replace("T", " ");
+  }
+}
+
+function domainOf(url) {
+  if (!url) return "";
+  try {
+    return new URL(url).hostname.replace(/^www\./i, "").toLowerCase();
+  } catch {
+    return "";
+  }
+}
+
+/** DD MMM HH:MM · <İlçe> · <domain> — kanal/ton etiketleri yok. */
+function itemMetaText(item) {
+  const parts = [formatItemTime(item.publishedAt || item.firstPublishedAt || item.collectedAt)];
+  if (item.district) parts.push(item.district);
+  const domain = domainOf(item.url || (item.sources || [])[0]?.url);
+  if (domain) parts.push(domain);
+  return parts.join(" · ");
+}
+
+function itemMetaHtml(item) {
+  return escapeHtml(itemMetaText(item));
+}
+
+function renderMediaDigestSectionsHtml(digest, options = {}) {
+  const maxItems = Number.isFinite(Number(options.maxPerItem))
+    ? Number(options.maxPerItem)
+    : Number.isFinite(Number(options.maxPerSection))
+      ? Number(options.maxPerSection)
+      : 12;
+  const siteUrl = safeLink(options.siteUrl) || "https://muglamonitor.vercel.app";
+  const items = (digest?.items || []).slice(0, maxItems);
+
+  const cards = items
+    .map((item) => {
+      const rawHeadline = sanitizeDigestText(item.title, { max: 260, stripTitle: true });
+      const rawSummary = sanitizeDigestText(item.summary, { max: 220 });
+      const headline = escapeHtml(rawHeadline);
+      const summaryHtml = isRedundantSummary(rawHeadline, rawSummary, item.source) ? "" : escapeHtml(rawSummary);
+      const meta = itemMetaHtml(item);
+      const clustered = (item.sources || []).filter((source) => safeLink(source.url));
+      const extra = Math.max(0, (item.sourceCount || 1) - Math.min(5, clustered.length));
+      const showSources = clustered.length > 1 && (item.sourceCount || 1) > 1;
+      const sourceHtml =
+        showSources
+          ? `<div style="font-size:11px;line-height:1.5;color:#5f6368;margin:5px 0 0;">↳ ${item.sourceCount} benzer kaynak: ${clustered
+              .slice(0, 5)
+              .map(
+                (source) =>
+                  `<a href="${escapeHtml(safeLink(source.url))}" style="color:#1a0dab;text-decoration:underline;">${escapeHtml(
+                    source.source || source.platform || "Kaynak"
+                  )}</a>`
+              )
+              .join(" · ")}${extra > 0 ? ` <a href="${escapeHtml(siteUrl)}" style="color:#1a0dab;text-decoration:underline;">+${extra} daha</a>` : ""}</div>`
+          : "";
+
+      return `<div style="padding:14px 0 16px;border-top:1px solid #e5e7eb;">
+  <div style="font-size:16px;line-height:1.35;font-weight:600;color:#202124;">
+    <a href="${escapeHtml(safeLink(item.url) || siteUrl)}" style="color:#1a0dab;text-decoration:none;">${headline}</a>
+  </div>
+  ${summaryHtml ? `<div style="font-size:13px;line-height:1.45;color:#444746;margin:6px 0 0;">${summaryHtml}</div>` : ""}
+  <div style="font-size:12px;line-height:1.5;color:#5f6368;margin:6px 0 0;">${meta}</div>
+  ${sourceHtml}
+</div>`;
+    })
+    .join("");
+
+  if (!cards) {
+    return `<div style="padding:24px 0;font-size:14px;line-height:1.6;color:#3c4043;">Bu dönem için gösterilebilir medya kaydı bulunmuyor.</div>`;
+  }
+
+  return `<div style="padding:8px 0 0;">${cards}</div>`;
+}
+
+function renderMediaDigestSectionsText(digest, options = {}) {
+  const maxItems = Number.isFinite(Number(options.maxPerItem))
+    ? Number(options.maxPerItem)
+    : Number.isFinite(Number(options.maxPerSection))
+      ? Number(options.maxPerSection)
+      : 12;
+  const siteUrl = safeLink(options.siteUrl) || "https://muglamonitor.vercel.app";
+  const items = (digest?.items || []).slice(0, maxItems);
+  if (items.length === 0) return "Bu dönem için gösterilebilir medya kaydı bulunmuyor.";
+
+  const blocks = items.map((item) => {
+    const headline = sanitizeDigestText(item.title, { max: 260, stripTitle: true });
+    const summary = isRedundantSummary(headline, sanitizeDigestText(item.summary, { max: 220 }), item.source)
+      ? ""
+      : sanitizeDigestText(item.summary, { max: 220 });
+    const lines = [headline];
+    if (summary) lines.push(summary);
+    lines.push(itemMetaText(item));
+    const sources = (item.sources || []).filter((source) => safeLink(source.url)).slice(0, 5);
+    if (sources.length > 1 && (item.sourceCount || 1) > 1) {
+      const extra = Math.max(0, (item.sourceCount || 1) - sources.length);
+      lines.push(
+        `↳ ${item.sourceCount} benzer kaynak: ${sources
+          .map((source) => (safeLink(source.url) ? `${source.source || source.platform || "Kaynak"} (${safeLink(source.url)})` : source.source || "Kaynak"))
+          .join(" · ")}${extra > 0 ? ` +${extra} daha (${siteUrl})` : ""}`
+      );
+    }
+    return lines.join("\n");
+  });
+
+  return blocks.join("\n\n");
+}
+
+/** E-posta HTML sürümü — Google Alerts / Talkwalker Alerts tarzı düz akış (beyaz zemin, mavi başlık linkleri). */
 export function renderMediaDigestHtml(digest, options = {}) {
   const now = options.now instanceof Date ? options.now : new Date(digest?.generatedAt || Date.now());
   const siteUrl = safeLink(options.siteUrl) || "https://muglamonitor.vercel.app";
   const dateLabel = escapeHtml(formatDigestDate(now));
-  const sectionsHtml = renderMediaDigestSectionsHtml(digest, options);
+  const feedHtml = renderMediaDigestSectionsHtml(digest, options);
+  const unsubscribeUrl = safeLink(options.unsubscribeUrl) || `${siteUrl}/?newsletter_manage=1`;
 
   return `<!doctype html>
 <html lang="tr">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width,initial-scale=1" />
-    <meta name="color-scheme" content="dark" />
-    <title>Muğla Monitör — Medya İzleme Özeti</title>
+    <meta name="color-scheme" content="light" />
+    <meta name="supported-color-schemes" content="light" />
+    <title>Muğla Monitör — Günlük Bülten</title>
   </head>
-  <body style="margin:0;padding:0;background-color:#090d12;color:#f1f5f9;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;-webkit-font-smoothing:antialiased;">
-    <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background-color:#090d12;padding:20px 10px;">
+  <body style="margin:0;padding:0;background-color:#ffffff;color:#202124;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;-webkit-font-smoothing:antialiased;">
+    <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background-color:#ffffff;padding:20px 10px;">
       <tr>
         <td align="center">
-          <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:640px;background-color:#0f1722;border:1px solid #1e293b;border-radius:14px;overflow:hidden;">
+          <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:640px;background-color:#ffffff;border:1px solid #e5e7eb;border-radius:12px;overflow:hidden;">
             <tr>
-              <td style="background-color:#0c1a16;border-bottom:1px solid #134e4a;padding:22px 24px;">
-                <div style="font-size:11px;font-weight:700;letter-spacing:2px;text-transform:uppercase;color:#34d399;">Muğla Monitör · Medya İzleme</div>
-                <h1 style="margin:6px 0 4px;font-size:22px;line-height:1.25;font-weight:800;color:#ffffff;">4-Bölümlük Bülten</h1>
-                <div style="font-size:13px;color:#94a3b8;">${dateLabel}</div>
+              <td style="background-color:#ffffff;border-bottom:1px solid #e5e7eb;padding:20px 24px;">
+                <div style="font-size:16px;line-height:1.3;font-weight:700;color:#202124;">Muğla Monitör — Günlük Bülten</div>
+                <div style="font-size:13px;line-height:1.5;color:#5f6368;margin-top:4px;">${dateLabel}</div>
               </td>
             </tr>
-            ${sectionsHtml || `<tr><td style="padding:20px 24px;font-size:13px;color:#a7f3d0;">Bu dönem için gösterilebilir medya kaydı bulunmuyor.</td></tr>`}
+            ${feedHtml || `<tr><td style="padding:20px 24px;font-size:14px;color:#3c4043;">Bu dönem için gösterilebilir medya kaydı bulunmuyor.</td></tr>`}
             <tr>
-              <td style="padding:16px 24px 0;">
-                <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background:#08241d;border:1px solid #10b981;border-radius:10px;">
-                  <tr>
-                    <td style="padding:12px 16px;font-size:12px;line-height:1.6;color:#d1fae5;">
-                      Kaynak bağlantıları ilgili yayına/gönderiye yönlendirir. Bu özet yalnızca doğrulanmış veya gelen kanaldaki kayıtları içerir.
-                    </td>
-                  </tr>
-                </table>
-              </td>
-            </tr>
-            <tr>
-              <td align="center" style="padding:22px 24px 24px;">
-                <a href="${escapeHtml(siteUrl)}" style="display:inline-block;background-color:#10b981;color:#052e16;font-size:14px;font-weight:700;text-decoration:none;padding:12px 24px;border-radius:8px;">Muğla Monitör Canlı Paneli Aç</a>
+              <td style="background-color:#ffffff;border-top:1px solid #e5e7eb;padding:18px 24px 22px;">
+                <div style="font-size:13px;line-height:1.6;color:#3c4043;text-align:center;">
+                  <a href="${escapeHtml(siteUrl)}" style="color:#1a0dab;font-weight:600;text-decoration:underline;">Muğla Monitör'ü Aç</a>
+                </div>
+                <div style="font-size:11px;line-height:1.6;color:#5f6368;text-align:center;margin-top:10px;">
+                  Bu bülten yalnızca Muğla ile ilgili doğrulanmış gelişmeleri içerir. Abonelikten çıkmak için <a href="${escapeHtml(unsubscribeUrl)}" style="color:#5f6368;text-decoration:underline;">buraya</a> tıklayın.
+                </div>
               </td>
             </tr>
           </table>
@@ -1063,73 +1134,71 @@ export function renderMediaDigestHtml(digest, options = {}) {
 }
 
 function telegramItemLines(item, summaryMax = 200) {
-  const lines = [`• <b>${escapeTelegram(item.title)}</b>`];
-  if (item.summary && !isRedundantSummary(item.title, item.summary, item.source)) {
-    lines.push(`  ${escapeTelegram(truncate(item.summary, summaryMax))}`);
-  }
+  const rawHeadline = sanitizeDigestText(item.title, { max: 260, stripTitle: true });
+  const rawSummary = sanitizeDigestText(item.summary, { max: summaryMax });
+  const headline = escapeTelegram(rawHeadline);
+  const summary = isRedundantSummary(rawHeadline, rawSummary, item.source)
+    ? ""
+    : escapeTelegram(rawSummary);
+  const lines = [`<a href="${escapeTelegram(safeLink(item.url) || "https://muglamonitor.vercel.app")}"><b>${headline}</b></a>`];
+  if (summary) lines.push(summary);
 
-  // Tek kompakt kaynak satırı: temsilci kaynağın tek linki + kanal/ton/ilçe
-  // meta verisi. Çok kaynaklı kümelerde "N kaynak" satırında belirtilir.
-  const sources = item.sources || [];
-  const primary = sources[0];
-  const sourceLabel = primary?.source || primary?.platform || "Kaynak";
-  const sourceUrl = safeLink(primary?.url);
-  const metaParts = [itemMetaText(item)];
-  const sourceSuffix = sourceUrl
-    ? ` · <a href="${escapeTelegram(sourceUrl)}">${escapeTelegram(sourceLabel)} ↗</a>`
-    : ` · ${escapeTelegram(sourceLabel)}`;
-  lines.push(`  <i>${escapeTelegram(metaParts.join(" · "))}${sourceSuffix}</i>`);
+  const meta = itemMetaHtml(item)
+    .replace(/<[^>]+>/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  lines.push(`<i>${escapeTelegram(meta)}</i>`);
+
+  const clustered = (item.sources || []).filter((source) => safeLink(source.url));
+  if (clustered.length > 1 && (item.sourceCount || 1) > 1) {
+    const links = clustered
+      .slice(0, 5)
+      .map(
+        (source) =>
+          `<a href="${escapeTelegram(safeLink(source.url))}">${escapeTelegram(source.source || source.platform || "Kaynak")}</a>`
+      )
+      .join(" · ");
+    const extra = Math.max(0, (item.sourceCount || 1) - Math.min(5, clustered.length));
+    lines.push(`<i>↳ ${item.sourceCount} benzer kaynak: ${links}${extra > 0 ? ` +${extra} daha` : ""}</i>`);
+  }
   return lines;
 }
 
-function buildTelegramMessage(digest, options, maxPerSection) {
+function buildTelegramMessage(digest, options, maxItems) {
   const now = options.now instanceof Date ? options.now : new Date(digest?.generatedAt || Date.now());
   const siteUrl = safeLink(options.siteUrl) || "https://muglamonitor.vercel.app";
-  const parts = [
-    `📍 <b>Muğla Monitör — Medya İzleme</b>`,
-    `<i>${escapeTelegram(formatDigestDate(now))}</i>`,
-    "",
-  ];
+  const parts = [`📍 <b>Muğla Monitör — Günlük Bülten</b>`, `<i>${escapeTelegram(formatDigestDate(now))}</i>`, ""];
 
-  for (const section of digest?.sections || []) {
-    if (!section.items?.length) continue;
-    parts.push(`${section.emoji} <b>${escapeTelegram(section.title)}</b>`);
-    section.items.slice(0, maxPerSection).forEach((item) => {
-      parts.push(...telegramItemLines(item));
-    });
-    if (section.items.length > maxPerSection) {
-      parts.push(`... ve ${section.items.length - maxPerSection} daha`);
-    }
+  const items = (digest?.items || []).slice(0, maxItems);
+  for (const item of items) {
+    parts.push(...telegramItemLines(item));
     parts.push("");
   }
 
   parts.push(`🔗 <a href="${escapeTelegram(siteUrl)}">Muğla Monitör Canlı Panel</a>`);
-  parts.push("Saha gözlemlerinizi ve yerel bildirimlerinizi iletebilir, bülteni paylaşabilirsiniz.");
-  return parts.join("\n");
+  return parts.join("\n").replace(/\n{3,}/g, "\n\n");
 }
 
-/** Telegram HTML (`parse_mode: HTML`) sürümü. Uzunluk sınırına göre öğe keser, etiket yarım kalmaz. */
+/** Telegram HTML (`parse_mode: HTML`) sürümü — düz akış, 4096 sınırına temiz biçimde uyar. */
 export function renderMediaDigestTelegramHtml(digest, options = {}) {
   const maxLength = Number.isFinite(Number(options.maxLength))
     ? Number(options.maxLength)
-    : 3900;
+    : 4096;
   const siteUrl = safeLink(options.siteUrl) || "https://muglamonitor.vercel.app";
   const now = options.now instanceof Date ? options.now : new Date(digest?.generatedAt || Date.now());
 
-  for (let maxPerSection = 3; maxPerSection >= 1; maxPerSection -= 1) {
-    const message = buildTelegramMessage(digest, { ...options, now, siteUrl }, maxPerSection);
+  for (let maxItems = 20; maxItems >= 1; maxItems -= 1) {
+    const message = buildTelegramMessage(digest, { ...options, now, siteUrl }, maxItems);
     if (message.length <= maxLength) return message;
   }
 
-  // Son çare: yalnızca başlık + en yeni tek öğe.
-  const single = digest?.sections?.find((section) => section.items?.length > 0)?.items?.[0];
+  // Son çare: yalnızca başlık + en yeni tek öğe (etiket yarım kalmaz).
+  const single = digest?.items?.[0];
   const fallback = single
-    ? `📍 <b>Muğla Monitör — Medya İzleme</b>\n• <b>${escapeTelegram(single.title)}</b>\n${telegramItemLines(single).join("\n")}\n🔗 <a href="${escapeTelegram(siteUrl)}">Canlı Panel</a>`
-    : `📍 <b>Muğla Monitör — Medya İzleme</b>\n🔗 <a href="${escapeTelegram(siteUrl)}">Canlı Panel</a>`;
+    ? `📍 <b>Muğla Monitör — Günlük Bülten</b>\n${telegramItemLines(single).join("\n")}\n🔗 <a href="${escapeTelegram(siteUrl)}">Muğla Monitör Canlı Panel</a>`
+    : `📍 <b>Muğla Monitör — Günlük Bülten</b>\n🔗 <a href="${escapeTelegram(siteUrl)}">Muğla Monitör Canlı Panel</a>`;
   return fallback.length <= maxLength ? fallback : `${fallback.slice(0, Math.max(0, maxLength - 40))}…`;
 }
-
-/** E-posta için { subject, html, text, counts } üretir. */
 export function buildMediaDigestEmail(inputsOrDigest, options = {}) {
   const digest = inputsOrDigest && Array.isArray(inputsOrDigest.sections) ? inputsOrDigest : buildMediaDigest(inputsOrDigest || {});
   const now = options.now instanceof Date ? options.now : new Date(digest?.generatedAt || Date.now());
@@ -1138,7 +1207,7 @@ export function buildMediaDigestEmail(inputsOrDigest, options = {}) {
   const html = renderMediaDigestHtml(digest, { ...options, now, siteUrl });
   const text = renderMediaDigestText(digest, { ...options, now, siteUrl });
   return {
-    subject: "Muğla Monitör — Medya İzleme Özeti",
+    subject: "Muğla Monitör — Günlük Şehir Bülteni",
     html,
     text,
     unsubscribeUrl,

@@ -233,79 +233,8 @@ export function wholeWordMatch(text: string, word: string): boolean {
   return regex.test(lower);
 }
 
-/**
- * RSS / USGS / haber kaynağı metinlerindeki HTML varlıklarını güvenli çözümler
- * (&nbsp; → boşluk, &deg; → °, &amp; → &, &#37; → %, vb.). DOM'a bağımlı değil.
- * Çift kodlanmış varlıkları (örn. &amp;nbsp; → &nbsp; → " ") çözmek için döngüyle
- * tekrarlanır; en fazla 3 tur (sonsuz döngü önlemi).
- */
-export function decodeHtmlEntities(input: string): string {
-  let value = String(input ?? "");
-  let prev = "";
-  let rounds = 0;
-  while (value !== prev && rounds < 3) {
-    prev = value;
-    value = value
-      .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, "$1")
-      .replace(/&amp;/gi, "&")
-      .replace(/&lt;/gi, "<")
-      .replace(/&gt;/gi, ">")
-      .replace(/&quot;/gi, '"')
-      .replace(/&apos;/gi, "'")
-      .replace(/&#0*39;/g, "'")
-      .replace(/&deg;/gi, "°")
-      .replace(/&nbsp;/gi, " ")
-      .replace(/&#(\d+);/g, (_match, code: string) => {
-        const codePoint = Number(code);
-        return Number.isFinite(codePoint) ? String.fromCodePoint(codePoint) : "";
-      });
-    rounds++;
-  }
-  return value.replace(/\s+/g, " ").trim();
-}
-
-/**
- * Tek bir başlık dizisinde kendi kendini tekrarlayan yarıyı tespit eder ve kaldırır.
- * Örn. "Bodrum’da 3 Gün Elektrik Kesintisi - Bodrum Gündem Bodrum’da 3 Gün Elektrik
- * Kesintisi Bodrum Gündem" → "Bodrum’da 3 Gün Elektrik Kesintisi - Bodrum Gündem".
- * Eş ayırıcı (-, |, :, •, ·) veya tam kelime sınırı ile bölünen iki yarısın aynı
- * olduğu tespit edilirse ikinci yarısı düşürülür.
- */
-export function stripRepeatedTitleHalf(title: string): string {
-  const value = String(title ?? "").trim();
-  if (!value) return value;
-
-  const separators = [" - ", " | ", " : ", " • ", " · ", " – ", " — "];
-  let best: { head: string; tail: string } | null = null;
-
-  for (const sep of separators) {
-    const idx = value.indexOf(sep);
-    if (idx < 0) continue;
-    const head = value.slice(0, idx).trim();
-    const tail = value.slice(idx + sep.length).trim();
-    if (!head || !tail) continue;
-    // Tail'in başında head'in tekrarı varsa (head + head veya head'in baş kısmı)
-    if (tail.startsWith(head)) {
-      // head … head … → head
-      best = { head, tail };
-      break;
-    }
-    // Tam tekrarlama: head + sep + head (aynı iki半)
-    if (tail === head) {
-      best = { head, tail };
-      break;
-    }
-    // Kaynak etiketi aralıklı tekrar: "Başlık - Kaynak Başlık" → tail'in sonunda
-    // head geçiyorsa (örn. "X - Gazete X") sadece head kalır.
-    if (tail.endsWith(head)) {
-      best = { head, tail };
-      break;
-    }
-  }
-
-  if (!best) return value;
-  return best.head;
-}
+// Tek kaynak implementation: scripts/mediaText.mjs (e-posta/Telegram motoru ile aynı).
+export { decodeHtmlEntities, stripRepeatedTitleHalf } from "../../scripts/mediaText.mjs";
 
 /** Muğla ili ve yakın çevre için strict coğrafi kutu filtresi (USGS depremleri vb.). */
 export const MUGLA_BBOX = {
