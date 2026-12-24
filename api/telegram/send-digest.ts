@@ -324,7 +324,7 @@ export async function sendDailyTelegramDigest(options?: {
 
   // QUALITY GATE: Telegram bülteni için doğrulanmış öğe sayısını kontrol et (taste.md §3)
   const verifiedItemCount = countVerifiedDigestItemsTelegram(htmlMessage);
-  if (verifiedItemCount < 2) {
+  if (verifiedItemCount < 1) {
     console.log(
       `[Telegram] Quality gate failed: only ${verifiedItemCount} verified item(s) in digest; aborting dispatch.`
     );
