@@ -9,8 +9,7 @@
 //   http/https ise tıklanabilir (javascript:, data: vb. render edilmez).
 // - `Takip Et` / `Yoksay` yalnızca admin (canMutate) görünürdür; analyst
 //   salt-okunurdur.
-// - Mevcut Diyagram içerikleri (Haber Doğrulama / 13 İlçe Haritası) korunur;
-//   bu bileşen ayrı bir mod olarak eklenir.
+// - Admin-only review actions remain isolated from the read-only network view.
 
 import React, { useEffect, useMemo, useState } from "react";
 import {

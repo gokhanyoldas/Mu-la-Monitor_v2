@@ -78,16 +78,21 @@ vi.mock("@/components/dashboard/NewsletterSignupWidget", () => ({
 vi.mock("@/components/PublicFooterLegal", () => ({ PublicFooterLegal: () => null }));
 vi.mock("@/components/EarthquakeAlertBanner", () => ({ EarthquakeAlertBanner: () => null }));
 
-// Stub: Index'in admin/analyst normalizasyonunu gerçek ContentStudio ile test eder.
+// Stub: keep this test focused on Index URL routing and role gating.
 vi.mock("@/components/investigation/InvestigationHub", async () => {
   const { ContentStudio } = await import("@/components/content/ContentStudio");
+  const { useSearchParams } = await import("react-router-dom");
+  const { useAuth } = await import("@/hooks/useAuth");
   return {
-    InvestigationHub: ({ initialView, canAccessStudio }: { initialView?: string; canAccessStudio?: boolean }) =>
-      canAccessStudio && initialView === "studio" ? (
+    InvestigationHub: () => {
+      const [searchParams] = useSearchParams();
+      const { canRunAdminActions } = useAuth();
+      return canRunAdminActions && searchParams.get("view") === "studio" ? (
         <ContentStudio />
       ) : (
-        <div data-testid="hub-fallback">Diyagram</div>
-      ),
+        <div data-testid="mock-civic">Canlı İlişki Ağı</div>
+      );
+    },
   };
 });
 
@@ -182,9 +187,10 @@ describe("İçerik Stüdyosu — doğrudan URL erişimi", () => {
   it("analyst doğrudan URL ile de stüdyoya erişemez, verification'a düşer", async () => {
     await renderIndex("/?tab=diyagram&view=studio", "analyst");
 
-    await waitFor(() => expect(screen.getByTestId("hub-fallback")).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByTestId("mock-civic")).toBeInTheDocument());
     expect(screen.queryByTestId("content-studio-root")).not.toBeInTheDocument();
     expect(screen.queryByTestId("studio-step-switcher")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("hub-fallback")).not.toBeInTheDocument();
   });
 
   it("user doğrudan URL ile de stüdyoya erişemez ve genel bakışa düşer", async () => {

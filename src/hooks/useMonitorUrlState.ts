@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useMemo } from "react";
 import { useSearchParams } from "react-router-dom";
 import type { DashboardTab } from "@/components/dashboard/DashboardHeader";
-import type { InvestigationHubView } from "@/components/investigation/InvestigationHub";
 import { DISTRICTS } from "@/data/districts";
 import { useMonitorStore } from "@/store/useMonitorStore";
 
@@ -22,35 +21,18 @@ const VALID_DISTRICT_SLUGS = new Set(DISTRICTS.map((d) => d.slug.toLowerCase()))
 
 export function parseTabFromParams(params: URLSearchParams): {
   tab: DashboardTab;
-  hubView: InvestigationHubView;
 } {
   const rawTab = (params.get("tab") || "").trim().toLowerCase();
-  const rawView = (params.get("view") || "").trim().toLowerCase();
 
   if (rawTab === "ag_grafigi") {
-    // Eski "ağ" sekmesi: topology modu kaldırıldı, varsayılan doğrulama görünümüne düşer.
-    return { tab: "diyagram", hubView: "verification" };
+    return { tab: "diyagram" };
   }
 
   if ((VALID_DASHBOARD_TABS as readonly string[]).includes(rawTab)) {
-    if (rawTab === "diyagram") {
-      if (rawView === "civic") {
-        return { tab: "diyagram", hubView: "civic_live" };
-      }
-      if (rawView === "studio") {
-        return { tab: "diyagram", hubView: "studio" };
-      }
-      // Eski "network" / "topology" (13 İlçe Bağlantı Haritası) URL'leri
-      // varsayılan Haber Doğrulama görünümüne düşer.
-      return { tab: "diyagram", hubView: "verification" };
-    }
-    return {
-      tab: rawTab as DashboardTab,
-      hubView: "verification",
-    };
+    return { tab: rawTab as DashboardTab };
   }
 
-  return { tab: "genel", hubView: "verification" };
+  return { tab: "genel" };
 }
 
 export function parseDistrictFromParams(params: URLSearchParams): string | null {
@@ -72,7 +54,7 @@ export function useMonitorUrlState() {
   const [searchParams, setSearchParams] = useSearchParams();
   const setStoreDistrict = useMonitorStore((s) => s.setActiveDistrict);
 
-  const { tab: activeTab, hubView: hubInitialView } = useMemo(
+  const { tab: activeTab } = useMemo(
     () => parseTabFromParams(searchParams),
     [searchParams]
   );
@@ -87,20 +69,23 @@ export function useMonitorUrlState() {
     setStoreDistrict(activeDistrict);
   }, [activeDistrict, setStoreDistrict]);
 
+  useEffect(() => {
+    if (!searchParams.has("view")) return;
+    if (searchParams.get("tab") === "diyagram" && searchParams.get("view") === "studio") return;
+    const next = new URLSearchParams(searchParams);
+    next.delete("view");
+    setSearchParams(next, { replace: true });
+  }, [searchParams, setSearchParams]);
+
   const setActiveTab = useCallback(
     (nextTab: DashboardTab) => {
-      const normalized: DashboardTab = nextTab === "ag_grafigi" ? "diyagram" : nextTab;
       const next = new URLSearchParams(searchParams);
+      next.delete("view");
 
-      if (normalized === "genel") {
+      if (nextTab === "genel") {
         next.delete("tab");
-        next.delete("view");
       } else {
-        next.set("tab", normalized);
-        // Diyagram'a geçişte varsayılan verification görünümünü aç;
-        // eski network/topology view parametresi saklanmaz.
-        if (normalized !== "diyagram") next.delete("view");
-        else next.delete("view");
+        next.set("tab", nextTab);
       }
 
       if (next.toString() === searchParams.toString()) return;
@@ -130,25 +115,10 @@ export function useMonitorUrlState() {
     [searchParams, setSearchParams, setStoreDistrict]
   );
 
-  const setHubView = useCallback(
-    (nextView: InvestigationHubView) => {
-      const next = new URLSearchParams(searchParams);
-      if (next.get("tab") !== "diyagram") next.set("tab", "diyagram");
-      if (nextView === "studio") next.set("view", "studio");
-      else if (nextView === "civic_live") next.set("view", "civic");
-      else next.delete("view");
-      if (next.toString() === searchParams.toString()) return;
-      setSearchParams(next, { replace: false });
-    },
-    [searchParams, setSearchParams]
-  );
-
   return {
     activeTab,
-    hubInitialView,
     activeDistrict,
     setActiveTab,
     setActiveDistrict,
-    setHubView,
   };
 }

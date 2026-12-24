@@ -13,7 +13,7 @@ import { useMonitorStore, selectLastSyncedAt, selectActiveDistrict } from "@/sto
 import { formatRelativeTime } from "@/lib/time-utils";
 import { toIstanbul } from "@/lib/istanbulTime";
 
-export type DashboardTab = "genel" | "diyagram" | "ekonomi" | "cevre" | "turizm" | "ulasim" | "sosyal" | "guvenlik" | "enerji" | "protokol" | "ag_grafigi";
+export type DashboardTab = "genel" | "diyagram" | "ekonomi" | "cevre" | "turizm" | "ulasim" | "sosyal" | "guvenlik" | "enerji" | "protokol";
 
 const DEFAULT_TELEGRAM_CHANNEL_URL = "https://t.me/muglamonitor";
 

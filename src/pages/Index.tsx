@@ -25,6 +25,7 @@ import { AISummaryCard } from "@/components/AISummaryCard";
 import { NewsletterSignupWidget } from "@/components/dashboard/NewsletterSignupWidget";
 import { PublicFooterLegal } from "@/components/PublicFooterLegal";
 import { InvestigationHub } from "@/components/investigation/InvestigationHub";
+import { formatMagnitude } from "@/lib/format";
 
 const EconomyOverviewPanel = React.lazy(
   () => import("../components/dashboard/sections/EconomySection").then((m) => ({ default: m.EconomyOverviewPanel }))
@@ -42,7 +43,6 @@ import {
   useSecurityIntelligence,
 } from "@/services/topicGroundingService";
 import { useMonitorStore, selectMonitorTabs, selectEarthquakes } from "@/store/useMonitorStore";
-import { formatMagnitude, formatNumber, formatPercent, formatTemperature } from "@/lib/format";
 // Sekme başına iki sütunlu içerik, tek merkezde tanımlı (Ulaşım sekmesi Çok Modlu Rota Planlayıcı içerir)
 import { getTwoColumnTabContent } from "./dashboard/tabContent";
 import {
@@ -131,11 +131,9 @@ const Index = () => {
   const { lang, t, translate } = useTranslation();
   const {
     activeTab,
-    hubInitialView,
     activeDistrict,
     setActiveTab,
     setActiveDistrict,
-    setHubView,
   } = useMonitorUrlState();
 
   // Internal panels (diyagram / protokol) and admin-only footer actions are
@@ -351,6 +349,7 @@ const Index = () => {
   const ecoIntel = useEconomyIntelligence();
   const secIntel = useSecurityIntelligence();
   const { data: demoData } = useLiveData<any>("demographics", { refetchInterval: 24 * 60 * 60 * 1000 });
+  const { data: liveQuakes } = useLiveData<any>("earthquakes", { refetchInterval: 5 * 60 * 1000 });
   const monitorTabs = useMonitorStore(selectMonitorTabs);
   const storeQuakes = useMonitorStore(selectEarthquakes);
 
@@ -368,23 +367,33 @@ const Index = () => {
       ? Number(aqData.aqi)
       : DEFAULT_AQI_SNAPSHOT.aqi;
 
-  const population     = demoData?.population != null ? formatNumber(demoData.population, lang) : "1.07M";
+  const population     = demoData?.population ?? "1.07M";
   const annualTourists = tourismIntel.annualTourists ?? tabTourists ?? OFFICIAL_TOURISM_REFERENCE.annualTourists;
   const unemploymentVal = ecoIntel.unemploymentRate ?? tabUnemployment ?? OFFICIAL_ECONOMY_REFERENCE.unemploymentRate;
-  const unemployment   = formatPercent(unemploymentVal, lang);
-  const temperature    = formatTemperature(resolvedWeatherTemp, lang);
+  const unemployment   = `${unemploymentVal}%`;
+  const temperature    = `${resolvedWeatherTemp}°C`;
   const aqi            = String(resolvedAqi);
   const hotelOccVal    = tourismIntel.hotelOccupancyPct ?? tabOccupancy ?? OFFICIAL_TOURISM_REFERENCE.hotelOccupancyPct;
-  const hotelOccupancy = formatPercent(hotelOccVal, lang);
+  const hotelOccupancy = `${hotelOccVal}%`;
   const avgDamVal      = damIntel.avgOccupancy ?? tabDamAvg ?? OFFICIAL_DAM_REFERENCE_AVG;
-  const avgDam         = formatPercent(avgDamVal, lang);
+  const avgDam         = `${avgDamVal}%`;
 
-  // Tek tekil kaynak: store'daki deprem kayıtları (EarthquakeAlertBanner ve
-  // useSecurityIntelligence ikisi de useMonitorStore.setEarthquakes ile aynı state'e yazar).
+  const liveQuakeList: Array<{ magnitude?: number; mag?: number }> = Array.isArray(liveQuakes?.earthquakes)
+    ? liveQuakes.earthquakes
+    : Array.isArray(liveQuakes)
+    ? liveQuakes
+    : [];
+  const topLiveMag = Number(liveQuakeList[0]?.magnitude ?? liveQuakeList[0]?.mag);
   const topStoreMag = Number(storeQuakes.items[0]?.magnitude);
 
   const securityOverviewVal =
-    Number.isFinite(topStoreMag) && topStoreMag > 0
+    secIntel.overviewValue && secIntel.overviewValue !== "—"
+      ? secIntel.overviewValue
+      : secIntel.latestQuake
+      ? formatMagnitude(secIntel.latestQuake.magnitude, lang)
+      : Number.isFinite(topLiveMag) && topLiveMag > 0
+      ? formatMagnitude(topLiveMag, lang)
+      : Number.isFinite(topStoreMag) && topStoreMag > 0
       ? formatMagnitude(topStoreMag, lang)
       : "Normal";
 
@@ -398,7 +407,7 @@ const Index = () => {
     "Nüfus": { label: "Nüfus", value: population, color: "text-primary", category: "demographics", targetTab: "sosyal" },
     "Turist/Yıl": {
       label: "Turist/Yıl",
-      value: formatNumber(annualTourists, lang),
+      value: annualTourists,
       color: "text-accent",
       category: "tourism",
       targetTab: "turizm",
@@ -462,11 +471,7 @@ const Index = () => {
     },
   };
 
-  const isGenel = activeTab === "genel";
-  // Admin dışı (analyst/user/guest) doğrudan ?view=studio girişini temiz biçimde
-  // Diyagram'ın varsayılan verification görünümüne indirger.
-  const effectiveHubView =
-    hubInitialView === "studio" && !canRunAdminActions ? "verification" : hubInitialView;
+  const isGenel = activeTab === "genel" || (activeTab === "diyagram" && !isAuthorized);
 
   // Bağımsız Gösterge Kutucuğu Render Fonksiyonu
   const renderWidget = (
@@ -749,11 +754,7 @@ const Index = () => {
           ) : (activeTab === "diyagram" && isAuthorized) ? (
             <div className="space-y-5">
               <Suspense fallback={<div className="h-64 animate-pulse bg-muted/40 rounded-lg" />}>
-                <InvestigationHub
-                  initialView={effectiveHubView}
-                  canAccessStudio={canRunAdminActions}
-                  onViewChange={setHubView}
-                />
+                <InvestigationHub />
               </Suspense>
             </div>
           ) : (activeTab === "protokol" && isAuthorized) ? (
