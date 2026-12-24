@@ -493,7 +493,7 @@ export function CityMap({
             <>
               <div className="text-foreground">
                 {selectedDistrictData.name} ·
-                {formatNumber(selectedDistrictData.population, "tr") ?? "—"}
+                {formatNumber(selectedDistrictData.population, lang) ?? "—"}
               </div>
               <div className="flex items-center justify-between">
                 <span className="text-muted-foreground">{t("Koordinat")}</span>

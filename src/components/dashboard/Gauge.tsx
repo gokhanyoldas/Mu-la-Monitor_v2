@@ -16,11 +16,16 @@ const gaugeColors = {
   accent: "hsl(200, 80%, 50%)",
 };
 
-// Değişken uzunlukta değerlerin (ör. "100", "1.074.605") gauge içinde taşmasını
-// engeller: uzun değerler daha küçük fontla ölçeklenir, kısaltılmaya gerek yoktur.
+// Değişken uzunlukta değerlerin (ör. "100", "8.2 µg/m³", "280 MW") gauge
+// halkası içinde taşmasını engeller: metin uzunluğuna göre font örneği
+// ölçeklenir, kısaltılmaya / kırpılmaya gerek yoktur.
 function gaugeFontSize(size: number, valueStr: string): number {
+  // Yaklaşık monospace karakter genişliği oranı ve halkaya sığan maksimum genişlik.
+  const maxWidthRatio = 0.80;
+  const approxCharWidth = 0.62;
+  const fitSize = (size * maxWidthRatio) / (valueStr.length * approxCharWidth);
   const base = Math.round((size / 2) * 0.55);
-  return valueStr.length > 3 ? Math.max(10, base - 2) : base;
+  return Math.max(8, Math.min(base, Math.round(fitSize)));
 }
 
 export const Gauge = ({

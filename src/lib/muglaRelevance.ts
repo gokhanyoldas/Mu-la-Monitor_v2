@@ -295,6 +295,12 @@ export function stripRepeatedTitleHalf(title: string): string {
       best = { head, tail };
       break;
     }
+    // Kaynak etiketi aralıklı tekrar: "Başlık - Kaynak Başlık" → tail'in sonunda
+    // head geçiyorsa (örn. "X - Gazete X") sadece head kalır.
+    if (tail.endsWith(head)) {
+      best = { head, tail };
+      break;
+    }
   }
 
   if (!best) return value;

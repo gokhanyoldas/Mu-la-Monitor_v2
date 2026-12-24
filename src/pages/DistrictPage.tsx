@@ -277,7 +277,7 @@ function wholeWordMatch(text: string, word: string): boolean {
           title="← Ana Panele Dön"
         >
           <ArrowLeft size={14} className="text-muted-foreground" />
-          <span className="text-[8px] font-mono text-muted-foreground">← Ana Panele Dön</span>
+          <span className="text-[8px] font-mono text-muted-foreground">Ana Panele Dön</span>
         </button>
         <div className="flex items-center gap-2">
           <span className="text-lg">{district.emoji}</span>
@@ -486,7 +486,7 @@ function wholeWordMatch(text: string, word: string): boolean {
                       </span>
                     </div>
                     <p className="text-[11px] font-sans text-foreground/90 leading-relaxed">
-                      {decodeHtmlEntities(p.content)}
+                      {stripRepeatedTitleHalf(decodeHtmlEntities(p.content))}
                     </p>
                     {p.matchedTerms && p.matchedTerms.length > 0 && (
                       <div className="flex flex-wrap gap-1 mt-1.5">

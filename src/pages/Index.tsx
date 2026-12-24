@@ -25,6 +25,7 @@ import { AISummaryCard } from "@/components/AISummaryCard";
 import { NewsletterSignupWidget } from "@/components/dashboard/NewsletterSignupWidget";
 import { PublicFooterLegal } from "@/components/PublicFooterLegal";
 import { InvestigationHub } from "@/components/investigation/InvestigationHub";
+import { formatMagnitude } from "@/lib/format";
 
 const EconomyOverviewPanel = React.lazy(
   () => import("../components/dashboard/sections/EconomySection").then((m) => ({ default: m.EconomyOverviewPanel }))
@@ -389,11 +390,11 @@ const Index = () => {
     secIntel.overviewValue && secIntel.overviewValue !== "—"
       ? secIntel.overviewValue
       : secIntel.latestQuake
-      ? `M${secIntel.latestQuake.magnitude.toFixed(1)}`
+      ? formatMagnitude(secIntel.latestQuake.magnitude, lang)
       : Number.isFinite(topLiveMag) && topLiveMag > 0
-      ? `M${topLiveMag.toFixed(1)}`
+      ? formatMagnitude(topLiveMag, lang)
       : Number.isFinite(topStoreMag) && topStoreMag > 0
-      ? `M${topStoreMag.toFixed(1)}`
+      ? formatMagnitude(topStoreMag, lang)
       : "Normal";
 
   const aqiColor =
