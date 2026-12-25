@@ -34,8 +34,16 @@ import {
   matchesAny,
   normalizeMediaText,
   pickQuakePlace,
+  DISTRICTS,
+  escapeRegExp,
 } from "./mediaWatchlist.mjs";
-import { decodeHtmlEntities, stripRepeatedTitleHalf } from "./mediaText.mjs";
+import {
+  decodeHtmlEntities,
+  stripRepeatedTitleHalf,
+  sanitizeHeadline,
+  sanitizeSummary,
+  cleanPublisherLabel,
+} from "./mediaText.mjs";
 
 export { MEDIA_SECTIONS, MEDIA_TONES, classifyMediaItem };
 
@@ -402,6 +410,18 @@ function titleSimilarity(a, b) {
   return intersection / union;
 }
 
+/**
+ * İki öğenin başlık/özetleri arasındaki ortak non-stopword içerik token sayısı.
+ * Anlamlı birleşme kararı için kullanılır (en az 2 eş token gerekli).
+ */
+function contentTokenOverlapCount(item, cluster) {
+  const a = tokenSet(`${item.title ?? ""} ${item.summary ?? ""}`);
+  const b = tokenSet(`${cluster.title ?? ""} ${cluster.summary ?? ""}`);
+  let count = 0;
+  for (const token of a) if (b.has(token)) count += 1;
+  return count;
+}
+
 function sharedValues(a = [], b = []) {
   const setB = new Set(b.map((v) => String(v)));
   return a.filter((value) => setB.has(String(value)));
@@ -499,10 +519,21 @@ function canMerge(item, cluster, windowHours = 24) {
   const sharedInstitution = sharedValues(item.institutions || [], cluster.institutions || []).length > 0;
   const sharedTopic = sharedValues(item.topics || [], cluster.topics || []).length > 0;
 
+  // Depremler ile non-depremler asla birleştirilmez (Bodrum depremi ≠ Yatağan kaza).
+  if (itemQuake !== clusterQuake) return false;
+
   // Farklı büyüklükteki depremler (örn. M4.2 ile M6.1) aynı olay değildir.
   if (item.magnitudes.length > 0 && cluster.magnitudes.length > 0 && !magClose) return false;
 
+  // Yüksek benzerlik (yakın aynı başlık) her zaman birleştirir.
   if (similarity >= 0.62) return true;
+
+  // Eş kanonik URL (aynı makalenin farklı kopyası) yalnızca anlamlı içerik
+  // örtüşmesiyle birleştirilir — farklı kurumların aynı Yerel-Basın placeholder
+  // URL'sini paylaşması gibi yanlış birleşmeleri engeller.
+  const sameUrl = Boolean(item.url && cluster.url && item.url === cluster.url);
+  const overlap = contentTokenOverlapCount(item, cluster);
+  if (sameUrl && (overlap < 2 || similarity < 0.4)) return false;
 
   if (bothEmergency) {
     if (magClose && (sharedDistrict || sharedEventRegion || sharedInstitution)) return true;
@@ -1040,54 +1071,111 @@ function itemMetaHtml(item) {
   return escapeHtml(itemMetaText(item));
 }
 
-function renderMediaDigestSectionsHtml(digest, options = {}) {
-  const maxItems = Number.isFinite(Number(options.maxPerItem))
-    ? Number(options.maxPerItem)
-    : Number.isFinite(Number(options.maxPerSection))
-      ? Number(options.maxPerSection)
-      : 12;
-  const siteUrl = safeLink(options.siteUrl) || "https://muglamonitor.vercel.app";
-  const items = (digest?.items || []).slice(0, maxItems);
-
-  const cards = items
-    .map((item) => {
-      const rawHeadline = sanitizeDigestText(item.title, { max: 260, stripTitle: true });
-      const rawSummary = sanitizeDigestText(item.summary, { max: 220 });
-      const headline = escapeHtml(rawHeadline);
-      const summaryHtml = isRedundantSummary(rawHeadline, rawSummary, item.source) ? "" : escapeHtml(rawSummary);
-      const meta = itemMetaHtml(item);
-      const clustered = (item.sources || []).filter((source) => safeLink(source.url));
-      const extra = Math.max(0, (item.sourceCount || 1) - Math.min(5, clustered.length));
-      const showSources = clustered.length > 1 && (item.sourceCount || 1) > 1;
-      const sourceHtml =
-        showSources
-          ? `<div style="font-size:11px;line-height:1.5;color:#5f6368;margin:5px 0 0;">↳ ${item.sourceCount} benzer kaynak: ${clustered
-              .slice(0, 5)
-              .map(
-                (source) =>
-                  `<a href="${escapeHtml(safeLink(source.url))}" style="color:#1a0dab;text-decoration:underline;">${escapeHtml(
-                    source.source || source.platform || "Kaynak"
-                  )}</a>`
-              )
-              .join(" · ")}${extra > 0 ? ` <a href="${escapeHtml(siteUrl)}" style="color:#1a0dab;text-decoration:underline;">+${extra} daha</a>` : ""}</div>`
-          : "";
-
-      return `<div style="padding:14px 0 16px;border-top:1px solid #e5e7eb;">
-  <div style="font-size:16px;line-height:1.35;font-weight:600;color:#202124;">
-    <a href="${escapeHtml(safeLink(item.url) || siteUrl)}" style="color:#1a0dab;text-decoration:none;">${headline}</a>
-  </div>
-  ${summaryHtml ? `<div style="font-size:13px;line-height:1.45;color:#444746;margin:6px 0 0;">${summaryHtml}</div>` : ""}
-  <div style="font-size:12px;line-height:1.5;color:#5f6368;margin:6px 0 0;">${meta}</div>
-  ${sourceHtml}
-</div>`;
-    })
-    .join("");
-
-  if (!cards) {
-    return `<div style="padding:24px 0;font-size:14px;line-height:1.6;color:#3c4043;">Bu dönem için gösterilebilir medya kaydı bulunmuyor.</div>`;
+function formatDigestSourceDate(publishedAt = "") {
+  if (!publishedAt) return "";
+  try {
+    const d = new Date(publishedAt);
+    if (Number.isNaN(d.getTime())) return "";
+    const parts = new Intl.DateTimeFormat("tr-TR", {
+      timeZone: "Europe/Istanbul",
+      day: "numeric",
+      month: "short",
+      hour: "2-digit",
+      minute: "2-digit",
+      hour12: false,
+    }).formatToParts(d);
+    const get = (type) => parts.find((p) => p.type === type)?.value || "";
+    return `${get("day")} ${get("month")} ${get("hour")}:${get("minute")}`;
+  } catch {
+    return "";
   }
+}
 
-  return `<div style="padding:8px 0 0;">${cards}</div>`;
+/** Başlığın öndeki varlık kelimesini (Muğla / ilçe / Muğla Büyükşehir) kalınlaştırır. */
+function renderLeadEntityHeadline(headline = "") {
+  const escaped = escapeHtml(headline);
+  const entities = [...DISTRICTS, "Muğla Büyükşehir", "Muğla", "Büyükşehir"].sort(
+    (a, b) => b.length - a.length
+  );
+  let result = escaped;
+  for (const ent of entities) {
+    const re = new RegExp(`(^|\\s)(${escapeRegExp(ent)})(\\s|$|[:.,])`, "i");
+    if (re.test(result)) {
+      result = result.replace(re, "$1<strong>$2</strong>$3");
+      break;
+    }
+  }
+  return result;
+}
+
+function renderMediaDigestSectionsHtml(digest, options = {}) {
+  const maxPerSection = options.maxPerSection == null ? Infinity : Number(options.maxPerSection);
+  const siteUrl = safeLink(options.siteUrl) || "https://muglamonitor.vercel.app";
+
+  // Tek "HABERLER" bölümü: tüm temizlenmiş/kümelenmiş öğeler tek akışta.
+  const allItems = (digest?.sections || []).flatMap((section) => section.items || []).slice(0, maxPerSection);
+
+  if (allItems.length === 0) return "";
+
+  const cards = allItems.map((item, index) => {
+    const title = String(item.title || "").replace(/\s*\(\d+\s*kaynak\)\s*$/i, "").trim();
+    const headlineHtml = renderLeadEntityHeadline(title);
+    const summary = item.summary && !isRedundantSummary(item.title, item.summary, item.source) ? item.summary : "";
+    const summaryHtml = summary ? escapeHtml(truncate(summary, 220)) : "";
+    const sourceLabel = cleanPublisherLabel(
+      (item.sources && item.sources[0] ? item.sources[0].source : item.source) || "Yerel Basın"
+    );
+    const district = item.district || "";
+    const dateStr = formatDigestSourceDate(item.publishedAt || item.firstPublishedAt || "");
+    const sourceLine = [sourceLabel, dateStr, district].filter(Boolean).join(" · ");
+
+    // Gerçek, farklı URL'li kaynaklar yalnızca gizli/ince bir "Kaynaklar" satırıyla gösterilir.
+    const distinctUrls = (item.sources || [])
+      .map((s) => s.url)
+      .filter(Boolean);
+    const uniqueUrls = [...new Set(distinctUrls)];
+    const linksHtml =
+      uniqueUrls.length > 1
+        ? `<div style="margin-top:6px;font-size:12px;line-height:1.4;color:#70757a;">${uniqueUrls
+            .slice(0, 4)
+            .map(
+              (u) =>
+                `<a href="${escapeHtml(u)}" style="color:#70757a;text-decoration:underline;">${escapeHtml(u.replace(/^https?:\/\//, ""))}</a>`
+            )
+            .join(" · ")}</div>`
+        : "";
+
+    return `
+      <tr>
+        <td style="padding:0 0 12px 0;">
+          <div style="background:#ffffff;border:none;border-radius:0;padding:12px 16px;">
+            <div style="color:#1155cc;font-size:18px;font-weight:400;line-height:1.4;margin-bottom:5px;"><a href="${escapeHtml(safeLink(item.url) || siteUrl)}" style="color:inherit;text-decoration:none;">${headlineHtml}</a></div>
+            ${
+              sourceLine
+                ? `<div style="color:#70757a;font-size:13px;line-height:1.4;margin-bottom:5px;">${escapeHtml(sourceLine)}</div>`
+                : ""
+            }
+            ${summaryHtml ? `<div style="color:#202124;font-size:13px;line-height:1.5;max-height:42px;overflow:hidden;text-overflow:ellipsis;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;margin-bottom:6px;">${summaryHtml}…</div>` : ""}
+            ${linksHtml}
+          </div>
+        </td>
+      </tr>`;
+  }).join("");
+
+  const totalItemCount = (digest?.sections || []).flatMap((section) => section.items || []).length;
+
+  return `
+    <tr>
+      <td style="padding:0 0 16px 0;">
+        <div style="font-size:11px;font-weight:600;letter-spacing:1px;text-transform:uppercase;color:#5f6368;border-bottom:1px solid #e5e7eb;padding-bottom:8px;margin-bottom:12px;">HABERLER</div>
+        <table role="presentation" width="100%" cellspacing="0" cellpadding="0">
+          ${cards}
+          ${allItems.length < totalItemCount
+            ? `<tr><td style="padding:8px 0;font-size:12px;line-height:1.5;color:#70757a;">... ve ${totalItemCount - allItems.length} daha</td></tr>`
+            : ""}
+        </table>
+      </td>
+    </tr>`;
 }
 
 function renderMediaDigestSectionsText(digest, options = {}) {
@@ -1105,7 +1193,7 @@ function renderMediaDigestSectionsText(digest, options = {}) {
     const summary = isRedundantSummary(headline, sanitizeDigestText(item.summary, { max: 220 }), item.source)
       ? ""
       : sanitizeDigestText(item.summary, { max: 220 });
-    const lines = [headline];
+    const lines = ["• " + headline];
     if (summary) lines.push(summary);
     lines.push(itemMetaText(item));
     const sources = (item.sources || []).filter((source) => safeLink(source.url)).slice(0, 5);
@@ -1177,7 +1265,7 @@ function telegramItemLines(item, summaryMax = 200) {
   const summary = isRedundantSummary(rawHeadline, rawSummary, item.source)
     ? ""
     : escapeTelegram(rawSummary);
-  const lines = [`<a href="${escapeTelegram(safeLink(item.url) || "https://muglamonitor.vercel.app")}"><b>${headline}</b></a>`];
+  const lines = [`• <a href="${escapeTelegram(safeLink(item.url) || "https://muglamonitor.vercel.app")}"><b>${headline}</b></a>`];
   if (summary) lines.push(summary);
 
   const meta = itemMetaHtml(item)
@@ -1348,6 +1436,13 @@ export function countVerifiedDigestItemsFromContent({ html = "", text = "" } = {
   // E-posta düz akış: her öğe `padding:14px 0 16px;border-top:...` div'inde başlar.
   for (const block of htmlStr.split(/padding:14px 0 16px;border-top:1px solid #e5e7eb/i)) {
     if (/font-size:16px/.test(block) && /<a href=["']https?:\/\//i.test(block) && !/^[•\-\*]\s*/m.test(block)) {
+      addFlat(block);
+    }
+  }
+
+  // Google Alerts düz akış (PR #127): yeni kart yapısı — #1155cc 18px başlık + href.
+  for (const block of htmlStr.split(/<td style="padding:0 0 12px 0;">/i)) {
+    if (/color:#1155cc/.test(block) && /font-size:18px/.test(block) && /<a href=["']https?:\/\//i.test(block) && !/^[•\-\*]\s*/m.test(block)) {
       addFlat(block);
     }
   }

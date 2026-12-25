@@ -11,6 +11,12 @@ import {
   sanitizeMediaItems,
 } from "../../scripts/mediaDigestEngine.mjs";
 import {
+  sanitizeHeadline,
+  sanitizeSummary,
+  cleanPublisherLabel,
+  stripRepeatedTitleHalf,
+} from "../../scripts/mediaText.mjs";
+import {
   HIGH_SIGNAL_TOPICS,
   INSTITUTIONS,
   MEDIA_WATCHLIST,
@@ -1298,5 +1304,140 @@ describe("16:54 canlı veri kalitesi — strict coğrafya, aynı gün birleştir
       expect(countVerifiedDigestItems(email)).toBeGreaterThanOrEqual(2);
       expect(countVerifiedDigestItemsTelegram(telegram)).toBeGreaterThanOrEqual(2);
     });
+  });
+});
+
+describe("Google Alerts düzeni ve kümeleme gerilemesi (25 Aralık denetim bulguları)", () => {
+  it("Deprem asla non-deprem haberle kümelenmez (Bodrum depremi ≠ Yatağan motosiklet kazası)", () => {
+    const items = [
+      {
+        title: "Bodrum açıklarında 3,5 büyüklüğünde deprem",
+        summary: "Kıyı bölgesinde hafif sarsıntı hissedildi.",
+        url: "https://example.com/bodrum-deprem",
+        source: "AFAD",
+        platform: "rss_fallback",
+        published_at: "2026-12-25T09:00:00Z",
+      },
+      {
+        title: "Yatağan'da motosiklet çekicinin dorsesine arkadan çarptı: 1 yaralı",
+        summary: "Yatağan ilçesinde trafik kaza yaşandı.",
+        url: "https://example.com/yatagan-kaza",
+        source: "Haberci TV",
+        platform: "web_grounding",
+        published_at: "2026-12-25T09:10:00Z",
+      },
+    ];
+    const digest = buildMediaDigest({ items, now: NOW });
+
+    expect(digest.items).toHaveLength(2);
+    const titles = digest.items.map((i) => i.title);
+    expect(titles.some((t) => /deprem/i.test(t))).toBe(true);
+    expect(titles.some((t) => /motosiklet|kaza/i.test(t))).toBe(true);
+    expect(titles.every((t) => !/deprem.*motosiklet|motosiklet.*deprem/i.test(t))).toBe(true);
+  });
+
+  it("Tek kaynaktan M 1,5 deprem bültenden çıkarılır", () => {
+    const digest = buildMediaDigest({
+      items: [
+        {
+          title: "Bodrum açıklarında 1,5 büyüklüğünde deprem",
+          summary: "Hafif sarsıntı.",
+          url: "https://example.com/bodrum-15",
+          source: "AFAD",
+          platform: "rss_fallback",
+          published_at: "2026-12-25T09:00:00Z",
+        },
+      ],
+      now: NOW,
+    });
+
+    expect(digest.items).toHaveLength(0);
+  });
+
+  it("Başlıktaki tıklatma klibi, emoji ve önek temizlenir", () => {
+    const raw =
+      "📢 GÜNCEL HABER | Muğla Yatağan'da motosiklet çekicinin dorsesine çarptı: 1 yaralı 👇 Haberin perde arkası ve ayrıntıları: 🔗";
+    const clean = sanitizeHeadline(raw);
+
+    expect(clean).not.toContain("📢");
+    expect(clean).not.toContain("👇");
+    expect(clean).not.toContain("🔗");
+    expect(clean).not.toContain("GÜNCEL HABER |");
+    expect(clean).not.toContain("Haberin perde arkası ve ayrıntıları:");
+    expect(clean).toContain("Muğla Yatağan'da motosiklet çekicinin dorsesine çarptı: 1 yaralı");
+  });
+
+  it("Yayıncı aralıklı tekrar başlık çöker (Title - Yayıncı Title Yayıncı)", () => {
+    const raw =
+      "Yatağan'da motosiklet kaza - İhlas Haber Ajansı Yatağan'da motosiklet kaza İhlas Haber Ajansı";
+    expect(stripRepeatedTitleHalf(raw)).toBe("Yatağan'da motosiklet kaza - İhlas Haber Ajansı");
+  });
+
+  it("Ham EMSC bot metni, URL ve hashtag özetten kaldırılır", () => {
+    const summary =
+      "M3.5 strikes 25 km S of # Dalaman (Türkiye) 6 min ago. More info: https://m.emsc.eu/quake/12345";
+    const headline = "Son dakika";
+
+    const clean = sanitizeSummary(summary, headline);
+
+    expect(clean).not.toContain("https://");
+    expect(clean).not.toContain("http://");
+    expect(clean).not.toContain("# Dalaman");
+    expect(clean).not.toContain("strikes");
+    expect(clean).not.toContain("More info");
+    expect(clean).toContain("Dalaman");
+    expect(clean).toContain("3,5");
+    expect(clean).toContain("deprem");
+  });
+
+  it("Başlık zaten temizse ham EMSC metni düşürülür", () => {
+    const summary =
+      "M3.5 strikes 25 km S of Dalaman (Türkiye) 6 min ago. More info: https://m.emsc.eu/quake/12345";
+    const headline = "Dalaman'da 3,5 büyüklüğünde deprem";
+
+    expect(sanitizeSummary(summary, headline)).toBe("");
+  });
+
+  it("Yayıncı etiketi ilçe adı veya Mastodon handle'ı olmamalıdır", () => {
+    expect(cleanPublisherLabel("Yatağan")).toBe("Yerel Basın");
+    expect(cleanPublisherLabel("emsc@masto.ai")).toBe("EMSC");
+    expect(cleanPublisherLabel("emsc@masto.ai")).not.toBe("emsc@masto.ai");
+    expect(cleanPublisherLabel("Habertürk")).toBe("Habertürk");
+  });
+
+  it("E-posta HTML'i Google Alerts düzenine uygundur", () => {
+    const items = [
+      {
+        title: "Yatağan'da motosiklet çekicinin dorsesine çarptı: 1 yaralı",
+        summary: "Yatağan ilçesinde trafik kaza yaşandı, yaralı'ın sağlığı iyi.",
+        url: "https://haberci.tv/yatagan-kaza",
+        source: "emsc@masto.ai",
+        platform: "web_grounding",
+        district: "Yatağan",
+        published_at: "2026-12-25T09:00:00Z",
+      },
+    ];
+    const email = buildMediaMonitoringEmail({
+      items,
+      now: NOW,
+      siteUrl: "https://muglamonitor.example.com",
+    });
+
+    expect(email.html).toContain("HABERLER");
+    expect(email.html).toContain("color:#1155cc");
+    expect(email.html).toContain("font-weight:400");
+    // Başlıkta "(N kaynak)" soneki olmamalı.
+    expect(email.html).not.toMatch(/\(\d+\s*kaynak\)/)
+    // Kaynak satırı (#70757a) özetten (#202124) önce gelmeli.
+    const sourceIdx = email.html.indexOf("color:#70757a");
+    const summaryIdx = email.html.indexOf("color:#202124", sourceIdx);
+    expect(sourceIdx).toBeGreaterThanOrEqual(0);
+    expect(summaryIdx).toBeGreaterThanOrEqual(0);
+    expect(sourceIdx).toBeLessThan(summaryIdx);
+    // Mastodon handle yaycı linki olarak çıkmamalı; temiz label kullanılmalı.
+    expect(email.html).not.toContain("emsc@masto.ai");
+    expect(email.html).toContain("EMSC");
+    // İlçe adı yayıncı linki olarak çıkmamalı (sadece kaynak satırında metin olarak).
+    expect(email.html).not.toMatch(/<a[^>]*>Yatağan<\/a>/);
   });
 });
