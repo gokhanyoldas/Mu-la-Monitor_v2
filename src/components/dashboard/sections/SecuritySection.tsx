@@ -1,9 +1,9 @@
 import { DashboardPanel } from "../DashboardPanel";
 import { StatCard } from "../StatCard";
 import { StatusList } from "../StatusList";
-import { Shield, AlertTriangle, Landmark, Newspaper, MapPin, Loader2 } from "lucide-react";
+import { Shield, AlertTriangle, Landmark, Newspaper, MapPin, Loader2, Map } from "lucide-react";
 import { useLiveData } from "@/hooks/useLiveData";
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { useOptionalUnifiedIntelligence } from "@/contexts/UnifiedIntelligenceContext";
 import { useTranslation } from "@/hooks/useTranslation";
 import {
@@ -26,6 +26,10 @@ import {
 } from "@/store/useMonitorStore";
 import { DataOriginBadge } from "../DataOriginBadge";
 import { DataFreshnessBadge } from "@/components/common/DataFreshnessBadge";
+import { MapLibreMap, type MapMarker, type MapLibreMapRef } from "@/components/map/MapLibreMap";
+import MapErrorBoundary from "@/components/map/MapErrorBoundary";
+import { MUGLA_DISTRICTS_GEOJSON } from "@/data/muglaDistrictsGeoJSON";
+import { cn } from "@/lib/utils";
 
 // Deprem verisi 2 saat önce ise "GÜNCEL / CANLI VERİ" olarak gösterilmez.
 const STALE_AFTER_MS = 2 * 60 * 60 * 1000;
@@ -53,80 +57,33 @@ const radarPoints = [
 const TrafficMap = () => {
   const { lang } = useTranslation();
   const isEn = lang === "en";
-  const mapWidth = 400;
-  const mapHeight = 280;
-  const minLat = 36.5,
-    maxLat = 37.5;
-  const minLng = 27.3,
-    maxLng = 29.5;
+  const mapRef = useRef<MapLibreMapRef | null>(null);
 
-  const toX = (lng: number) => ((lng - minLng) / (maxLng - minLng)) * (mapWidth - 40) + 20;
-  const toY = (lat: number) => ((maxLat - lat) / (maxLat - minLat)) * (mapHeight - 40) + 20;
+  const markers: MapMarker[] = radarPoints.map((p, i) => ({
+    id: `radar-${i}`,
+    lat: p.lat,
+    lon: p.lng,
+    label: p.name.length > 18 ? p.name.substring(0, 17) + "…" : p.name,
+    severity: p.type === "radar" ? "rose" : "amber",
+    kind: undefined,
+    pinned: false,
+  }));
 
   return (
     <div className="relative w-full">
-      <svg viewBox={`0 0 ${mapWidth} ${mapHeight}`} className="w-full h-auto" style={{ minHeight: 200 }}>
-        <rect width={mapWidth} height={mapHeight} fill="hsl(var(--background))" rx="4" />
-        <path
-          d={`M ${toX(27.4)} ${toY(37.4)} L ${toX(28.0)} ${toY(37.45)} L ${toX(28.8)} ${toY(37.35)} L ${toX(29.3)} ${toY(37.1)} L ${toX(29.4)} ${toY(36.8)} L ${toX(29.2)} ${toY(36.55)} L ${toX(28.7)} ${toY(36.6)} L ${toX(28.2)} ${toY(36.75)} L ${toX(27.8)} ${toY(36.65)} L ${toX(27.4)} ${toY(36.7)} L ${toX(27.35)} ${toY(37.0)} Z`}
-          fill="hsl(var(--muted) / 0.3)"
-          stroke="hsl(var(--border))"
-          strokeWidth="1"
+      <MapErrorBoundary>
+        <MapLibreMap
+          ref={mapRef}
+          className="w-full"
+          height="260px"
+          width="100%"
+          initialCenter={[28.3636, 37.2153]}
+          initialZoom={9}
+          districts={MUGLA_DISTRICTS_GEOJSON.features}
+          markers={markers}
+          showControls={false}
         />
-        {[27.5, 28.0, 28.5, 29.0].map((lng) => (
-          <line
-            key={`lng-${lng}`}
-            x1={toX(lng)}
-            y1={20}
-            x2={toX(lng)}
-            y2={mapHeight - 20}
-            stroke="hsl(var(--border) / 0.3)"
-            strokeWidth="0.5"
-            strokeDasharray="3,3"
-          />
-        ))}
-        {[36.7, 37.0, 37.3].map((lat) => (
-          <line
-            key={`lat-${lat}`}
-            x1={20}
-            y1={toY(lat)}
-            x2={mapWidth - 20}
-            y2={toY(lat)}
-            stroke="hsl(var(--border) / 0.3)"
-            strokeWidth="0.5"
-            strokeDasharray="3,3"
-          />
-        ))}
-        {radarPoints.map((p, i) => (
-          <g key={i}>
-            <circle
-              cx={toX(p.lng)}
-              cy={toY(p.lat)}
-              r="8"
-              fill={p.type === "radar" ? "hsl(var(--destructive) / 0.15)" : "hsl(var(--warning) / 0.15)"}
-              className="animate-pulse"
-            />
-            <circle
-              cx={toX(p.lng)}
-              cy={toY(p.lat)}
-              r="3.5"
-              fill={p.type === "radar" ? "hsl(var(--destructive))" : "hsl(var(--warning))"}
-              stroke="hsl(var(--background))"
-              strokeWidth="1"
-            />
-            <text
-              x={toX(p.lng)}
-              y={toY(p.lat) - 8}
-              textAnchor="middle"
-              fontSize="5"
-              fontFamily="monospace"
-              fill="hsl(var(--muted-foreground))"
-            >
-              {p.name.length > 20 ? p.name.substring(0, 18) + "…" : p.name}
-            </text>
-          </g>
-        ))}
-      </svg>
+      </MapErrorBoundary>
       <div className="flex items-center justify-center gap-4 mt-2">
         <div className="flex items-center gap-1.5">
           <span className="w-2.5 h-2.5 rounded-full bg-destructive" />

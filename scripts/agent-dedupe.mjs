@@ -259,91 +259,125 @@ export function normalizeAgentFindings(rawJson, group, groundingChunks = [], opt
     .filter(Boolean)
     .slice(0, 8);
 
-  const parseIsoDateLocal = (raw) =>
+  function cleanEntityText(value, maxLength) {
+  return String(value ?? "")
+    .replace(/<script[\s\S]*?<\/script>/gi, " ")
+    .replace(/<style[\s\S]*?<\/style>/gi, " ")
+    .replace(/<[^>]+>/g, " ")
+    .replace(/&nbsp;/g, " ")
+    .replace(/&amp;/g, "&")
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, maxLength);
+}
+
+/** Aynı haberin tekrar gelmesi (farklı fetched_at/URL parametresi) tekrar yazılmaz. */
+function dedupeEntities(items) {
+  const seen = new Set();
+  const out = [];
+  for (const item of items) {
+    const title = cleanEntityText(item.title, 180);
+    const url = cleanEntityText(item.sourceUrl, 500);
+    const key = contentDedupKey({ title, content: url, platform: "entity" });
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(item);
+  }
+  return out;
+}
+
+const parseIsoDateLocal = (raw) =>
     typeof raw === "string" && !Number.isNaN(new Date(raw).getTime())
       ? new Date(raw).toISOString()
       : new Date().toISOString();
 
-  const transportIncidents = (Array.isArray(rawJson?.transport_incidents) ? rawJson.transport_incidents : [])
-    .map((item, idx) => {
-      const title = clipPlain(item?.title, 180);
-      const sourceUrl = resolveUrl(item?.source_url, idx, fallbackUrls);
-      if (!title || (!allowUnverified && !sourceUrl)) return null;
-      return {
-        id: `agent-tr-${idx}-${Date.now()}`,
-        title,
-        district: normalizeDistrict(item?.district) || defaultDistrict,
-        category: ["yol_calismasi", "isale_hatti", "trafik"].includes(item?.category)
-          ? item.category
-          : "yol_calismasi",
-        status: ["devam", "tamamlandı", "uyarı"].includes(item?.status) ? item.status : "devam",
-        sourceName:
-          typeof item?.source_name === "string" && item.source_name.trim()
-            ? item.source_name.trim().slice(0, 80)
-            : "Yerel Basın",
-        sourceUrl: sourceUrl || "",
-        publishedAt: parseIsoDateLocal(item?.published_date),
-        confidence: item?.confidence === "medium" ? "medium" : "high",
-      };
-    })
-    .filter(Boolean)
-    .slice(0, 6);
+  const transportIncidents = dedupeEntities(
+      (Array.isArray(rawJson?.transport_incidents) ? rawJson.transport_incidents : [])
+        .map((item, idx) => {
+          const title = cleanEntityText(item?.title, 180);
+          const sourceUrl = resolveUrl(item?.source_url, idx, fallbackUrls);
+          if (!title || (!allowUnverified && !sourceUrl)) return null;
+          return {
+            id: `agent-tr-${idx}-${Date.now()}`,
+            title,
+            district: normalizeDistrict(item?.district) || defaultDistrict,
+            category: ["yol_calismasi", "isale_hatti", "trafik"].includes(item?.category)
+              ? item.category
+              : "yol_calismasi",
+            status: ["devam", "tamamlandı", "uyarı"].includes(item?.status) ? item.status : "devam",
+            sourceName:
+              typeof item?.source_name === "string" && item.source_name.trim()
+                ? item.source_name.trim().slice(0, 80)
+                : "Yerel Basın",
+            sourceUrl: sourceUrl || "",
+            publishedAt: parseIsoDateLocal(item?.published_date),
+            confidence: item?.confidence === "medium" ? "medium" : "high",
+          };
+        })
+        .filter(Boolean),
+    ).slice(0, 6);
 
-  const energyOutages = (Array.isArray(rawJson?.energy_outages) ? rawJson.energy_outages : [])
-    .map((item, idx) => {
-      const summary = clipPlain(item?.summary, 200);
-      const sourceUrl = resolveUrl(item?.source_url, idx, fallbackUrls);
-      if (!summary || (!allowUnverified && !sourceUrl)) return null;
-      return {
-        id: `agent-en-${idx}-${Date.now()}`,
-        district: normalizeDistrict(item?.district) || defaultDistrict,
-        neighborhoods:
-          typeof item?.neighborhoods === "string" ? item.neighborhoods.trim().slice(0, 120) : "",
-        type: item?.type === "ariza" ? "ariza" : "planli",
-        status: ["aktif", "planli", "giderildi"].includes(item?.status) ? item.status : "planli",
-        summary,
-        sourceName:
-          typeof item?.source_name === "string" && item.source_name.trim()
-            ? item.source_name.trim().slice(0, 80)
-            : "ADM Elektrik",
-        sourceUrl: sourceUrl || "",
-        publishedAt: parseIsoDateLocal(item?.published_date),
-        confidence: item?.confidence === "medium" ? "medium" : "high",
-      };
-    })
-    .filter(Boolean)
-    .slice(0, 6);
+  const energyOutages = dedupeEntities(
+    (Array.isArray(rawJson?.energy_outages) ? rawJson.energy_outages : [])
+      .map((item, idx) => {
+        const summary = cleanEntityText(item?.summary, 200);
+        const sourceUrl = resolveUrl(item?.source_url, idx, fallbackUrls);
+        if (!summary || (!allowUnverified && !sourceUrl)) return null;
+        return {
+          id: `agent-en-${idx}-${Date.now()}`,
+          district: normalizeDistrict(item?.district) || defaultDistrict,
+          neighborhoods:
+            typeof item?.neighborhoods === "string" ? item.neighborhoods.trim().slice(0, 120) : "",
+          type: item?.type === "ariza" ? "ariza" : "planli",
+          status: ["aktif", "planli", "giderildi"].includes(item?.status) ? item.status : "planli",
+          summary,
+          sourceName:
+            typeof item?.source_name === "string" && item.source_name.trim()
+              ? item.source_name.trim().slice(0, 80)
+              : "ADM Elektrik",
+          sourceUrl: sourceUrl || "",
+          publishedAt: parseIsoDateLocal(item?.published_date),
+          confidence: item?.confidence === "medium" ? "medium" : "high",
+        };
+      })
+      .filter(Boolean),
+  ).slice(0, 6);
 
-  const securityEvents = (Array.isArray(rawJson?.security_events) ? rawJson.security_events : [])
-    .map((item, idx) => {
-      const title = clipPlain(item?.title, 180);
-      const sourceUrl = resolveUrl(item?.source_url, idx, fallbackUrls);
-      if (!title || (!allowUnverified && !sourceUrl)) return null;
-      const mag = item?.magnitude !== undefined && item?.magnitude !== null ? Number(item.magnitude) : null;
-      const depth = item?.depth_km !== undefined && item?.depth_km !== null ? Number(item.depth_km) : null;
-      return {
-        id: `agent-sec-${idx}-${Date.now()}`,
-        category: ["deprem", "asayis", "deniz_guvenligi", "trafik_kazasi", "yangin"].includes(
-          item?.category
-        )
-          ? item.category
-          : "asayis",
-        title,
-        district: normalizeDistrict(item?.district) || defaultDistrict,
-        magnitude: mag !== null && Number.isFinite(mag) && mag > 0 && mag < 10 ? Math.round(mag * 10) / 10 : null,
-        depthKm: depth !== null && Number.isFinite(depth) && depth >= 0 ? Math.round(depth * 10) / 10 : null,
-        severity: ["kritik", "yuksek", "normal"].includes(item?.severity) ? item.severity : "normal",
-        sourceName:
-          typeof item?.source_name === "string" && item.source_name.trim()
-            ? item.source_name.trim().slice(0, 80)
-            : "AFAD / Yerel Basın",
-        sourceUrl: sourceUrl || "",
-        publishedAt: parseIsoDateLocal(item?.published_date),
-        confidence: item?.confidence === "medium" ? "medium" : "high",
-      };
-    })
-    .filter(Boolean)
-    .slice(0, 8);
+  const securityEvents = dedupeEntities(
+    (Array.isArray(rawJson?.security_events) ? rawJson.security_events : [])
+      .map((item, idx) => {
+        const title = cleanEntityText(item?.title, 180);
+        const sourceUrl = resolveUrl(item?.source_url, idx, fallbackUrls);
+        if (!title || (!allowUnverified && !sourceUrl)) return null;
+        const mag = item?.magnitude !== undefined && item?.magnitude !== null ? Number(item.magnitude) : null;
+        const depth = item?.depth_km !== undefined && item?.depth_km !== null ? Number(item.depth_km) : null;
+        return {
+          id: `agent-sec-${idx}-${Date.now()}`,
+          category: ["deprem", "asayis", "deniz_guvenligi", "trafik_kazasi", "yangin"].includes(
+            item?.category
+          )
+            ? item.category
+            : "asayis",
+          title,
+          district: normalizeDistrict(item?.district) || defaultDistrict,
+          magnitude: mag !== null && Number.isFinite(mag) && mag > 0 && mag < 10 ? Math.round(mag * 10) / 10 : null,
+          depthKm: depth !== null && Number.isFinite(depth) && depth >= 0 ? Math.round(depth * 10) / 10 : null,
+          severity: ["kritik", "yuksek", "normal"].includes(item?.severity) ? item.severity : "normal",
+          sourceName:
+            typeof item?.source_name === "string" && item.source_name.trim()
+              ? item.source_name.trim().slice(0, 80)
+              : "AFAD / Yerel Basın",
+          sourceUrl: sourceUrl || "",
+          publishedAt: parseIsoDateLocal(item?.published_date),
+          confidence: item?.confidence === "medium" ? "medium" : "high",
+        };
+      })
+      .filter(Boolean),
+  ).slice(0, 8);
 
   const rawTourism = rawJson?.tourism_metrics;
   let tourismMetrics = null;

@@ -101,9 +101,11 @@ export const ProtocolSection = () => {
           if (fnData?.success && Array.isArray(fnData.protocol)) {
             setFullData(fnData.protocol as ProtocolDisplayMember[]);
             setDataOrigin("live");
+            // Başlık/özet, dönen gerçek listeyle eşleşmeli; eski member_count
+            // (18 gibi) 412 üyeli veriyle çelişmemeli.
             setScrapeStatus({
               scrapedAt: typeof fnData.scraped_at === "string" ? fnData.scraped_at : null,
-              memberCount: Number.isFinite(fnData.member_count) ? fnData.member_count : fnData.protocol.length,
+              memberCount: fnData.protocol.length,
               complete: fnData.complete === true,
             });
             return;
@@ -135,10 +137,12 @@ export const ProtocolSection = () => {
         }));
         setFullData(mapped);
         setDataOrigin("database");
+        // Başlık/özet her zaman veritabanındaki gerçek satır sayısını kullanır;
+        // eskimiş protocol_scrape_status.member_count (ör. 18) başlıkta gizlenmez.
         const countMatches = statusRow?.member_count === dbData.length;
         setScrapeStatus({
           scrapedAt: typeof statusRow?.scraped_at === "string" ? statusRow.scraped_at : null,
-          memberCount: Number.isFinite(statusRow?.member_count) ? statusRow.member_count : null,
+          memberCount: dbData.length,
           complete: statusRow?.complete === true && countMatches,
         });
         return;

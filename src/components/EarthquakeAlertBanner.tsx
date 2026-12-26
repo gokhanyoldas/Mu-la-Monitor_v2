@@ -98,7 +98,7 @@ export const EarthquakeAlertBanner = () => {
       if (!Number.isFinite(occurredAt) || occurredAt < cutoff || occurredAt > Date.now()) continue;
       if (q.mag < 4.0) continue;
       useMonitorStore.getState().addCitizenAlert({
-        message: `Deprem: ${formatMagnitude(q.mag, lang)} - ${decodeHtmlEntities(q.place || "Bilinmiyor")}`,
+        message: `Deprem: ${formatMagnitude(q.mag, lang)} - ${decodeHtmlEntities(q.place || "Bilinmiyor").replace(/,\s*Turkey$/i, ", Türkiye")}`,
         severity: q.mag >= 5 ? "critical" : "warning",
         timestamp: occurredAt,
         sourceUrl: q.url,

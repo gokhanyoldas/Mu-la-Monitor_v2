@@ -29,6 +29,14 @@ const CATEGORY_ICONS: Record<string, string> = {
   environment: "🌿", earthquake: "🔴", economy: "💰",
   tourism: "⛵", weather: "🌤️", transport: "🚗",
   energy: "⚡", security: "🛡️", genel: "📰",
+  fire_disaster: "🔥", infrastructure_transport: "🛣️", governance: "🏛️",
+};
+
+const CATEGORY_LABELS: Record<string, string> = {
+  environment: "Çevre", earthquake: "Deprem", economy: "Ekonomi",
+  tourism: "Turizm", weather: "Hava", transport: "Ulaşım",
+  energy: "Enerji", security: "Güvenlik", genel: "Genel",
+  fire_disaster: "Yangın", infrastructure_transport: "Altyapı/Ulaşım", governance: "Yönetişim",
 };
 
 const SENTIMENT_ICON: Record<string, React.ReactNode> = {
@@ -90,7 +98,7 @@ export const NewsDataCorrelation = ({ analyses }: { analyses: SocialCorrelationP
               >
                 {cat === "all"
                   ? `Tümü (${events.length})`
-                  : `${CATEGORY_ICONS[cat] ?? "•"} ${cat} (${catCounts[cat] ?? 0})`}
+                  : `${CATEGORY_ICONS[cat] ?? "•"} ${CATEGORY_LABELS[cat] ?? cat} (${catCounts[cat] ?? 0})`}
               </button>
             ))}
           </div>

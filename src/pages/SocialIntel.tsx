@@ -664,7 +664,9 @@ const SocialIntel = () => {
                     <p className="text-[10px] font-mono text-foreground/80 leading-relaxed">
                       <span className="text-primary font-bold">Bugün Muğla'da:</span>{" "}
                       {analyses.length} sosyal medya içeriği analiz edildi.{" "}
-                      {stats.positive > stats.negative
+                      {stats.neutral > stats.positive + stats.negative
+                        ? `İçeriklerin %${Math.round((stats.neutral / stats.total) * 100)}'si bilgilendirme (nötr) — duygu yoğunluğu düşük.`
+                        : stats.positive > stats.negative
                         ? "Genel duygu olumlu — bölgede pozitif gelişmeler ağırlıkta."
                         : stats.negative > stats.positive
                         ? "Dikkat gerektiren konular mevcut — olumsuz içerik oranı yüksek."

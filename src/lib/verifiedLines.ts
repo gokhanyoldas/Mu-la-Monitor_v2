@@ -104,14 +104,19 @@ export function nextDeparture(
 export async function loadVerifiedLines(): Promise<VerifiedLine[]> {
   if (!isSupabaseClientConfigured) return [];
   try {
-    const { data, error } = await (supabase as unknown as { from: (t: string) => any })
+    const { data, error } = await supabase
       .from("bus_schedule")
       .select("*")
       .order("line_code", { ascending: true })
       .order("direction", { ascending: true })
       .order("day_type", { ascending: true });
     if (error || !data) return [];
-    return data as unknown as VerifiedLine[];
+    // `stops` veritabanında jsonb; uygulama seviyesinde VerifiedStop[] olarak
+    // parse et. Sıra/limit/contenth_hash alanları DB şemasıyla birebir.
+    return (data as unknown as Array<Omit<VerifiedLine, "stops"> & { stops: unknown }>).map((row) => ({
+      ...row,
+      stops: Array.isArray(row.stops) ? (row.stops as VerifiedStop[]) : [],
+    }));
   } catch {
     return [];
   }

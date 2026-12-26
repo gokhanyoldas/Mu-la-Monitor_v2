@@ -308,7 +308,7 @@ export const RealEstatePanel = () => {
         .map(([slug, price]) => ({ name: DISTRICT_LABELS[slug] ?? slug, price }))
         .sort((a, b) => b.price - a.price)
     : null;
-  const yoyChange = reData?.yoy_change_pct ?? 42;
+  const yoyChange = reData?.yoy_change_pct ?? null;
   const ALL_DISTRICT_PRICES = [
     { name: "Bodrum", price: 95000 },
     { name: "Marmaris", price: 72000 },
@@ -378,7 +378,7 @@ export const RealEstatePanel = () => {
         <div className="flex items-center justify-between text-[8px] font-mono text-muted-foreground uppercase">
           <span>{t("İlçe Bazında Konut m² Fiyatı (₺)", "İlçe Bazında Konut m² Fiyatı (₺)")}</span>
           <span className="text-amber-400">
-            {isEn ? `YoY ${yoyChange}%` : `Yıllık %${yoyChange}`}
+            {yoyChange === null ? "—" : (isEn ? `YoY ${yoyChange}%` : `Yıllık %${yoyChange}`)}
           </span>
         </div>
         {visibleDistricts.map((d) => (

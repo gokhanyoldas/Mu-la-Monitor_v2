@@ -56,6 +56,7 @@ import { useMuglaHeatmapPoints } from "@/hooks/useLeafletHeatmap";
 import { MUGLA_DISTRICTS_GEOJSON } from "@/data/muglaDistrictsGeoJSON";
 import { HeatmapToggleButton } from "@/components/map/HeatmapToggleButton";
 import { MapLibreMap, type MapMarker, type MapLibreMapRef } from "@/components/map/MapLibreMap";
+import MapErrorBoundary from "@/components/map/MapErrorBoundary";
 import type { Map as MaplibreMap } from "maplibre-gl";
 import {
   getOfflineGeoCatalog,
@@ -270,7 +271,7 @@ export const MultimodalRoutePlanner = () => {
   const [fromPlace, setFromPlace] = useState<GeoPlace>(() => getDefaultPlace("mentese"));
   const [toPlace, setToPlace] = useState<GeoPlace>(() => getDefaultPlace("fethiye"));
   const [travelMode, setTravelMode] = useState<TravelMode>("transit");
-  const [departTimeInput, setDepartTimeInput] = useState<string>("");
+  const [departTimeInput, setDepartTimeInput] = useState<string>("00:00");
   const parsedDepart = /^(\d{1,2}):(\d{2})$/.exec(departTimeInput);
   const departHour = parsedDepart ? String(Number(parsedDepart[1])).padStart(2, "0") : "00";
   const departMinute = parsedDepart ? parsedDepart[2] : "00";
@@ -843,19 +844,21 @@ export const MultimodalRoutePlanner = () => {
 
       {/* Harita + isteğe bağlı ısı haritası kontrolü */}
       <div className="relative w-full mb-2" data-testid="route-map" aria-label={tr("Route map", "Rota haritası")}>
-        <MapLibreMap
-          ref={mapLibreRef}
-          className="h-[220px] w-full rounded"
-          height="220px"
-          width="100%"
-          initialCenter={[28.3636, 37.2153]}
-          initialZoom={9}
-          districts={MUGLA_DISTRICTS_GEOJSON.features}
-          routeLine={routeLine}
-          markers={routeMarkers}
-          onLoad={handleMapLoad}
-          showControls
-        />
+        <MapErrorBoundary>
+          <MapLibreMap
+            ref={mapLibreRef}
+            className="h-[220px] w-full rounded"
+            height="220px"
+            width="100%"
+            initialCenter={[28.3636, 37.2153]}
+            initialZoom={9}
+            districts={MUGLA_DISTRICTS_GEOJSON.features}
+            routeLine={routeLine}
+            markers={routeMarkers}
+            onLoad={handleMapLoad}
+            showControls
+          />
+        </MapErrorBoundary>
         <div className="absolute top-2 right-2 z-[500]">
           <HeatmapToggleButton
             enabled={showHeatmap}
