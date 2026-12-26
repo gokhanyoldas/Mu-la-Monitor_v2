@@ -4,6 +4,7 @@ import { useNotifications, type NotificationPreferences } from "@/hooks/useNotif
 import { useTranslation } from "@/hooks/useTranslation";
 import { useAuth } from "@/hooks/useAuth";
 import { useNewsletterSubscription } from "@/hooks/useNewsletterSubscription";
+import { useMonitorStore, selectCitizenAlertsUnreadCount } from "@/store/useMonitorStore";
 
 export const NotificationBell = () => {
   const {
@@ -24,6 +25,7 @@ export const NotificationBell = () => {
   } = useNewsletterSubscription();
   const { lang, t } = useTranslation();
   const isEn = lang === "en";
+  const unreadCount = useMonitorStore(selectCitizenAlertsUnreadCount);
 
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
@@ -94,6 +96,14 @@ export const NotificationBell = () => {
           <SlidersHorizontal size={14} className="text-primary" aria-hidden="true" />
         ) : (
           <Bell size={14} aria-hidden="true" />
+        )}
+        {unreadCount > 0 && (
+          <span
+            className="absolute top-0 right-0 z-20 flex h-4 w-4 items-center justify-center rounded-full border border-background bg-destructive text-[8px] font-bold text-background"
+            aria-label={unreadCount === 1 ? t("notif.unreadOne", "1 okunmamış bildirim") : `${unreadCount} okunmamış bildirim`}
+          >
+            {unreadCount}
+          </span>
         )}
       </button>
 

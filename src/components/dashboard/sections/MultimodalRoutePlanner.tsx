@@ -270,7 +270,7 @@ export const MultimodalRoutePlanner = () => {
   const [fromPlace, setFromPlace] = useState<GeoPlace>(() => getDefaultPlace("mentese"));
   const [toPlace, setToPlace] = useState<GeoPlace>(() => getDefaultPlace("fethiye"));
   const [travelMode, setTravelMode] = useState<TravelMode>("transit");
-  const [departTimeInput, setDepartTimeInput] = useState<string>("");
+  const [departTimeInput, setDepartTimeInput] = useState<string>("00:00");
   const parsedDepart = /^(\d{1,2}):(\d{2})$/.exec(departTimeInput);
   const departHour = parsedDepart ? String(Number(parsedDepart[1])).padStart(2, "0") : "00";
   const departMinute = parsedDepart ? parsedDepart[2] : "00";

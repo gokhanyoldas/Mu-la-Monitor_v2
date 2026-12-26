@@ -264,6 +264,7 @@ export const translations: Record<Language, Record<string, string>> = {
     "notif.flood": "Sel / Taşkın",
     "notif.social": "Sosyal Medya Krizi",
     "notif.daily": "Günlük Özet",
+    "notif.unreadOne": "1 okunmamış bildirim",
 
     // Earthquake
     "quake.title": "Deprem Uyarısı",
@@ -789,6 +790,7 @@ export const translations: Record<Language, Record<string, string>> = {
     "notif.flood": "Flood Warning",
     "notif.social": "Social Media Crisis",
     "notif.daily": "Daily Summary",
+    "notif.unreadOne": "1 unread notification",
 
     // Earthquake
     "quake.title": "Earthquake Alert",
@@ -1076,6 +1078,7 @@ export const translations: Record<Language, Record<string, string>> = {
     "notif.flood": "Hochwasser-Warnung",
     "notif.social": "Social-Media-Krisenwarnung",
     "notif.daily": "Tägliche Zusammenfassung",
+    "notif.unreadOne": "1 ungelesene Benachrichtigung",
 
     // Earthquake
     "quake.title": "Erdbebenwarnung",
