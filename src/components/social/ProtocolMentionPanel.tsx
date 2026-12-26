@@ -151,39 +151,52 @@ export const ProtocolMentionPanel = ({ analyses, onMemberFilter }: Props) => {
 
   // ── Sync protocol member names into social_keywords (top officials only)
   useEffect(() => {
-    if (members.length === 0) return;
-    const priorityCategories = new Set([
-      "",                            // Vali (no kategori)
-      "T.B.M.M ÜYELERİ",
-      "BÜYÜKŞEHİR BELEDİYE BAŞKANI, BAKAN YARDIMCISI, İL BELEDİYE BAŞKANI",
-      "VALİ YARDIMCILARI, KAYMAKAMLAR, İL GENEL KOLLUĞUN EN ÜST AMİRLERİ İLE İLÇE BELEDİYE BAŞKANLARI",
-    ]);
-    const priorityNames = members
-      .filter((m) => priorityCategories.has(m.kategori ?? ""))
-      .map((m) => {
-        const clean = extractSearchName(m.isim);
-        // Normalise: capitalise each word
-        return clean
-          .split(" ")
-          .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
-          .join(" ");
-      })
-      .filter((n) => n.length >= 4);
+    let cancelled = false;
+    const run = async () => {
+      if (members.length === 0) return;
+      try {
+        const { data: { session } } = await supabase.auth.getSession();
+        if (!session?.access_token) return;
+        if (cancelled) return;
 
-    // Upsert into social_keywords (ignore conflicts)
-    if (priorityNames.length > 0) {
-      const rows = priorityNames.map((k) => ({
-        keyword: k,
-        category: "protocol",
-        is_active: true,
-      }));
-      supabase
-        .from("social_keywords")
-        .upsert(rows, { onConflict: "keyword", ignoreDuplicates: true })
-        .then(({ error }) => {
+        const priorityCategories = new Set([
+          "",                            // Vali (no kategori)
+          "T.B.M.M ÜYELERİ",
+          "BÜYÜKŞEHİR BELEDİYE BAŞKANI, BAKAN YARDIMCISI, İL BELEDİYE BAŞKANI",
+          "VALİ YARDIMCILARI, KAYMAKAMLAR, İL GENEL KOLLUĞUN EN ÜST AMİRLERİ İLE İLÇE BELEDİYE BAŞKANLARI",
+        ]);
+        const priorityNames = members
+          .filter((m) => priorityCategories.has(m.kategori ?? ""))
+          .map((m) => {
+            const clean = extractSearchName(m.isim);
+            // Normalise: capitalise each word
+            return clean
+              .split(" ")
+              .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
+              .join(" ");
+          })
+          .filter((n) => n.length >= 4);
+
+        // Upsert into social_keywords (ignore conflicts)
+        if (priorityNames.length > 0) {
+          const rows = priorityNames.map((k) => ({
+            keyword: k,
+            category: "protocol",
+            is_active: true,
+          }));
+          const { error } = await supabase
+            .from("social_keywords")
+            .upsert(rows, { onConflict: "keyword", ignoreDuplicates: true });
           if (error) console.debug("Protocol keyword sync:", error.message);
-        });
-    }
+        }
+      } catch {
+        // Graceful no-op when unauthenticated or offline
+      }
+    };
+    void run();
+    return () => {
+      cancelled = true;
+    };
   }, [members]);
 
   // ── Compute mentions per member ──────────────────────────────────────────
