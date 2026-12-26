@@ -154,6 +154,32 @@ const MUSKI_DEFAULT_BREAKDOWN: Array<{ category: string; percentage: number }> =
   { category: "İşletme & Enerji", percentage: 8 },
 ];
 
+/**
+ * Bütçe rozeti/yılı doğrulanmış `live_data_cache.budget.fiscal_year` değerinden
+ * gelir. Eski/sabit 2026 değerini kullanmak, 2024 bütçe raporunu 2026 olarak
+ * göstermeye yol açar. Canlı satır yoksa yalnızca topic-grounding/seed kullanılır.
+ */
+export function resolveBudgetDisplayYear(
+  budgetData: any,
+  groundedBudgetYear: number | null,
+  seedYear: number,
+): { year: number; source: string | null; hasLiveFiscalYear: boolean } {
+  const raw = Number(budgetData?.fiscal_year);
+  const live =
+    Number.isFinite(raw) && raw >= 2020 && raw <= new Date().getFullYear() + 1
+      ? Math.round(raw)
+      : null;
+  const source =
+    live !== null && typeof budgetData?.source === "string" && budgetData.source.trim()
+      ? budgetData.source.trim().slice(0, 240)
+      : null;
+  return {
+    year: live ?? groundedBudgetYear ?? seedYear,
+    source,
+    hasLiveFiscalYear: live !== null,
+  };
+}
+
 function rescaleItems(items: BudgetItem[], nextTotalMillion: number): BudgetItem[] {
   return items.map((item) => ({
     ...item,
@@ -265,15 +291,22 @@ export const LocalGovBudgetSection = () => {
   const totalAllBudgets = municipalities.reduce((a, m) => a + m.totalBudget, 0);
   const combinedTotalBillionTry =
     liveCombinedTotal !== null ? liveCombinedTotal : VERIFIED_BUDGET_SEED.combinedBillionTry;
-  const budgetYear = liveBudgetYear ?? VERIFIED_BUDGET_SEED.year;
+  const budgetYear =
+  liveBudgetYear ??
+  resolveBudgetDisplayYear(budgetData, null, VERIFIED_BUDGET_SEED.year).year;
+  const budgetDisplay = resolveBudgetDisplayYear(budgetData, liveBudgetYear, VERIFIED_BUDGET_SEED.year);
   const budgetYoyChangePct =
     liveYoyPct !== null ? liveYoyPct : VERIFIED_BUDGET_SEED.yoyChangePct;
   const budgetSourceSummary = hasVerifiedBudgetUpdate
     ? liveBudgetSourceSummary
-    : VERIFIED_BUDGET_SEED.sourceLabel;
+    : budgetDisplay.source
+      ? `${budgetDisplay.source} · fiscal_year ${budgetDisplay.year}`
+      : VERIFIED_BUDGET_SEED.sourceLabel;
   const panelBadge = hasVerifiedBudgetUpdate
-    ? `${budgetYear} GÜNCEL`
-    : `${VERIFIED_BUDGET_SEED.year} RESMİ`;
+    ? `${budgetDisplay.year} GÜNCEL`
+    : budgetDisplay.hasLiveFiscalYear
+      ? `${budgetDisplay.year} VERİ`
+      : `${VERIFIED_BUDGET_SEED.year} RESMİ`;
 
   return (
     <div className="space-y-3">
