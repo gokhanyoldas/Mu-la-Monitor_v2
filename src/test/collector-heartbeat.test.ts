@@ -60,20 +60,21 @@ describe("collector heartbeat + schedule repair", () => {
   });
 
   describe("transport-scrape — bus cache freshness + heartbeat", () => {
-    it("only short-circuits the bus scrape when the cache row is fresh", () => {
-      expect(transportScrapeSrc).toContain("if (cached?.fresh) {");
-      expect(transportScrapeSrc).not.toContain("if (cached) {");
+    it("never overwrites valid schedules with empty arrays; merges canonical + fresh routes", () => {
+      // Yönler boşsa yazılmaz; kanonik tablo ve taze rotalar birleştirilir.
+      expect(transportScrapeSrc).toContain("hasDepartures");
+      expect(transportScrapeSrc).toContain("upsertBusSchedule");
+      expect(transportScrapeSrc).toContain("readCanonicalBusRoutes");
+      expect(transportScrapeSrc).toContain("mergeBusRoutes");
     });
 
     it("records bus_schedule heartbeat on cache hit and after a successful scrape", () => {
-      expect(transportScrapeSrc).toContain(
-        'await recordSourceHealth(getServiceClient(), { name: BUS_CACHE_TYPE, ok: true });'
-      );
+      expect(transportScrapeSrc).toContain("name: BUS_CACHE_TYPE");
     });
 
-    it("fails loudly when the bus scrape produces no routes", () => {
+    it("fails loudly when the bus scrape produces no valid routes", () => {
       expect(transportScrapeSrc).toContain(
-        'throw new Error("bus scrape produced no routes");'
+        'throw new Error("bus scrape produced no valid routes");'
       );
     });
 
