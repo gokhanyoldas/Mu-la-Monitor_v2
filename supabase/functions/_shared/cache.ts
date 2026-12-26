@@ -26,7 +26,19 @@ export function getServiceClient(): SupabaseClient | null {
 export interface CacheRead<T> {
   data: T;
   fetched_at: string;
+  expires_at: string | null;
   fresh: boolean;
+  ageMs: number;
+}
+
+export interface CacheWriteOptions {
+  /**
+   * Volatile feeds (traffic density, live flight/boat counts) must refresh their
+   * `fetched_at`/`expires_at` even when the measured values are unchanged.
+   * Without this, the hash comparison sees identical densities and the cron row
+   * keeps its old timestamp while the response reports a fresh payload.
+   */
+  force?: boolean;
 }
 
 export async function readLiveCache<T = unknown>(
@@ -37,12 +49,27 @@ export async function readLiveCache<T = unknown>(
   if (!sb) return null;
   const { data, error } = await sb
     .from("live_data_cache")
-    .select("data, fetched_at")
+    .select("data, fetched_at, expires_at")
     .eq("data_type", dataType)
     .maybeSingle();
   if (error || !data) return null;
-  const ageMs = Date.now() - new Date(data.fetched_at).getTime();
-  return { data: data.data as T, fetched_at: data.fetched_at, fresh: ageMs < ttlMs };
+  const fetchedMs = new Date(data.fetched_at).getTime();
+  const expiresMs = data.expires_at ? new Date(data.expires_at).getTime() : NaN;
+  const ageMs = Number.isFinite(fetchedMs) ? Date.now() - fetchedMs : Number.POSITIVE_INFINITY;
+  // `expires_at` is authoritative when present; `ttlMs` guards older rows written
+  // before that column existed or rows with a missing/corrupt expiry.
+  const fresh =
+    Number.isFinite(fetchedMs) &&
+    ageMs >= 0 &&
+    ageMs < ttlMs &&
+    (!Number.isFinite(expiresMs) || Date.now() < expiresMs);
+  return {
+    data: data.data as T,
+    fetched_at: data.fetched_at,
+    expires_at: data.expires_at ?? null,
+    fresh,
+    ageMs,
+  };
 }
 
 export interface CacheWriteResult {
@@ -63,6 +90,7 @@ export async function writeLiveCache(
   payload: unknown,
   ttlMs: number,
   source?: string,
+  forceWrites = false,
 ): Promise<CacheWriteResult> {
   const sb = getServiceClient();
   if (!sb) return { written: false, skipped: true, hash: "", reason: "no-client" };
@@ -77,7 +105,7 @@ export async function writeLiveCache(
   if (selectError) {
     // Fail open: a failed read must not prevent the refresh.
     logError("live_data_cache", selectError, { dataType, phase: "hash-check" });
-  } else if (existing?.data && !existing.error && hash) {
+  } else if (!forceWrites && existing?.data && !existing.error && hash) {
     const existingHash = await safeHash(existing.data);
     if (existingHash && existingHash === hash) {
       return { written: false, skipped: true, hash, reason: "unchanged" };
@@ -106,7 +134,31 @@ export async function writeLiveCache(
 export async function writeCacheError(dataType: string, message: string): Promise<void> {
   const sb = getServiceClient();
   if (!sb) return;
-  await sb.from("live_data_cache").update({ error: message }).eq("data_type", dataType);
+  const now = new Date().toISOString();
+  const { data: updated, error } = await sb
+    .from("live_data_cache")
+    .update({ error: message })
+    .eq("data_type", dataType)
+    .select("id");
+  if (error) {
+    logError("live_data_cache", error, { dataType, phase: "error-write" });
+    return;
+  }
+  if (updated && updated.length > 0) return;
+  // No row yet (or it was deleted between the update and the select): insert an
+  // explicit error heartbeat so the dashboard shows "unavailable", not stale/live.
+  const { error: insertError } = await sb.from("live_data_cache").upsert(
+    {
+      data_type: dataType,
+      data: {},
+      fetched_at: now,
+      expires_at: now,
+      source: null,
+      error: message,
+    },
+    { onConflict: "data_type" },
+  );
+  if (insertError) logError("live_data_cache", insertError, { dataType, phase: "error-insert" });
 }
 
 async function safeHash(value: unknown): Promise<string> {

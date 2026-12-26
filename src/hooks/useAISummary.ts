@@ -22,6 +22,7 @@ import {
   DEFAULT_WEATHER_SNAPSHOT,
   OFFICIAL_DAM_REFERENCE_AVG,
   OFFICIAL_TOURISM_REFERENCE,
+  eaqiToTurkishLabel,
 } from "@/data/officialReferenceData";
 import { useMonitorStore, selectEarthquakes } from "@/store/useMonitorStore";
 
@@ -137,33 +138,15 @@ export function formatQuakeLocation(rawLocation?: string | null, lang: Language 
   return lang === "en" ? formatQuakeLocationEn(rawLocation) : formatQuakeLocationTr(rawLocation);
 }
 
-function getAqiLabelTr(aqi: number, fallbackLabel?: string): string {
-  if (fallbackLabel && fallbackLabel.trim()) {
-    const mapEnToTr: Record<string, string> = {
-      "very good": "Çok İyi",
-      good: "İyi",
-      fair: "Orta",
-      moderate: "Orta",
-      sensitive: "Hassas",
-      poor: "Kötü",
-      "very poor": "Çok Kötü",
-    };
-    const low = fallbackLabel.trim().toLowerCase();
-    return mapEnToTr[low] || fallbackLabel.trim();
-  }
-  if (aqi <= 20) return "Çok İyi";
-  if (aqi <= 40) return "İyi";
-  if (aqi <= 60) return "Orta";
-  if (aqi <= 80) return "Hassas";
-  if (aqi <= 100) return "Kötü";
-  return "Çok Kötü";
+export function getAqiLabelTr(aqi: number, _fallbackLabel?: string): string {
+  // Cache'teki eski aqi_label/quality_label üzerine yazılmaz: etiket her zaman
+  // sayısal EAQI'den hesaplanır (ör. 26 → "İyi", asla "Orta" + yeşil halka).
+  if (!Number.isFinite(aqi)) return _fallbackLabel?.trim() || "Bekleniyor";
+  return eaqiToTurkishLabel(aqi);
 }
 
-function getAqiLabelEn(aqi: number, fallbackLabel?: string): string {
-  if (fallbackLabel && fallbackLabel.trim()) {
-    const translated = translateText(fallbackLabel.trim(), "en");
-    if (translated && translated !== fallbackLabel.trim()) return translated;
-  }
+function getAqiLabelEn(aqi: number, _fallbackLabel?: string): string {
+  if (!Number.isFinite(aqi)) return _fallbackLabel?.trim() || "Pending";
   if (aqi <= 20) return "Very Good";
   if (aqi <= 40) return "Good";
   if (aqi <= 60) return "Moderate";
@@ -545,7 +528,7 @@ export function useAISummary(type: SummaryType = "daily") {
               sourceName: storeQuakes.items[0].sourceName || "USGS / AFAD",
             },
           };
-    return buildDynamicCityPulse(
+    const pulse = buildDynamicCityPulse(
       {
         weather: resolvedWeather,
         airQuality: resolvedAq,
@@ -556,6 +539,22 @@ export function useAISummary(type: SummaryType = "daily") {
       },
       lang
     );
+    // Referans (varsayılan) değer kullanıldıysa özet asla "canlı" gibi sunulmaz.
+    const usesReference =
+      [resolvedWeather, resolvedAq, resolvedTraffic].some(
+        (v) => (v as { isReference?: boolean }).isReference
+      );
+    if (!usesReference) return pulse;
+    const note =
+      lang === "en"
+        ? "Note: some live readings are unavailable; reference values are shown."
+        : "Not: Bazı canlı ölçümler alınamadı; referans değerler gösteriliyor.";
+    return {
+      ...pulse,
+      summary: `${note}\n${pulse.summary}`,
+      generated_at: "",
+      sourceLabel: lang === "en" ? "Reference Data" : "Referans Veri",
+    };
   }, [isPulse, weatherData, aqData, trafficData, damIntel, tourismIntel, securityIntel, storeQuakes.items, lang]);
 
   const [data, setData] = useState<AISummary | null>(null);

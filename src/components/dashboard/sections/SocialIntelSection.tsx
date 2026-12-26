@@ -154,7 +154,13 @@ export const SocialIntelSection = () => {
           <div className="text-[10px] font-mono text-muted-foreground uppercase tracking-wider mb-1.5">
             Haftalık Bahsetme Trendi
           </div>
-          <MiniChart data={mentionTrend} color="hsl(200, 80%, 50%)" height={50} />
+          {mentionTrend.length > 0 ? (
+            <MiniChart data={mentionTrend} color="hsl(200, 80%, 50%)" height={50} />
+          ) : (
+            <div className="flex items-center justify-center h-[50px] text-[9px] font-mono text-muted-foreground/60">
+              Bahsetme trendi verisi yok
+            </div>
+          )}
         </div>
 
         <div className="flex justify-around mb-3">
@@ -176,7 +182,13 @@ export const SocialIntelSection = () => {
           <div className="text-[10px] font-mono text-muted-foreground uppercase tracking-wider mb-1.5">
             Duygu Analizi Trendi
           </div>
-          <MiniChart data={sentimentTrend} color="hsl(160, 60%, 45%)" height={50} showAxis />
+          {sentimentTrend.length > 0 && new Set(sentimentTrend.map((d) => d.value)).size > 1 ? (
+            <MiniChart data={sentimentTrend} color="hsl(160, 60%, 45%)" height={50} showAxis />
+          ) : (
+            <div className="flex items-center justify-center h-[50px] text-[9px] font-mono text-muted-foreground/60">
+              Duygu trendi verisi yok
+            </div>
+          )}
         </div>
 
         {socialFeed.lastUpdatedAt && (

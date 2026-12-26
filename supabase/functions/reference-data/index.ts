@@ -2,7 +2,7 @@
 // Semi-static reference data: TÜİK, MEB, Sağlık Bakanlığı, Belediye
 import { getCorsHeaders, handleCorsPreflight } from '../_shared/cors.ts';
 import { authorizeRequest, buildRateLimitResponse, checkRateLimit } from '../_shared/auth.ts';
-import { readLiveCache, writeLiveCache, getServiceClient } from '../_shared/cache.ts';
+import { readLiveCache, writeLiveCache, writeCacheError, getServiceClient } from '../_shared/cache.ts';
 import { recordSourceHealth } from '../_shared/source-health.ts';
 import { logCron, logWarn, logError } from '../_shared/log.ts';
 import { mergeTrafficHotspots, type TrafficHotspot } from '../_shared/traffic.ts';
@@ -516,12 +516,18 @@ Deno.serve(async (req: Request) => {
       const data = await handler();
       const preserveCache = Boolean((data as { preserve_cache?: boolean })?.preserve_cache);
       if (preserveCache) {
-        // Handler bir stale/preserve_cache payload döndürdü (upstream kapalı)
-        // → heartbeat hala error olmalı.
+        const errorMessage =
+          typeof (data as { error?: unknown })?.error === 'string'
+            ? (data as { error: string }).error
+            : 'upstream returned stale/partial payload';
+        // Persist the failure on the cache row so the dashboard can distinguish
+        // "upstream down, old data" from a successful refresh. Data itself is kept.
+        await writeCacheError(type, errorMessage);
+        // Heartbeat hala error olmalı.
         await recordSourceHealth(getServiceClient(), {
           name: type,
           ok: false,
-          error: typeof (data as { error?: unknown })?.error === 'string' ? (data as { error: string }).error : 'upstream returned stale/partial payload',
+          error: errorMessage,
         });
       } else {
         // Heartbeat (collector): handler başarıyla tamamlandı.
@@ -529,7 +535,7 @@ Deno.serve(async (req: Request) => {
       }
       const cacheWrite = preserveCache
         ? { written: false, skipped: true, hash: "", reason: "unchanged" as const }
-        : await writeLiveCache(type, data, ttl, (data as { source?: string })?.source);
+        : await writeLiveCache(type, data, ttl, (data as { source?: string })?.source, type === 'traffic_density');
       logCron("reference-data", cacheWrite.reason === "error" || preserveCache ? "partial" : "ok", {
         type,
         written: cacheWrite.written ? 1 : 0,
@@ -545,6 +551,9 @@ Deno.serve(async (req: Request) => {
       // Heartbeat: handler hatası kaydedildi.
       await recordSourceHealth(getServiceClient(), { name: type, ok: false, error: errMsg });
       if (cached) {
+        // Keep the last-known payload, but record the failure and mark the row
+        // stale in the response so the UI never presents it as live.
+        await writeCacheError(type, errMsg);
         return new Response(
           JSON.stringify({ data: { ...cached.data, stale: true, fetched_at: cached.fetched_at } }),
           { headers: { ...cors, 'Content-Type': 'application/json' } },

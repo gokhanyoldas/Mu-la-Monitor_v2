@@ -53,7 +53,7 @@ export function DataFreshnessBadge({
   mode,
   className,
 }: DataFreshnessBadgeProps) {
-  const { lang } = useTranslation();
+  const { lang, t } = useTranslation();
   const trLang = lang === "en" ? "en" : "tr";
 
   // Stale timestamps (older than 2h) never render as green "CANLI".
@@ -77,7 +77,7 @@ export function DataFreshnessBadge({
       )}
     >
       <Icon size={9} aria-hidden="true" />
-      <span>{style.label}</span>
+      <span>{t(style.label)}</span>
       <span className="mx-1 opacity-40">·</span>
       <span className="opacity-90 font-normal not-italic">{source}</span>
       <span className="mx-1 opacity-40">·</span>

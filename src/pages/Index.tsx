@@ -148,6 +148,9 @@ const Index = () => {
   const { canManageData, canRunAdminActions } = useAuth();
   const isAuthorized = canManageData || canRunAdminActions;
 
+  // Non-authorized users requesting ?tab=protokol see the overview instead of a blank page.
+  const effectiveTab = activeTab === "protokol" && !isAuthorized ? "genel" : activeTab;
+
   // Apple Stili Düzenleme Modu (Genel Bakış)
   const [isEditMode, setIsEditMode] = useState<boolean>(false);
 
@@ -792,7 +795,7 @@ const Index = () => {
                 <InvestigationHub />
               </Suspense>
             </div>
-          ) : (activeTab === "protokol" && isAuthorized) ? (
+          ) : (effectiveTab === "protokol" && isAuthorized) ? (
             <div className="space-y-5">
               <Suspense fallback={<div className="h-64 animate-pulse bg-muted/40 rounded-lg" />}>
                 <SmartCard category="protocol">

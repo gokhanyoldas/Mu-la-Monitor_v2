@@ -5,6 +5,11 @@ import { authorizeRequest, checkRateLimit, buildRateLimitResponse } from '../_sh
 import { getServiceClient, readLiveCache, writeLiveCache, writeCacheError } from '../_shared/cache.ts';
 import { recordSourceHealth } from '../_shared/source-health.ts';
 import { logCron, logError } from '../_shared/log.ts';
+import {
+  fetchTurkishEarthquakes,
+  mergeEarthquakeEvents,
+  type EarthquakeEvent,
+} from '../_shared/earthquake-feeds.ts';
 
 const MUGLA_LAT = 37.2153;
 const MUGLA_LON = 28.3636;
@@ -132,7 +137,7 @@ async function fetchAirQuality() {
 // ─────────────────────────────────────────────
 //  EARTHQUAKES  —  USGS Free GeoJSON Feed
 // ─────────────────────────────────────────────
-async function fetchEarthquakes() {
+async function fetchUsgsEarthquakes() {
   // Bounding box covers Muğla + surrounding Aegean region
   const url = new URL('https://earthquake.usgs.gov/fdsnws/event/1/query');
   url.searchParams.set('format', 'geojson');
@@ -140,27 +145,49 @@ async function fetchEarthquakes() {
   url.searchParams.set('maxlatitude', '38.5');
   url.searchParams.set('minlongitude', '26.5');
   url.searchParams.set('maxlongitude', '30.5');
-  url.searchParams.set('minmagnitude', '1.5');
+  url.searchParams.set('minmagnitude', '1.3');
   url.searchParams.set('orderby', 'time');
-  url.searchParams.set('limit', '15');
+  url.searchParams.set('limit', '20');
 
   const res = await fetch(url.toString(), { signal: AbortSignal.timeout(10000) });
   if (!res.ok) throw new Error(`USGS earthquake error: ${res.status}`);
   const d = await res.json();
 
-  return {
-    count: d.features?.length ?? 0,
-    earthquakes: (d.features ?? []).map((f: any) => ({
+  const earthquakes = (d.features ?? [])
+    .map((f: any) => ({
       id: f.id,
       magnitude: f.properties?.mag,
-      place: f.properties?.place,
+      place: String(f.properties?.place ?? "").replace(/\bTurkey\b/g, "Türkiye"),
       time: f.properties?.time,
       lat: f.geometry?.coordinates?.[1],
       lon: f.geometry?.coordinates?.[0],
       depth_km: f.geometry?.coordinates?.[2],
       url: f.properties?.url,
-    })),
-    source: 'USGS Earthquake Hazards Program',
+      source: "USGS" as const,
+      local: true,
+    }))
+    .filter((e: any) => Number.isFinite(Number(e.magnitude)) && Number(e.magnitude) >= 1.3);
+
+  return { count: earthquakes.length, earthquakes, source: 'USGS Earthquake Hazards Program', updated_at: new Date().toISOString() };
+}
+
+/**
+ * USGS + AFAD/Kandilli. Türk beslemesi ulaşılamazsa USGS verisi yine sunulur;
+ * `turkish` alanı açıkça unavailable olduğu için UI "kaynak sınırlı" gösterebilir.
+ * AFAD/Kandilli M1.3+ lokális sarsıntıları ve "Turkey" → "Türkiye" normalizasyonunu
+ * sağlar; USGS ise küresel geri dönüşü sağlar.
+ */
+async function fetchEarthquakes() {
+  const usgs = await fetchUsgsEarthquakes();
+  const turkish = await fetchTurkishEarthquakes();
+  const earthquakes = mergeEarthquakeEvents(usgs.earthquakes as EarthquakeEvent[], turkish.earthquakes);
+  return {
+    count: earthquakes.length,
+    earthquakes,
+    source: turkish.available
+      ? 'USGS + AFAD/Kandilli'
+      : 'USGS (AFAD/Kandilli ulaşılamıyor)',
+    turkish,
     updated_at: new Date().toISOString(),
   };
 }

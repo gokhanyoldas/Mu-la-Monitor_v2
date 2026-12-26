@@ -9,6 +9,7 @@ import type { GroundTruthTrafficPatch } from "@/services/fieldArbitrationEngine"
 import { DEFAULT_TRAFFIC_HOTSPOTS } from "@/data/officialReferenceData";
 import { toIstanbul } from "@/lib/istanbulTime";
 import { MapLibreMap, type MapMarker, type MapLibreMapRef } from "@/components/map/MapLibreMap";
+import MapErrorBoundary from "@/components/map/MapErrorBoundary";
 import { MUGLA_DISTRICTS_GEOJSON } from "@/data/muglaDistrictsGeoJSON";
 import { cn } from "@/lib/utils";
 
@@ -247,25 +248,27 @@ export const TrafficDensityMap = () => {
       </div>
 
       <div ref={wrapRef} className="relative w-full">
-        <MapLibreMap
-          ref={mapRef}
-          className="h-[300px] w-full"
-          height="300px"
-          width="100%"
-          initialCenter={[28.3636, 37.2153]}
-          initialZoom={10}
-          districts={MUGLA_DISTRICTS_GEOJSON.features}
-          selectedDistrictId={selectedZoneKey ?? null}
-          markers={districtMarkers}
-          onMarkerClick={handleDistrictMarker}
-          layerToggles={[
-            { id: "trafik", label: isEn ? "Traffic" : "Trafik" },
-          ]}
-          activeLayers={selectedZoneKey ? new Set(["trafik"]) : new Set<string>()}
-          onLayerToggle={(id) => {
-            if (id === "trafik") setSelectedZoneKey(null);
-          }}
-        />
+        <MapErrorBoundary>
+          <MapLibreMap
+            ref={mapRef}
+            className="h-[300px] w-full"
+            height="300px"
+            width="100%"
+            initialCenter={[28.3636, 37.2153]}
+            initialZoom={10}
+            districts={MUGLA_DISTRICTS_GEOJSON.features}
+            selectedDistrictId={selectedZoneKey ?? null}
+            markers={districtMarkers}
+            onMarkerClick={handleDistrictMarker}
+            layerToggles={[
+              { id: "trafik", label: isEn ? "Traffic" : "Trafik" },
+            ]}
+            activeLayers={selectedZoneKey ? new Set(["trafik"]) : new Set<string>()}
+            onLayerToggle={(id) => {
+              if (id === "trafik") setSelectedZoneKey(null);
+            }}
+          />
+        </MapErrorBoundary>
 
         {/* Floating detail card: selected district pin (live metric, freshness, source). */}
         {selectedZone && (

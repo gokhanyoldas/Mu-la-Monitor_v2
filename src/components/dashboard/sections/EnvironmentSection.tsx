@@ -224,6 +224,16 @@ export const WaterDamsPanel = () => {
         {isLoading && !hasVerifiedLiveData && (
           <Loader2 size={10} className="animate-spin text-muted-foreground mb-1" />
         )}
+        {!hasVerifiedLiveData && !isLoading && (
+          <div
+            className="mb-2 rounded border border-dashed border-border/70 bg-muted/10 px-2.5 py-2 text-[9px] font-mono text-muted-foreground"
+            data-testid="dam-live-unavailable"
+          >
+            {isEn
+              ? "No live official dam measurement · DSİ / MUSKİ 2024 reference levels are shown below (8 verified dams)."
+              : "Canlı baraj ölçümü yok · aşağıda DSİ / MUSKİ 2024 referans doluluk seviyeleri gösteriliyor (8 doğrulanmış baraj)"}
+          </div>
+        )}
         <div className="space-y-1.5 mb-3">
           {dams.map((dam) => {
             const isDamLive = dam.occupancyRate !== null;

@@ -242,24 +242,38 @@ export const AccommodationPanel = () => {
       {isLoading && !occupancyIsLive && (
         <Loader2 size={10} className="animate-spin text-muted-foreground mb-1" />
       )}
-      <div className="flex items-center justify-around gap-3 mb-3">
-        <Gauge value={resolvedOccupancy} max={100} label="Otel Doluluk" variant="accent" />
-        <div className="min-w-[120px] flex-1 max-w-[180px]">
-          <StatCard
-            label="Toplam Yatak"
-            value={resolvedTotalBeds}
-            info={
-              totalBedsK
-                ? isEn
-                  ? "Ministry of Culture & Tourism registered bed capacity."
-                  : "Kültür ve Turizm Bakanlığı kayıtlı yatak kapasitesi."
-                : isEn
-                ? `Reference data · ${OFFICIAL_TOURISM_REFERENCE.totalBedsSource}.`
-                : `REFERANS VERİ · ${OFFICIAL_TOURISM_REFERENCE.totalBedsSource}.`
-            }
-          />
+      {resolvedOccupancy === null && resolvedTotalBeds === null ? (
+        <div
+          className="mb-3 rounded border border-dashed border-border/70 bg-muted/10 px-3 py-4 text-center"
+          data-testid="tourism-occupancy-unavailable"
+        >
+          <div className="text-[10px] font-mono font-bold text-muted-foreground">
+            {isEn ? "Live hotel occupancy unavailable" : "Canlı otel doluluk ölçümü yok"}
+          </div>
+          <div className="mt-1 text-[9px] font-mono text-muted-foreground/80">
+            {translate(occupancySourceSummary)}
+          </div>
         </div>
-      </div>
+      ) : (
+        <div className="flex items-center justify-around gap-3 mb-3">
+          <Gauge value={resolvedOccupancy ?? 0} max={100} label="Otel Doluluk" variant="accent" />
+          <div className="min-w-[120px] flex-1 max-w-[180px]">
+            <StatCard
+              label="Toplam Yatak"
+              value={resolvedTotalBeds ?? "—"}
+              info={
+                totalBedsK
+                  ? isEn
+                    ? "Ministry of Culture & Tourism registered bed capacity."
+                    : "Kültür ve Turizm Bakanlığı kayıtlı yatak kapasitesi."
+                  : isEn
+                  ? `Reference data · ${OFFICIAL_TOURISM_REFERENCE.totalBedsSource}.`
+                  : `REFERANS VERİ · ${OFFICIAL_TOURISM_REFERENCE.totalBedsSource}.`
+              }
+            />
+          </div>
+        </div>
+      )}
       {districtRates.length > 0 && (
         <div className="grid grid-cols-2 gap-1.5 mb-2">
           {districtRates.map((r) => (
