@@ -336,15 +336,15 @@ export function buildDynamicCityPulse(
 
 /**
  * Özet metninden bakan yönü bozan formatting kalıntılarını temizler:
- *  - İç içe parantez kalıntıları: "((…))" → "(…)"
- *  - Çift nokta: ".." → "."
+ *  - Çift nokta kalıntısı: ".." → "." (üç nokta "..." bozulmaz)
  * Fazla boşlukları sıkıştırır.
+ * NOT: İç içe parantezlerin (ör. "(Bodrum (%68))") deneyimli korunduğu;
+ * parantez dengeleme burada yapılmaz.
  */
-function sanitizeSummary(text: string): string {
+export function sanitizeSummary(text: string): string {
   let out = text;
-  while (out.includes("((")) out = out.replace(/\(\(/g, "(");
-  while (out.includes("))")) out = out.replace(/\)\)/g, ")");
-  while (out.includes("..")) out = out.replace(/\.\./g, ".");
+  // Sadece iki noktadan oluşan ve parçası bir üç nokta olmayan kalıntıları daraltır.
+  out = out.replace(/(?<!\.)\.\.(?!\.)/g, ".");
   return out.replace(/\s+([.,)])/g, "$1").trim();
 }
 

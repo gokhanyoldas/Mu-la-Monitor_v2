@@ -9,7 +9,7 @@ import { useEconomyIntelligence, VERIFIED_BUDGET_SEED } from "@/services/topicGr
 import { DataOriginBadge } from "../DataOriginBadge";
 import { useMonitorStore, selectEconomyOverride, selectMonitorTabs } from "@/store/useMonitorStore";
 import { formatRelativeTime } from "@/lib/time-utils";
-import { formatNumber } from "@/lib/format";
+import { formatDelta, formatNumber } from "@/lib/format";
 import {
   OFFICIAL_ECONOMY_REFERENCE,
   readMonitorTabMetricNumber,
@@ -378,7 +378,7 @@ export const RealEstatePanel = () => {
         <div className="flex items-center justify-between text-[8px] font-mono text-muted-foreground uppercase">
           <span>{t("İlçe Bazında Konut m² Fiyatı (₺)", "İlçe Bazında Konut m² Fiyatı (₺)")}</span>
           <span className="text-amber-400">
-            {yoyChange === null ? "—" : (isEn ? `YoY ${yoyChange}%` : `Yıllık %${yoyChange}`)}
+            {yoyChange === null ? "—" : formatDelta(yoyChange, isEn ? "en" : "tr")}
           </span>
         </div>
         {visibleDistricts.map((d) => (

@@ -570,7 +570,9 @@ const SocialIntel = () => {
                           <div className="flex items-center gap-2 mb-1">
                             {platformIcons[item.platform] || <Globe size={10} />}
                             <span className="text-[9px] font-mono text-muted-foreground">
-                              {platformLabels[item.platform] || item.platform}
+                              {t(item.platform?.toUpperCase()) ||
+                                platformLabels[item.platform] ||
+                                item.platform}
                             </span>
                             <span className="text-[8px] font-mono text-muted-foreground/50">•</span>
                             <span className="text-[9px] font-mono text-muted-foreground/60">
