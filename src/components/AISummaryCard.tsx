@@ -78,7 +78,7 @@ export function AISummaryCard({ type = "daily", className }: AISummaryCardProps)
           <DataFreshnessBadge
             source={data.sourceLabel || "Muğla Monitör"}
             lastUpdated={data.generated_at ?? null}
-            mode="Canlı"
+            mode={data.generated_at ? "Canlı" : "Tahmini"}
           />
         </div>
       )}

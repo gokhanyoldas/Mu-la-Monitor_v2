@@ -136,7 +136,7 @@ export const EconomyOverviewPanel = () => {
       {isLoading && !hasVerifiedLiveData && (
         <Loader2 size={10} className="animate-spin text-muted-foreground mb-1" />
       )}
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 mb-3">
+      <div className="grid grid-cols-2 xl:grid-cols-4 gap-2 mb-3">
         <StatCard
           label="İşsizlik"
           value={String(resolvedUnemployment)}
