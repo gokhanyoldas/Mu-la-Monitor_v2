@@ -334,7 +334,7 @@ function wholeWordMatch(text: string, word: string): boolean {
             <div className="grid grid-cols-2 gap-2 mb-3">
               <StatCard label="Nüfus" value={formatNumber(district.population, lang)} variant="primary" />
               <StatCard label="Yüzölçümü" value={formatNumber(district.area_km2, lang)} unit="km²" />
-              <StatCard label="Tür" value={district.type === "coastal" ? t("Kıyı", "Kıyı") : t("İç Kesimleri", "İç Kesimleri")} />
+              <StatCard label="Tür" value={district.type === "coastal" ? t("Kıyı", "Kıyı") : t("İç Kesim", "İç Kesim")} />
               <StatCard label="Koordinat" value={`${district.lat.toFixed(2)}, ${district.lng.toFixed(2)}`} />
             </div>
             <StatusList items={[

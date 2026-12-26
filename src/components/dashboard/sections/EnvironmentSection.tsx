@@ -20,7 +20,7 @@ import {
   DEFAULT_WEATHER_SNAPSHOT,
   DEFAULT_AQI_SNAPSHOT,
   OFFICIAL_DAM_REFERENCE_OCCUPANCY,
-  eaqiToTurkishLabel,
+  eaqiToBand,
 } from "@/data/officialReferenceData";
 import {
   formatNumber,
@@ -134,9 +134,9 @@ export const AirQualityPanel = () => {
   const { data: airData } = useLiveData<any>("air_quality", { refetchInterval: 30 * 60 * 1000 });
   const aq = airData || DEFAULT_AQI_SNAPSHOT;
   const aqiVal = Number(aq.aqi ?? DEFAULT_AQI_SNAPSHOT.aqi);
-  // Tek doğru kaynak: EAQI standartına göre hesaplanan etiket. Stale cache'deki
-  // aqi_label/quality_label (örn. AQI 29 için "Orta") asla üzerine yazılmaz.
-  const resolvedLabel = eaqiToTurkishLabel(aqiVal);
+  // Tek doğru kaynak: EAQI etiket + renk aynı helper'dan gelir (gauge halkası ile rozet çelişmez).
+  const eaqiBand = eaqiToBand(aqiVal);
+  const resolvedLabel = eaqiBand.label;
   const isLiveAqi = Boolean(airData && !airData.isReference && !airData.stale);
 
   return (
@@ -144,15 +144,7 @@ export const AirQualityPanel = () => {
       <DashboardPanel
         title="Hava Kalitesi"
         badge={isLiveAqi ? resolvedLabel : "REFERANS VERİ"}
-        badgeVariant={
-          isLiveAqi
-            ? aqiVal <= 40
-              ? "active"
-              : aqiVal <= 80
-              ? "warning"
-              : "alert"
-            : "info"
-        }
+        badgeVariant={isLiveAqi ? eaqiBand.badgeVariant : "info"}
       >
         <div className="flex items-center justify-end mb-2">
           <DataFreshnessIndicator category="air_quality" size="sm" />
@@ -163,7 +155,7 @@ export const AirQualityPanel = () => {
             max={100}
             label="AQI"
             unit=""
-            variant={aqiVal <= 40 ? "primary" : aqiVal <= 80 ? "warning" : "destructive"}
+            variant={eaqiBand.gaugeVariant}
           />
           <Gauge value={Number(aq.pm25 ?? DEFAULT_AQI_SNAPSHOT.pm25)} max={50} label="PM2.5" unit=" µg/m³" variant="primary" />
           <Gauge value={Number(aq.pm10 ?? DEFAULT_AQI_SNAPSHOT.pm10)} max={100} label="PM10" unit=" µg/m³" variant="primary" />

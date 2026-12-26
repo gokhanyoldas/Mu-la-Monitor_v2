@@ -306,6 +306,13 @@ export const translations: Record<Language, Record<string, string>> = {
     "map.district.details": "İlçe Detayları",
     "map.district.details.desc": "Haritada seçili ilçe bilgileri",
     "map.coordinates": "Koordinat",
+    // Platform / category labels (dil bazlı)
+    "emergency_feed": "Acil Durum Akışı",
+    "news": "Haberler",
+    "bluesky": "Bluesky",
+    "mastodon": "Mastodon",
+    "post": "Gönderi",
+    "mention": "Bahsetme",
   },
 
   en: {
@@ -836,6 +843,13 @@ export const translations: Record<Language, Record<string, string>> = {
     "map.district.details": "District Details",
     "map.district.details.desc": "Selected district info on map",
     "map.coordinates": "Coordinates",
+    // Platform / category labels (localized)
+    "emergency_feed": "Emergency Feed",
+    "news": "News",
+    "bluesky": "Bluesky",
+    "mastodon": "Mastodon",
+    "post": "Post",
+    "mention": "Mention",
   },
 
   de: {
@@ -1130,6 +1144,13 @@ export const translations: Record<Language, Record<string, string>> = {
     "map.district.details": "Distrikt-Details",
     "map.district.details.desc": "Ausgewählter Distrikt auf der Karte",
     "map.coordinates": "Koordinaten",
+    // Plattform / Kategorie-Labels
+    "emergency_feed": "Notfall-Feed",
+    "news": "Nachrichten",
+    "bluesky": "Bluesky",
+    "mastodon": "Mastodon",
+    "post": "Beitrag",
+    "mention": "Erwähnung",
   },
 };
 

@@ -1,6 +1,7 @@
 import { Info } from "lucide-react";
 import { useTranslation } from "@/hooks/useTranslation";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { formatDelta } from "@/lib/format";
 
 interface StatCardProps {
   label: string;
@@ -75,7 +76,7 @@ export const StatCard = ({ label, value, unit, change, icon, variant = "default"
       {change !== undefined && (
         <div className="flex items-center gap-1 mt-1">
           <span className={`text-[10px] font-mono ${change >= 0 ? "text-success" : "text-destructive"}`}>
-            {change >= 0 ? "▲" : "▼"} {Math.abs(change)}%
+            {formatDelta(change, lang)}
           </span>
         </div>
       )}

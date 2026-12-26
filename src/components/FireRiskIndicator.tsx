@@ -57,7 +57,7 @@ export const FireRiskIndicator = () => {
   return (
     <DashboardPanel
       title="Orman Yangın Risk Göstergesi"
-      icon={<Flame size={14} />}
+      icon={<Flame size={14} className={level ? level.color : "text-muted-foreground"} />}
       badge={data?.danger_level ? t(data.danger_level.toUpperCase()) : ""}
       badgeVariant={
         data

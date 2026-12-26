@@ -328,10 +328,24 @@ export function buildDynamicCityPulse(
 
   return {
     type: "pulse",
-    summary: `${p1}\n${p2}\n${p3}\n${p4}`,
+    summary: sanitizeSummary(`${p1}\n${p2}\n${p3}\n${p4}`),
     generated_at: timestamps[0] || new Date().toISOString(),
     sourceLabel: "Canlı Göstergeler & Doğrulanmış Kaynaklar",
   };
+}
+
+/**
+ * Özet metninden bakan yönü bozan formatting kalıntılarını temizler:
+ *  - Çift nokta kalıntısı: ".." → "." (üç nokta "..." bozulmaz)
+ * Fazla boşlukları sıkıştırır.
+ * NOT: İç içe parantezlerin (ör. "(Bodrum (%68))") deneyimli korunduğu;
+ * parantez dengeleme burada yapılmaz.
+ */
+export function sanitizeSummary(text: string): string {
+  let out = text;
+  // Sadece iki noktadan oluşan ve parçası bir üç nokta olmayan kalıntıları daraltır.
+  out = out.replace(/(?<!\.)\.\.(?!\.)/g, ".");
+  return out.replace(/\s+([.,)])/g, "$1").trim();
 }
 
 function isCorruptedSummary(text?: string | null): boolean {
@@ -386,7 +400,7 @@ async function buildContextForType(): Promise<string> {
       );
     }
     return lines.length > 0
-      ? lines.join("\n")
+      ? sanitizeSummary(lines.join("\n"))
       : "Muğla genelinde canlı sensör verileri izleniyor.";
   } catch {
     return "Muğla genelinde canlı sensör verileri izleniyor.";
@@ -411,9 +425,11 @@ async function buildLiveFallback(type: SummaryType): Promise<AISummary> {
         type: "weather",
         summary:
           w?.temperature !== undefined && w?.temperature !== null
-            ? `Muğla merkezde sıcaklık ${w.temperature}°C (${w.condition ?? "Açık"})${
-                w.humidity !== undefined ? `, nem %${w.humidity}` : ""
-              }${w.windspeed !== undefined ? `, rüzgar hızı ${w.windspeed} km/s` : ""}.`
+            ? sanitizeSummary(
+                `Muğla merkezde sıcaklık ${w.temperature}°C (${w.condition ?? "Açık"})${
+                  w.humidity !== undefined ? `, nem %${w.humidity}` : ""
+                }${w.windspeed !== undefined ? `, rüzgar hızı ${w.windspeed} km/s` : ""}.`
+              )
             : "Muğla için güncel meteoroloji ölçümü bekleniyor.",
         generated_at: new Date().toISOString(),
         sourceLabel: "Open-Meteo Canlı",
@@ -446,7 +462,9 @@ async function buildLiveFallback(type: SummaryType): Promise<AISummary> {
       type: "daily",
       summary:
         w?.temperature !== undefined && w?.temperature !== null
-          ? `Muğla merkezde güncel sıcaklık ${w.temperature}°C (${w.condition ?? "Açık"}). 13 ilçede canlı sensör ve doğrulanmış yerel basın akışı izlenmektedir.`
+          ? sanitizeSummary(
+              `Muğla merkezde güncel sıcaklık ${w.temperature}°C (${w.condition ?? "Açık"}). 13 ilçede canlı sensör ve doğrulanmış yerel basın akışı izlenmektedir.`
+            )
           : "Muğla 13 ilçesi için canlı sensör ve doğrulanmış yerel kaynak verileri izlenmektedir.",
       generated_at: new Date().toISOString(),
       sourceLabel: "Canlı Göstergeler",

@@ -32,6 +32,23 @@ import { useTranslation } from "@/hooks/useTranslation";
 import { useMonitorStore } from "@/store/useMonitorStore";
 import { decodeHtmlEntities } from "@/lib/muglaRelevance";
 
+/** Tüm 13 Muğla ilçesi: GENEL sekmesinde anahtar kelime filtresi olarak kullanılır. */
+export const GENEL_DISTRICT_KEYWORDS: string[] = [
+  "Bodrum",
+  "Datça",
+  "Fethiye",
+  "Kavaklıdere",
+  "Köyceğiz",
+  "Marmaris",
+  "Menteşe",
+  "Milas",
+  "Ortaca",
+  "Seydikemer",
+  "Ula",
+  "Yatağan",
+  "Dalaman",
+];
+
 export type AnalysisItem = {
   id?: string;
   platform: string;
@@ -191,7 +208,7 @@ const SocialIntel = () => {
       setActiveSection(sec as IntelSection);
     }
   }, [searchParams]);
-  const [keywords, setKeywords] = useState<string[]>(["Muğla", "Bodrum", "Fethiye", "Marmaris"]);
+  const [keywords, setKeywords] = useState<string[]>(GENEL_DISTRICT_KEYWORDS);
   const [analyses, setAnalyses] = useState<AnalysisItem[]>([]);
   const [dataState, setDataState] = useState<"loading" | "ready" | "empty" | "error">("loading");
   const [dataError, setDataError] = useState<string | null>(null);
@@ -260,7 +277,7 @@ const SocialIntel = () => {
   // Collect and analyze data
   const collectData = useCallback(async () => {
     if (isCollecting) return;
-    const activeKeywords = keywords.length > 0 ? keywords : ["Muğla", "Bodrum", "Fethiye", "Marmaris"];
+    const activeKeywords = keywords.length > 0 ? keywords : GENEL_DISTRICT_KEYWORDS;
     setIsCollecting(true);
 
     try {
@@ -553,7 +570,9 @@ const SocialIntel = () => {
                           <div className="flex items-center gap-2 mb-1">
                             {platformIcons[item.platform] || <Globe size={10} />}
                             <span className="text-[9px] font-mono text-muted-foreground">
-                              {platformLabels[item.platform] || item.platform}
+                              {t(item.platform?.toUpperCase()) ||
+                                platformLabels[item.platform] ||
+                                item.platform}
                             </span>
                             <span className="text-[8px] font-mono text-muted-foreground/50">•</span>
                             <span className="text-[9px] font-mono text-muted-foreground/60">

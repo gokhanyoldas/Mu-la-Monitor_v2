@@ -131,3 +131,23 @@ export function formatKilogramPrice(
   const k = num / 1000;
   return `${formatNumber(k, lang, { maximumFractionDigits: 1 })}K ₺`;
 }
+
+/**
+ * Değişim oranı için işaretli biçim: TR "▲ %30,35" / "▼ %5,20", EN "▲ +30.35%" / "▼ -5.20%".
+ * TR yazımında yüzde simgesi sayıdan önce gelir.
+ */
+export function formatDelta(
+  value: number | string | null | undefined,
+  lang: FormatLang,
+  digits = 2
+): string {
+  const num = toFiniteNumber(value);
+  if (num === null) return "—";
+  const abs = Math.abs(num);
+  const formatted = new Intl.NumberFormat(localeFor(lang), {
+    minimumFractionDigits: digits,
+    maximumFractionDigits: digits,
+  }).format(abs);
+  const sign = num >= 0 ? (lang === "en" ? "+" : "▲ ") : (lang === "en" ? "-" : "▼ ");
+  return lang === "en" ? `${sign}${formatted}%` : `${sign}%${formatted}`;
+}

@@ -534,7 +534,7 @@ export const InfrastructureProjectsPanel = () => {
       )}
       {projects.length > 0 ? (
         <div
-          className="space-y-2 max-h-[380px] overflow-y-auto pr-1"
+          className="space-y-2 max-h-[380px] overflow-y-auto pr-1 scrollbar-thin"
           tabIndex={0}
           role="region"
           aria-label={t("Altyapı projeleri listesi")}
