@@ -20,6 +20,7 @@ export const MiniChart = ({ data, color = "hsl(160, 60%, 45%)", height = 60, sho
         {showAxis && (
           <XAxis
             dataKey="name"
+            interval={0}
             tick={{ fontSize: 9, fill: "hsl(220, 10%, 50%)", fontFamily: "JetBrains Mono" }}
             axisLine={false}
             tickLine={false}
