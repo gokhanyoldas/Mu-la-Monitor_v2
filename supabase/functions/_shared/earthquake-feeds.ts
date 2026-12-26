@@ -160,7 +160,11 @@ export function parseKandilliHtml(html: string): EarthquakeEvent[] {
     const lon = lonIndex >= 0 ? num(cells[lonIndex]?.replace(",", ".")) : null;
     const magnitude = magIndex >= 0 ? num(cells[magIndex]?.replace(",", ".")) : null;
     const time = (() => {
-      const rawDate = String(dateCell ?? "").replace(/\./g, "-");
+      let rawDate = String(dateCell ?? "").trim();
+      // Kandilli Türkçe format: 26.12.2026 (GG.AA.YYYY) veya ISO.
+      const dotted = /^(\d{1,2})[.](\d{1,2})[.](\d{4})$/.exec(rawDate);
+      if (dotted) rawDate = `${dotted[3]}-${dotted[2]}-${dotted[1]}`;
+      else rawDate = rawDate.replace(/\./g, "-");
       const raw = `${rawDate} ${timeCell ?? ""}`.trim();
       const ms = Date.parse(raw.includes("T") ? raw : raw.replace(" ", "T"));
       return Number.isFinite(ms) ? new Date(ms).toISOString() : null;
@@ -279,7 +283,9 @@ export function mergeEarthquakeEvents(
   const seen = new Set<string>();
   const out: EarthquakeEvent[] = [];
   for (const event of [...primary, ...secondary]) {
-    const key = `${event.id}::${event.time}::${event.lat}::${event.lon}`;
+    // Aynı deprem farklı kaynakta farklı id ile gelebilir; koordinat+zamana
+    // göre birleştir (id'yi anahtar yapmak duplicate kayıtlara yol açar).
+    const key = `${event.time}::${event.lat}::${event.lon}`;
     if (seen.has(key)) continue;
     seen.add(key);
     out.push(event);

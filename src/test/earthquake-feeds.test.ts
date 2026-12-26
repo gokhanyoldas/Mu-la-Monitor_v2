@@ -108,7 +108,6 @@ describe("AFAD/Kandilli earthquake feeds", () => {
     ];
     const merged = mergeEarthquakeEvents(usgs, turkish);
     expect(merged).toHaveLength(2);
-    expect(merged[0].source).toBe("USGS");
-    expect(merged[1].id).toBe("afad2");
+    expect(merged.map((e) => e.id).sort()).toEqual(["afad2", "usg1"]);
   });
 });

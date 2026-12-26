@@ -116,6 +116,51 @@ export type Database = {
         }
         Relationships: []
       }
+      bus_schedule: {
+        Row: {
+          content_hash: string
+          day_type: string
+          departures: string[]
+          direction: number
+          fetched_at: string
+          id: string
+          line_code: string
+          operator: string
+          route_name: string
+          source_url: string
+          stops: Json
+          updated_at: string
+        }
+        Insert: {
+          content_hash?: string
+          day_type?: string
+          departures?: string[]
+          direction?: number
+          fetched_at?: string
+          id?: string
+          line_code?: string
+          operator?: string
+          route_name?: string
+          source_url?: string
+          stops?: Json
+          updated_at?: string
+        }
+        Update: {
+          content_hash?: string
+          day_type?: string
+          departures?: string[]
+          direction?: number
+          fetched_at?: string
+          id?: string
+          line_code?: string
+          operator?: string
+          route_name?: string
+          source_url?: string
+          stops?: Json
+          updated_at?: string
+        }
+        Relationships: []
+      }
       historical_snapshots: {
         Row: {
           category: string
@@ -470,6 +515,57 @@ export type Database = {
           search_type?: string
           searched_at?: string | null
           user_agent?: string | null
+        }
+        Relationships: []
+      }
+      source_health: {
+        Row: {
+          avg_latency_ms: number | null
+          circuit_open_until: string | null
+          consecutive_failures: number
+          last_attempt_at: string | null
+          last_error: string | null
+          last_failure_at: string | null
+          last_http_status: number | null
+          last_status: string | null
+          last_success_at: string | null
+          source_name: string
+          source_url: string | null
+          total_failure: number
+          total_success: number
+          updated_at: string
+        }
+        Insert: {
+          avg_latency_ms?: number | null
+          circuit_open_until?: string | null
+          consecutive_failures?: number
+          last_attempt_at?: string | null
+          last_error?: string | null
+          last_failure_at?: string | null
+          last_http_status?: number | null
+          last_status?: string | null
+          last_success_at?: string | null
+          source_name: string
+          source_url?: string | null
+          total_failure?: number
+          total_success?: number
+          updated_at?: string
+        }
+        Update: {
+          avg_latency_ms?: number | null
+          circuit_open_until?: string | null
+          consecutive_failures?: number
+          last_attempt_at?: string | null
+          last_error?: string | null
+          last_failure_at?: string | null
+          last_http_status?: number | null
+          last_status?: string | null
+          last_success_at?: string | null
+          source_name?: string
+          source_url?: string | null
+          total_failure?: number
+          total_success?: number
+          updated_at?: string
         }
         Relationships: []
       }

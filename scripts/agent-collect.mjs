@@ -900,7 +900,7 @@ function stripHtmlTags(value) {
     .trim();
 }
 
-function cleanTransitMessage(value: string): string {
+function cleanTransitMessage(value) {
   return String(value || "")
     .replace(EMAIL_RE, " ")
     .replace(/<[^>]+>/g, " ")
@@ -949,7 +949,12 @@ export async function fetchMuttasTransitOverrides(fetchImpl = globalThis.fetch, 
             { label: `MUTTAŞ ${source.label}`, maxRetries: 1, retryDelayMs: 400, timeoutMs: 9000 }
           );
           if (!res?.ok) return { source, text: "", error: `HTTP ${res.status}` };
-          text = stripHtmlTags(await res.text());
+          const rawHtml = await res.text();
+          // Menü/altbilgi (e-posta, gezinme kalıntısı) duyuru içeriğine karışmasın;
+          // sayfada article/main varsa yalnızca o bölümü dikkate al.
+          const contentMatch = rawHtml.match(/<(?:article|main)[\s\S]*?<\/(?:article|main)>/i);
+          const html = contentMatch ? contentMatch[0] : rawHtml;
+          text = cleanTransitMessage(stripHtmlTags(html));
         } catch (err) {
           return { source, text: "", error: String(err) };
         }

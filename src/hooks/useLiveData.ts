@@ -248,7 +248,7 @@ function parseTime(value: unknown): number {
  * from fetched_at/expires_at, never from a `stale:false` flag inside a payload
  * that may be old (the write-before bug that froze traffic_density at 2026-12-16).
  */
-function mergeLivePayload<T>(
+export function mergeLivePayload<T>(
   payload: T | null,
   cacheRow: { data?: unknown; fetched_at?: string | null; expires_at?: string | null } | null,
   type: DataType,
@@ -264,10 +264,6 @@ function mergeLivePayload<T>(
   const usePayloadFresh =
     Number.isFinite(payloadMs) && (!Number.isFinite(cacheMs) || payloadMs >= cacheMs);
   const chosenFetchedAt = usePayloadFresh ? payloadFetchedAt : cacheFetchedAt ?? payloadFetchedAt;
-  const chosenExpiresAt =
-    (usePayloadFresh && typeof payloadObj.expires_at === "string" ? payloadObj.expires_at : null) ??
-    cacheRow?.expires_at ??
-    null;
 
   // Cache supplies fields the live handler may omit; live fields always win.
   const merged: Record<string, unknown> = { ...cacheData, ...payloadObj };
@@ -278,6 +274,12 @@ function mergeLivePayload<T>(
         ? 30 * 60 * 1000
         : 5 * 60 * 1000;
   const fetchedMs = parseTime(chosenFetchedAt);
+  // Payload taze ve expires_at içermiyorsa eski cache expires_at'ı kullanma;
+  // fetched_at + TTL ile türet (aynı hatada donmuş satır "live" görünmesin).
+  const chosenExpiresAt =
+    (usePayloadFresh && typeof payloadObj.expires_at === "string" ? payloadObj.expires_at : null) ??
+    (!usePayloadFresh ? cacheRow?.expires_at ?? null : null) ??
+    (Number.isFinite(fetchedMs) ? new Date(fetchedMs + ttlMs).toISOString() : null);
   const expiresMs = parseTime(chosenExpiresAt);
   const ageMs = Number.isFinite(fetchedMs) ? Date.now() - fetchedMs : Number.POSITIVE_INFINITY;
   const stale =
@@ -295,7 +297,7 @@ function mergeLivePayload<T>(
     is_real_time: isRealTime,
   } as T;
 }
-  function cacheTtlMs(type: DataType): number {
+function cacheTtlMs(type: DataType): number {
   if (type === "traffic_density") return 10 * 60 * 1000;
   return REFERENCE_TYPES.has(type) ? 30 * 60 * 1000 : 5 * 60 * 1000;
 }

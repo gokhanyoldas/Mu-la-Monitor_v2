@@ -259,7 +259,7 @@ export function normalizeAgentFindings(rawJson, group, groundingChunks = [], opt
     .filter(Boolean)
     .slice(0, 8);
 
-  function cleanEntityText(value: unknown, maxLength: number): string {
+  function cleanEntityText(value, maxLength) {
   return String(value ?? "")
     .replace(/<script[\s\S]*?<\/script>/gi, " ")
     .replace(/<style[\s\S]*?<\/style>/gi, " ")
@@ -276,9 +276,9 @@ export function normalizeAgentFindings(rawJson, group, groundingChunks = [], opt
 }
 
 /** Aynı haberin tekrar gelmesi (farklı fetched_at/URL parametresi) tekrar yazılmaz. */
-function dedupeEntities<T extends { title?: string; sourceUrl?: string }>(items: T[]): T[] {
-  const seen = new Set<string>();
-  const out: T[] = [];
+function dedupeEntities(items) {
+  const seen = new Set();
+  const out = [];
   for (const item of items) {
     const title = cleanEntityText(item.title, 180);
     const url = cleanEntityText(item.sourceUrl, 500);
