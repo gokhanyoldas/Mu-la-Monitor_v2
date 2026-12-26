@@ -132,6 +132,40 @@ export function eaqiToTurkishLabel(aqi: number): string {
   return "Çok Kötü";
 }
 
+export interface EaqiBand {
+  label: string;
+  /** Gauge ring variant (primary/green | warning/amber | destructive/red) */
+  gaugeVariant: "primary" | "warning" | "destructive";
+  /** DashboardPanel badge variant */
+  badgeVariant: "active" | "warning" | "alert";
+  color: string;
+  bg: string;
+}
+
+/**
+ * Tek tek kaynak: EAQI değerinden hem etiket hem renk/variant döndürür.
+ * Gauge halkası ve panel rozeti bu tek helper üzerinden eşzamanlı biçimlendirilir,
+ * böylece "Orta" etiketiyle yeşil halkası gibi çelişkiler olmaz.
+ */
+export function eaqiToBand(aqi: number): EaqiBand {
+  if (aqi <= 20) {
+    return { label: "Çok İyi", gaugeVariant: "primary", badgeVariant: "active", color: "text-green-400", bg: "bg-green-500/20" };
+  }
+  if (aqi <= 40) {
+    return { label: "İyi", gaugeVariant: "primary", badgeVariant: "active", color: "text-green-400", bg: "bg-green-500/20" };
+  }
+  if (aqi <= 60) {
+    return { label: "Orta", gaugeVariant: "warning", badgeVariant: "warning", color: "text-yellow-400", bg: "bg-yellow-500/20" };
+  }
+  if (aqi <= 80) {
+    return { label: "Hassas", gaugeVariant: "warning", badgeVariant: "warning", color: "text-orange-400", bg: "bg-orange-500/20" };
+  }
+  if (aqi <= 100) {
+    return { label: "Kötü", gaugeVariant: "destructive", badgeVariant: "alert", color: "text-red-400", bg: "bg-red-500/20" };
+  }
+  return { label: "Çok Kötü", gaugeVariant: "destructive", badgeVariant: "alert", color: "text-red-300", bg: "bg-red-700/40" };
+}
+
 /**
  * `monitor_data` tablosundan gelen sekme kaydının `metrics` nesnesinden
  * ilk geçerli sayısal veya metin metriği güvenle okur.

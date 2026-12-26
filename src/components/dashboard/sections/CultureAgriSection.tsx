@@ -79,7 +79,7 @@ const HeritageAccordion = () => {
       </button>
       {open === id && (
         <div
-          className="px-2 pb-2 pt-1 space-y-1 bg-background/30 max-h-[140px] overflow-y-auto"
+          className="px-2 pb-2 pt-1 space-y-1 bg-background/30 max-h-[140px] overflow-y-auto scrollbar-thin"
           tabIndex={0}
           role="region"
           aria-label={t(label)}
@@ -92,7 +92,7 @@ const HeritageAccordion = () => {
 
   return (
     <div
-      className="space-y-1.5 max-h-[250px] overflow-y-auto pr-1"
+      className="space-y-1.5 max-h-[250px] overflow-y-auto pr-1 scrollbar-thin"
       tabIndex={0}
       role="region"
       aria-label={t("Kültür ve turizm alanları listesi")}
@@ -306,7 +306,7 @@ export const CultureEventsPanel = () => {
         />
       </div>
       <div
-        className="max-h-[160px] overflow-y-auto pr-0.5"
+        className="max-h-[160px] overflow-y-auto pr-0.5 scrollbar-thin"
         tabIndex={0}
         role="region"
         aria-label={t("Yaklaşan etkinlikler listesi")}
@@ -332,7 +332,7 @@ export const CultureEventsPanel = () => {
           <div className="mb-1 text-[8px] font-mono uppercase tracking-wider text-muted-foreground/70">
             {isEn ? `Past events (${past.length})` : `Geçmiş etkinlikler (${past.length})`}
           </div>
-          <div className="max-h-[72px] overflow-y-auto pr-0.5 opacity-70">
+          <div className="max-h-[72px] overflow-y-auto pr-0.5 opacity-70 scrollbar-thin">
             <StatusList
               items={past.map((e: any) => ({
                 label: translate(e.name),
