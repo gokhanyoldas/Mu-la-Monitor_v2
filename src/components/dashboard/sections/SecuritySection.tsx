@@ -27,6 +27,7 @@ import {
 import { DataOriginBadge } from "../DataOriginBadge";
 import { DataFreshnessBadge } from "@/components/common/DataFreshnessBadge";
 import { MapLibreMap, type MapMarker, type MapLibreMapRef } from "@/components/map/MapLibreMap";
+import MapErrorBoundary from "@/components/map/MapErrorBoundary";
 import { MUGLA_DISTRICTS_GEOJSON } from "@/data/muglaDistrictsGeoJSON";
 import { cn } from "@/lib/utils";
 
@@ -70,17 +71,19 @@ const TrafficMap = () => {
 
   return (
     <div className="relative w-full">
-      <MapLibreMap
-        ref={mapRef}
-        className="w-full"
-        height="260px"
-        width="100%"
-        initialCenter={[28.3636, 37.2153]}
-        initialZoom={9}
-        districts={MUGLA_DISTRICTS_GEOJSON.features}
-        markers={markers}
-        showControls={false}
-      />
+      <MapErrorBoundary>
+        <MapLibreMap
+          ref={mapRef}
+          className="w-full"
+          height="260px"
+          width="100%"
+          initialCenter={[28.3636, 37.2153]}
+          initialZoom={9}
+          districts={MUGLA_DISTRICTS_GEOJSON.features}
+          markers={markers}
+          showControls={false}
+        />
+      </MapErrorBoundary>
       <div className="flex items-center justify-center gap-4 mt-2">
         <div className="flex items-center gap-1.5">
           <span className="w-2.5 h-2.5 rounded-full bg-destructive" />
