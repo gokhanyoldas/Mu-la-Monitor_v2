@@ -528,7 +528,7 @@ export function useAISummary(type: SummaryType = "daily") {
               sourceName: storeQuakes.items[0].sourceName || "USGS / AFAD",
             },
           };
-    return buildDynamicCityPulse(
+    const pulse = buildDynamicCityPulse(
       {
         weather: resolvedWeather,
         airQuality: resolvedAq,
@@ -539,6 +539,22 @@ export function useAISummary(type: SummaryType = "daily") {
       },
       lang
     );
+    // Referans (varsayılan) değer kullanıldıysa özet asla "canlı" gibi sunulmaz.
+    const usesReference =
+      [resolvedWeather, resolvedAq, resolvedTraffic].some(
+        (v) => (v as { isReference?: boolean }).isReference
+      );
+    if (!usesReference) return pulse;
+    const note =
+      lang === "en"
+        ? "Note: some live readings are unavailable; reference values are shown."
+        : "Not: Bazı canlı ölçümler alınamadı; referans değerler gösteriliyor.";
+    return {
+      ...pulse,
+      summary: `${note}\n${pulse.summary}`,
+      generated_at: "",
+      sourceLabel: lang === "en" ? "Reference Data" : "Referans Veri",
+    };
   }, [isPulse, weatherData, aqData, trafficData, damIntel, tourismIntel, securityIntel, storeQuakes.items, lang]);
 
   const [data, setData] = useState<AISummary | null>(null);
