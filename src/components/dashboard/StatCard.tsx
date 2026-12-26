@@ -64,7 +64,7 @@ export const StatCard = ({ label, value, unit, change, icon, variant = "default"
         </span>
         {icon && <span className="text-muted-foreground text-xs shrink-0">{icon}</span>}
       </div>
-      <div className="flex items-baseline gap-1.5">
+      <div className="flex items-baseline gap-1.5 whitespace-nowrap">
         <span className={`text-lg font-mono font-bold ${variantStyles[variant]}`}>
           {displayVal}
         </span>

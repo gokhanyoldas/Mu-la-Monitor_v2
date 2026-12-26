@@ -58,6 +58,12 @@ export const translations: Record<Language, Record<string, string>> = {
     "CANLI": "CANLI",
     "KAYNAK": "KAYNAK",
     "SON GÜNCELLEME": "SON GÜNCELLEME",
+    "dataFreshness.canli": "CANLI",
+    "dataFreshness.onbellek": "ÖNBELLEK",
+    "dataFreshness.tahmini": "TAHMİNİ",
+    "footer.privacy": "Gizlilik Politikası",
+    "footer.terms": "Kullanım Koşulları",
+    "footer.contact": "İletişim",
 
     // Panel Registry Titles (Index.tsx)
     "Trafik Yoğunluk Haritası": "Trafik Yoğunluk Haritası",
@@ -346,6 +352,10 @@ export const translations: Record<Language, Record<string, string>> = {
     "CANLI": "LIVE",
     "KAYNAK": "SOURCES",
     "SON GÜNCELLEME": "LAST UPDATE",
+    "TAHMİNİ": "ESTIMATED",
+    "Gizlilik Politikası": "Privacy Policy",
+    "Kullanım Koşulları": "Terms of Use",
+    "İletişim": "Contact",
 
     // Panel Registry Titles (Index.tsx)
     "Trafik Yoğunluk Haritası": "Traffic Density Map",
@@ -872,6 +882,12 @@ export const translations: Record<Language, Record<string, string>> = {
     "CANLI": "LIVE",
     "KAYNAK": "QUELLEN",
     "SON GÜNCELLEME": "LETZTE AKTUALISIERUNG",
+    "dataFreshness.canli": "LIVE",
+    "dataFreshness.onbellek": "GECACHET",
+    "dataFreshness.tahmini": "GESCHÄTZT",
+    "footer.privacy": "Datenschutzrichtlinie",
+    "footer.terms": "Nutzungsbedingungen",
+    "footer.contact": "Kontakt",
 
     // Panel Registry Titles (Index.tsx)
     "Trafik Yoğunluk Haritası": "Verkehrsdichte-Karte",

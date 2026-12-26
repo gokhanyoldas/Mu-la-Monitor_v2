@@ -511,9 +511,6 @@ function wholeWordMatch(text: string, word: string): boolean {
                       <span className="text-muted-foreground truncate">
                         Kaynak: {cleanSourceName(p.url)}
                       </span>
-                      <span className="text-muted-foreground shrink-0">
-                        {formatRelativeTime(p.published_at, lang)}
-                      </span>
                     </div>
                     <p className="text-[8px] font-mono text-muted-foreground mt-0.5">
                       Resmî duyuru değildir

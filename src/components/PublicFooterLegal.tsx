@@ -1,5 +1,6 @@
 import { useState } from "react";
 import type { ReactNode } from "react";
+import { useTranslation } from "@/hooks/useTranslation";
 import {
   Dialog,
   DialogContent,
@@ -64,6 +65,7 @@ const MODAL_CONTENT: Record<LegalKey, ModalContent> = {
 };
 
 export const PublicFooterLegal = () => {
+  const { t } = useTranslation();
   const [open, setOpen] = useState<LegalKey | null>(null);
 
   return (
@@ -77,7 +79,7 @@ export const PublicFooterLegal = () => {
             onClick={() => setOpen(link.key)}
             className="text-[11px] text-muted-foreground/70 hover:text-foreground underline-offset-4 hover:underline transition-colors"
           >
-            {link.label}
+            {t(link.label)}
           </button>
         ))}
       </div>
