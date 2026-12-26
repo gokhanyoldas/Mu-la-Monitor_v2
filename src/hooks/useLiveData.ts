@@ -236,11 +236,75 @@ async function fetchDirectPublicFallback<T>(
 // Last-known-good value from the persistent live_data_cache table.
 // Used when the edge function is unreachable, so the dashboard
 // still renders the latest snapshot instead of going blank.
+function parseTime(value: unknown): number {
+  if (typeof value !== "string" || value.trim() === "") return Number.NaN;
+  const ms = Date.parse(value);
+  return Number.isFinite(ms) ? ms : Number.NaN;
+}
+
+/**
+ * Combine the live Edge Function response with the persistent cache row without
+ * letting an older cache row overwrite a newer payload. Freshness is derived
+ * from fetched_at/expires_at, never from a `stale:false` flag inside a payload
+ * that may be old (the write-before bug that froze traffic_density at 2026-12-16).
+ */
+function mergeLivePayload<T>(
+  payload: T | null,
+  cacheRow: { data?: unknown; fetched_at?: string | null; expires_at?: string | null } | null,
+  type: DataType,
+): T | null {
+  if (!payload) return null;
+  const payloadObj = payload as Record<string, unknown>;
+  const cacheData = (cacheRow?.data ?? {}) as Record<string, unknown>;
+  const payloadFetchedAt =
+    typeof payloadObj.fetched_at === "string" ? payloadObj.fetched_at : null;
+  const cacheFetchedAt = cacheRow?.fetched_at ?? null;
+  const payloadMs = parseTime(payloadFetchedAt);
+  const cacheMs = parseTime(cacheFetchedAt);
+  const usePayloadFresh =
+    Number.isFinite(payloadMs) && (!Number.isFinite(cacheMs) || payloadMs >= cacheMs);
+  const chosenFetchedAt = usePayloadFresh ? payloadFetchedAt : cacheFetchedAt ?? payloadFetchedAt;
+  const chosenExpiresAt =
+    (usePayloadFresh && typeof payloadObj.expires_at === "string" ? payloadObj.expires_at : null) ??
+    cacheRow?.expires_at ??
+    null;
+
+  // Cache supplies fields the live handler may omit; live fields always win.
+  const merged: Record<string, unknown> = { ...cacheData, ...payloadObj };
+  const ttlMs =
+    type === "traffic_density"
+      ? 10 * 60 * 1000
+      : REFERENCE_TYPES.has(type)
+        ? 30 * 60 * 1000
+        : 5 * 60 * 1000;
+  const fetchedMs = parseTime(chosenFetchedAt);
+  const expiresMs = parseTime(chosenExpiresAt);
+  const ageMs = Number.isFinite(fetchedMs) ? Date.now() - fetchedMs : Number.POSITIVE_INFINITY;
+  const stale =
+    !Number.isFinite(fetchedMs) ||
+    ageMs > ttlMs ||
+    (Number.isFinite(expiresMs) && Date.now() >= expiresMs);
+  const isRealTime =
+    !stale && merged.is_real_time !== false && merged.isReference !== true;
+
+  return {
+    ...merged,
+    fetched_at: chosenFetchedAt ?? null,
+    expires_at: chosenExpiresAt ?? null,
+    stale: stale || merged.stale === true,
+    is_real_time: isRealTime,
+  } as T;
+}
+  function cacheTtlMs(type: DataType): number {
+  if (type === "traffic_density") return 10 * 60 * 1000;
+  return REFERENCE_TYPES.has(type) ? 30 * 60 * 1000 : 5 * 60 * 1000;
+}
+
 async function readPersistentCache<T>(type: DataType): Promise<T | null> {
   if (!isSupabaseRuntimeAvailable(isSupabaseClientConfigured)) return null;
   const { data, error } = await supabase
     .from("live_data_cache")
-    .select("data, fetched_at")
+    .select("data, fetched_at, expires_at")
     .eq("data_type", type)
     .maybeSingle();
   if (error) {
@@ -248,7 +312,13 @@ async function readPersistentCache<T>(type: DataType): Promise<T | null> {
     return null;
   }
   if (!data?.data) return null;
-  return { ...(data.data as object), stale: true, fetched_at: data.fetched_at } as T;
+  const fetchedMs = parseTime(data.fetched_at);
+  const expiresMs = parseTime((data as { expires_at?: string | null }).expires_at);
+  const stale =
+    !Number.isFinite(fetchedMs) ||
+    Date.now() - fetchedMs > cacheTtlMs(type) ||
+    (Number.isFinite(expiresMs) && Date.now() >= expiresMs);
+  return { ...(data.data as object), stale, fetched_at: data.fetched_at } as T;
 }
 
 export function liveDataQueryKey(type: DataType, extraBody?: Record<string, unknown>) {
@@ -293,24 +363,16 @@ export function liveDataQueryOptions<T = any>(
           } else {
             const payload = (data?.data as T) ?? null;
             if (payload) {
-              // Edge yanıtı payload'tan fetched_at/stale bilgisini kaybetti.
-              // live_data_cache satırından (data_type = type) bu bilgileri al.
+              // Merge the persistent row without letting an older fetched_at win.
+              // The old code spread cache data over the live payload and forced
+              // the old cache fetched_at, so an unchanged-write (frozen) row was
+              // displayed as current even though the handler returned fresh data.
               const cacheRow = await supabase
                 .from("live_data_cache")
-                .select("data, fetched_at")
+                .select("data, fetched_at, expires_at")
                 .eq("data_type", type)
                 .maybeSingle();
-              if (cacheRow && cacheRow.data) {
-                const cacheData = cacheRow.data as object;
-                const cacheFetchedAt = (cacheRow as { fetched_at?: string }).fetched_at ?? undefined;
-                resolved = {
-                  ...(payload as object),
-                  ...cacheData,
-                  fetched_at: cacheFetchedAt ?? (payload as Record<string, unknown> | null)?.fetched_at ?? undefined,
-                } as T;
-              } else {
-                resolved = payload;
-              }
+              resolved = mergeLivePayload<T>(payload, cacheRow, type) ?? payload;
             } else {
               resolved = null;
             }

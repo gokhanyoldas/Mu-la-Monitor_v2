@@ -142,6 +142,8 @@ export async function fetchTransitDisruptions(): Promise<TransitDisruption[]> {
         const kind = o.kind === "ferry" ? "ferry" : "road";
         const edgeIds = Array.isArray(o.edgeIds) ? o.edgeIds.map((v) => String(v)) : undefined;
         const nodeIds = Array.isArray(o.nodeIds) ? o.nodeIds.map((v) => String(v)) : undefined;
+        const suppliedPenalty =
+          typeof o.penaltyMin === "number" && Number.isFinite(o.penaltyMin) ? o.penaltyMin : null;
         add({
           id: `muttas-${String(o.id ?? Math.random().toString(36).slice(2, 10))}`,
           kind: kind as "road" | "ferry",
@@ -150,7 +152,9 @@ export async function fetchTransitDisruptions(): Promise<TransitDisruption[]> {
           nodeIds,
           appliesToModes: kind === "ferry" ? ["ferry"] : ["road", "bus", "dolmus"],
           disabled: Boolean(o.cancelled),
-          penaltyMin: o.cancelled ? 0 : 10,
+          // Kaynağın verdiği süreyi koru; yalnızca yoksa varsayılan 10 dk uygula.
+          // Eski davranış her feribot duyurusunda 10 dk ekleyip tarifeyi bozuyordu.
+          penaltyMin: o.cancelled ? 0 : suppliedPenalty ?? 10,
           message: String(o.message ?? "MUTTAŞ sefer/tarife uyarısı"),
           source: String(o.source ?? "MUTTAŞ Duyurular"),
           sourceUrl: typeof o.sourceUrl === "string" ? o.sourceUrl : "https://ulasim.muttas.com.tr",

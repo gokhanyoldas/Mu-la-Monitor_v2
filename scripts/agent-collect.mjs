@@ -879,8 +879,13 @@ export const FERRY_EDGE_MATCHERS = [
 ];
 
 const FERRY_CANCEL_RE = /iptal|sefer[^.]{0,24}(yok|durdu|kaldır|kaldir|yapılmayacak|yapilmayacak)|çalışmayacak|calismayacak|ask[ıi]ya al/i;
-const FARE_NOTICE_RE = /ücret|ucret|tarife|fiyat|zam|indirim/i;
 const TRANSIT_NOTICE_RE = /feribot|ferry|deniz otob|sefer|iskele|hat/i;
+
+const EMAIL_RE = /[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}/gi;
+// Duyuru sayfasının menü/altbilgi artıkları: e-posta ve bu kalıplar mesaj olarak
+// yazılmaz; aksi halde "huseyin.basoglan@mugla.bel.tr" gibi veri kirliği düşer.
+const BOILERPLATE_RE =
+  /anasayfa|hakk\u0131m\u0131zda|ileti\u015fim|sitemiz|t\u00fcm haklar\u0131|gizlilik|kvkk|c\u0131mar\u0131|i\u015f al\u0131mlar|m\u00fchteri d\u00f6nem|referens/i;
 
 function stripHtmlTags(value) {
   return String(value || "")
@@ -891,6 +896,16 @@ function stripHtmlTags(value) {
     .replace(/&quot;/g, '"')
     .replace(/&#39;/g, "'")
     .replace(/&nbsp;/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function cleanTransitMessage(value: string): string {
+  return String(value || "")
+    .replace(EMAIL_RE, " ")
+    .replace(/<[^>]+>/g, " ")
+    .replace(/&nbsp;/g, " ")
+    .replace(BOILERPLATE_RE, " ")
     .replace(/\s+/g, " ")
     .trim();
 }
@@ -953,9 +968,12 @@ export async function fetchMuttasTransitOverrides(fetchImpl = globalThis.fetch, 
       for (const matcher of FERRY_EDGE_MATCHERS) {
         if (!matcher.keywords.some((k) => low.includes(k))) continue;
         const cancelled = FERRY_CANCEL_RE.test(low);
-        const isFareNotice = FARE_NOTICE_RE.test(low);
-        if (!cancelled && !isFareNotice) continue;
-        const id = "muttas-ferry-" + matcher.edgeId + "-" + deterministicUuid("muttas", sentence).slice(0, 8);
+        // Yalnızca gerçek bir iptal/sefer durdurma bildirimi override üretir.
+        // Ücret/tarife duyurusu seferi bozmaz; penaltyMin:10 uydurmaz.
+        if (!cancelled) continue;
+        const message = cleanTransitMessage(sentence);
+        if (!message || EMAIL_RE.test(message) || BOILERPLATE_RE.test(message)) continue;
+        const id = "muttas-ferry-" + matcher.edgeId + "-" + deterministicUuid("muttas", message).slice(0, 8);
         if (seen.has(id)) continue;
         seen.add(id);
         overrides.push({
@@ -963,8 +981,8 @@ export async function fetchMuttasTransitOverrides(fetchImpl = globalThis.fetch, 
           kind: "ferry",
           edgeIds: [matcher.edgeId],
           cancelled,
-          penaltyMin: cancelled ? 0 : 10,
-          message: sentence.slice(0, 220).trim(),
+          penaltyMin: 0,
+          message: message.slice(0, 220).trim(),
           source: source.label,
           sourceUrl: source.url,
           updatedAt: nowIso,

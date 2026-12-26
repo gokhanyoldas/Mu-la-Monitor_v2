@@ -482,15 +482,30 @@ export async function runMuttasScrapeDeno(options: ScrapeOptions) {
   return summary;
 }
 
-async function upsertBusSchedule(rows: BusScheduleRow[]): Promise<void> {
-  if (!rows.length) return;
+export async function upsertBusSchedule(rows: BusScheduleRow[]): Promise<void> {
+  // Empty departures must never overwrite a verified row: a partial page/parse
+  // would otherwise blank out an entire line direction in public.bus_schedule.
+  const validRows = rows.filter((r) => r.departures.length > 0);
+  if (validRows.length === 0) return;
   const { getServiceClient } = await import("../_shared/cache.ts");
   const supabase = getServiceClient();
   if (!supabase) return;
+  const { data: existing, error: selectError } = await supabase
+    .from("bus_schedule")
+    .select("line_code,direction,day_type,content_hash")
+    .in("line_code", Array.from(new Set(validRows.map((r) => r.line_code))));
+  if (selectError) throw selectError;
+  const existingByKey = new Map(
+    (existing ?? []).map((r) => [`${r.line_code}:${r.direction}:${r.day_type}`, r.content_hash]),
+  );
+  const rowsToUpsert = validRows.filter(
+    (r) => existingByKey.get(`${r.line_code}:${r.direction}:${r.day_type}`) !== r.content_hash,
+  );
+  if (rowsToUpsert.length === 0) return;
   const { error } = await supabase
     .from("bus_schedule")
     .upsert(
-      rows.map((r) => ({
+      rowsToUpsert.map((r) => ({
         line_code: r.line_code,
         route_name: r.route_name,
         operator: r.operator,

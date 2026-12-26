@@ -2,12 +2,20 @@ import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { formatDuration, parseTripsFromHtml } from "./obilet-parser.ts";
 import { getCorsHeaders, handleCorsPreflight } from "../_shared/cors.ts";
 import { authorizeRequest, buildRateLimitResponse, checkRateLimit } from "../_shared/auth.ts";
-import { readLiveCache, writeLiveCache, getServiceClient } from "../_shared/cache.ts";
+import { readLiveCache, writeLiveCache, writeCacheError, getServiceClient } from "../_shared/cache.ts";
 import { recordSourceHealth } from "../_shared/source-health.ts";
 import { mapWithConcurrency } from "../_shared/fetch.ts";
 import { logCron, logWarn, logError } from "../_shared/log.ts";
 import { normalizeAirportCodes, scrapeAdsbAirports } from "./airports.ts";
-import { runMuttasScrapeDeno } from "./muttas-parser.ts";
+import {
+  runMuttasScrapeDeno,
+  parseLinePage,
+  computeContentHash,
+  type ParsedLine,
+  type Direction,
+  type DayType,
+  type BusScheduleRow,
+} from "./muttas-parser.ts";
 
 const MUTTAS_DISTRICTS = [
   "mentese",
@@ -152,6 +160,182 @@ async function scrapeIntercityBuses(): Promise<any[]> {
   return settled.filter((r): r is any => r !== null);
 }
 
+type LegacyBusRoute = {
+  line: string;
+  from: string;
+  to: string;
+  weekday: string[];
+  saturday: string[];
+  sunday: string[];
+  outbound_weekday: string[];
+  outbound_saturday: string[];
+  outbound_sunday: string[];
+  return_weekday: string[];
+  return_saturday: string[];
+  return_sunday: string[];
+  carrier: string;
+  source: string;
+  type: string;
+  partial?: boolean;
+};
+
+const MUTTAS_BUS_LINES = [
+  { line: "48-7", from: "Menteşe", to: "Marmaris", url: "https://ulasim.muttas.com.tr/hat/48-7-mentese-marmaris-226" },
+  { line: "48-2", from: "Menteşe", to: "Bodrum", url: "https://ulasim.muttas.com.tr/hat/48-2-mentese-bodrum-226" },
+  { line: "48-3", from: "Menteşe", to: "Fethiye", url: "https://ulasim.muttas.com.tr/hat/48-3-mentese-fethiye-226" },
+  { line: "48-4", from: "Menteşe", to: "Dalaman", url: "https://ulasim.muttas.com.tr/hat/48-4-mentese-dalaman-226" },
+  { line: "48-5", from: "Menteşe", to: "Milas", url: "https://ulasim.muttas.com.tr/hat/48-5-mentese-milas-226" },
+  { line: "48-6", from: "Menteşe", to: "Datça", url: "https://ulasim.muttas.com.tr/hat/48-6-mentese-datca-226" },
+  { line: "48-8", from: "Menteşe", to: "Köyceğiz", url: "https://ulasim.muttas.com.tr/hat/48-8-mentese-koycegiz-226" },
+];
+
+function departuresFor(
+  parsed: ParsedLine,
+  direction: Direction,
+  dayType: DayType,
+): string[] {
+  const entry = parsed.directions.find(
+    (d) => d.direction === direction && d.dayType === dayType,
+  );
+  return entry ? entry.departures.map((d) => d.time) : [];
+}
+
+function hasDepartures(route: Pick<LegacyBusRoute, "weekday" | "outbound_weekday" | "return_weekday">): boolean {
+  return (
+    route.weekday.length > 0 ||
+    route.outbound_weekday.length > 0 ||
+    route.return_weekday.length > 0
+  );
+}
+
+function legacyRouteFromParsed(
+  parsed: ParsedLine,
+  fallback: { from: string; to: string },
+): LegacyBusRoute | null {
+  const outboundWeekday = departuresFor(parsed, 0, "weekday");
+  const outboundWeekend = departuresFor(parsed, 0, "weekend");
+  const returnWeekday = departuresFor(parsed, 1, "weekday");
+  const returnWeekend = departuresFor(parsed, 1, "weekend");
+  if (outboundWeekday.length === 0 && outboundWeekend.length === 0) return null;
+
+  const outbound = outboundWeekday.length > 0 ? outboundWeekday : outboundWeekend;
+  const weekendOutbound = outboundWeekend.length > 0 ? outboundWeekend : outbound;
+  const returnTimes = returnWeekday.length > 0 ? returnWeekday : returnWeekend;
+  const returnFallback = returnTimes.length > 0 ? returnTimes : outbound;
+
+  return {
+    line: parsed.lineCode,
+    from: fallback.from,
+    to: fallback.to,
+    weekday: outbound,
+    saturday: weekendOutbound,
+    sunday: weekendOutbound,
+    outbound_weekday: outboundWeekday,
+    outbound_saturday: outboundWeekend,
+    outbound_sunday: outboundWeekend,
+    return_weekday: returnTimes.length > 0 ? returnTimes : returnFallback,
+    return_saturday: returnWeekend.length > 0 ? returnWeekend : returnFallback,
+    return_sunday: returnWeekend.length > 0 ? returnWeekend : returnFallback,
+    carrier: parsed.operator,
+    source: parsed.sourceUrl,
+    type: "ilçe",
+    partial: returnTimes.length === 0,
+  };
+}
+
+function routeFromScheduleRows(rows: any[]): LegacyBusRoute | null {
+  if (rows.length === 0) return null;
+  const byKey = new Map(rows.map((r) => [`${r.direction}:${r.day_type}`, r]));
+  const outboundWeekday = byKey.get("0:weekday")?.departures ?? [];
+  const outboundWeekend = byKey.get("0:weekend")?.departures ?? [];
+  const returnWeekday = byKey.get("1:weekday")?.departures ?? [];
+  const returnWeekend = byKey.get("1:weekend")?.departures ?? [];
+  if (
+    outboundWeekday.length === 0 &&
+    outboundWeekend.length === 0 &&
+    returnWeekday.length === 0 &&
+    returnWeekend.length === 0
+  ) {
+    return null;
+  }
+  const first = rows[0];
+  const routeName: string = first.route_name ?? first.line_code ?? "";
+  const [from, to] = routeName.split(/\s+-\s+/);
+  return {
+    line: first.line_code,
+    from: from?.trim() || "Menteşe",
+    to: to?.trim() || first.line_code,
+    weekday: outboundWeekday,
+    saturday: outboundWeekend,
+    sunday: outboundWeekend,
+    outbound_weekday: outboundWeekday,
+    outbound_saturday: outboundWeekend,
+    outbound_sunday: outboundWeekend,
+    return_weekday: returnWeekday,
+    return_saturday: returnWeekend,
+    return_sunday: returnWeekend,
+    carrier: first.operator ?? "MUTTAŞ",
+    source: first.source_url ?? "",
+    type: "ilçe",
+    partial:
+      outboundWeekday.length === 0 &&
+      outboundWeekend.length === 0 &&
+      (returnWeekday.length === 0 && returnWeekend.length === 0),
+  };
+}
+
+async function readCanonicalBusRoutes(): Promise<LegacyBusRoute[]> {
+  const sb = getServiceClient();
+  if (!sb) return [];
+  const { data, error } = await sb
+    .from("bus_schedule")
+    .select("line_code,route_name,operator,direction,day_type,departures,source_url");
+  if (error || !Array.isArray(data)) return [];
+  const grouped = new Map<string, any[]>();
+  for (const row of data) {
+    if (!row?.line_code || !Array.isArray(row.departures) || row.departures.length === 0) continue;
+    const list = grouped.get(row.line_code) ?? [];
+    list.push(row);
+    grouped.set(row.line_code, list);
+  }
+  return Array.from(grouped.entries())
+    .map(([, rows]) => routeFromScheduleRows(rows))
+    .filter((r): r is LegacyBusRoute => r !== null && hasDepartures(r));
+}
+
+function isIntercityRoute(route: { line: string; type?: string }): boolean {
+  return route.type === "şehirlerarası" || route.line.startsWith("MUĞLA-");
+}
+
+function mergeBusRoutes(
+  canonical: LegacyBusRoute[],
+  fresh: LegacyBusRoute[],
+  intercity: any[],
+  cachedIntercity: any[],
+): LegacyBusRoute[] {
+  const freshByLine = new Map(fresh.map((r) => [r.line, r]));
+  const canonicalByLine = new Map(canonical.map((r) => [r.line, r]));
+  const merged = new Map<string, LegacyBusRoute>();
+
+  for (const route of canonical) merged.set(route.line, route);
+  for (const route of fresh) {
+    if (hasDepartures(route)) merged.set(route.line, route);
+  }
+
+  const intercityByLine = new Map<string, any>();
+  for (const route of intercity) {
+    if (route && hasDepartures(route) && isIntercityRoute(route)) intercityByLine.set(route.line, route);
+  }
+  for (const route of cachedIntercity) {
+    if (route && hasDepartures(route) && isIntercityRoute(route) && !intercityByLine.has(route.line)) {
+      intercityByLine.set(route.line, route);
+    }
+  }
+  for (const route of intercityByLine.values()) merged.set(route.line, route);
+
+  return Array.from(merged.values()).filter((route) => hasDepartures(route));
+}
+
 serve(async (req) => {
   const preflight = handleCorsPreflight(req, true);
   if (preflight) return preflight;
@@ -242,96 +426,120 @@ serve(async (req) => {
     if (type === "bus") {
       // Önce kalıcı cache'i oku; tazeyse obilet/MUTTAŞ'a istek atma.
       // (Cron her 30 dk'da cache'i tazeler; frontend de bu cache'ten hızlı okur.)
-      const cached = await readLiveCache<{ routes: unknown[] }>(BUS_CACHE_TYPE, BUS_CACHE_TTL);
-      if (cached?.fresh) {
-        // Heartbeat: taze cache servis ediliyor (cron 30 dk'ta yeniden tarar).
-        await recordSourceHealth(getServiceClient(), { name: BUS_CACHE_TYPE, ok: true });
-        logCron("transport-scrape", "ok", { type: "bus", cache_hit: true, written: 0, skipped: 1 });
-        return new Response(JSON.stringify({
-          routes: cached.data.routes,
-          source: "Kalıcı cache (MUTTAŞ + obilet.com)",
-          source_period: "30 dk tazeleme",
-          cached_at: cached.fetched_at,
-          scraped_at: cached.fetched_at,
-        }), { headers: { ...cors, "Content-Type": "application/json" } });
-      }
+      const cached = await readLiveCache<{ routes: LegacyBusRoute[]; scraped_at?: string }>(
+        BUS_CACHE_TYPE,
+        Number.MAX_SAFE_INTEGER,
+      ).catch(() => null);
+      const cachedRoutes = Array.isArray(cached?.data?.routes)
+        ? cached.data.routes.filter((r) => r && hasDepartures(r))
+        : [];
 
-      // MUTTAŞ resmi hat sayfalarından canlı otobüs saatleri çek
-      const MUTTAS_LINES = [
-        { line: "48-7", from: "Menteşe", to: "Marmaris", url: "https://ulasim.muttas.com.tr/hat/48-7-mentese-marmaris-226" },
-        { line: "48-2", from: "Menteşe", to: "Bodrum", url: "https://ulasim.muttas.com.tr/hat/48-2-mentese-bodrum-226" },
-        { line: "48-3", from: "Menteşe", to: "Fethiye", url: "https://ulasim.muttas.com.tr/hat/48-3-mentese-fethiye-226" },
-        { line: "48-4", from: "Menteşe", to: "Dalaman", url: "https://ulasim.muttas.com.tr/hat/48-4-mentese-dalaman-226" },
-        { line: "48-5", from: "Menteşe", to: "Milas", url: "https://ulasim.muttas.com.tr/hat/48-5-mentese-milas-226" },
-        { line: "48-6", from: "Menteşe", to: "Datça", url: "https://ulasim.muttas.com.tr/hat/48-6-mentese-datca-226" },
-        { line: "48-8", from: "Menteşe", to: "Köyceğiz", url: "https://ulasim.muttas.com.tr/hat/48-8-mentese-koycegiz-226" },
-      ];
-
-      const routes: {
-        line: string; from: string; to: string;
-        weekday: string[]; saturday: string[]; sunday: string[];
-        // Gidiş (from kalkış) ve Dönüş (to kalkış) ayrı listeler
-        outbound_weekday: string[]; outbound_saturday: string[]; outbound_sunday: string[];
-        return_weekday: string[]; return_saturday: string[]; return_sunday: string[];
-        carrier: string; source: string; type: string;
-        departures?: string[]; duration?: string; price?: string;
-      }[] = [];
-
-      for (const l of MUTTAS_LINES) {
+      // MUTTAŞ resmi hat sayfalarından canlı otobüs saatleri çek.
+      // Yapılandırılmış ayrıştırıcı (DOM + data-time) kullanılır; sayfa yapısı
+      // değişirse boş dizi üretmek yerine o hat atlanır ve mevcut satır korunur.
+      const freshRoutes: LegacyBusRoute[] = [];
+      const scrapedRows: BusScheduleRow[] = [];
+      const nowIso = new Date().toISOString();
+      for (const l of MUTTAS_BUS_LINES) {
         try {
-          const res = await fetch(l.url, { headers: { "User-Agent": "Mozilla/5.0" }, signal: AbortSignal.timeout(10000) });
+          const res = await fetch(l.url, {
+            headers: { "User-Agent": "Mozilla/5.0 (compatible; MuglaMonitor/1.0)" },
+            signal: AbortSignal.timeout(10000),
+          });
           if (!res.ok) continue;
           const html = await res.text();
-          const text = html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
-
-          // İki kalkış bloğunu ayır: "<From> Kalkış" ve "<To> Kalkış"
-          const fromKalkis = new RegExp(`${l.from}\\s+Kalkış`, "i");
-          const toKalkis = new RegExp(`${l.to}\\s+Kalkış`, "i");
-          const parts = text.split(/(?=Menteşe\s+Kalkış|Marmaris\s+Kalkış|Bodrum\s+Kalkış|Fethiye\s+Kalkış|Dalaman\s+Kalkış|Milas\s+Kalkış|Datça\s+Kalkış|Köyceğiz\s+Kalkış)/i);
-
-          const extractTimes = (block: string) =>
-            Array.from(new Set(block.match(/\b\d{2}:\d{2}\b/g) ?? [])).sort();
-
-          // İlk blok = from kalkış (gidiş), ikinci = to kalkış (dönüş)
-          const outbound = parts.find(p => fromKalkis.test(p)) ?? text;
-          const ret = parts.find(p => toKalkis.test(p)) ?? "";
-          const outboundTimes = extractTimes(outbound);
-          const returnTimes = extractTimes(ret);
-
-          // Dönüş bloğu bulunamadıysa outbound'u dönüş olarak kullan (çift yönlü simetrik hatlar)
-          const finalReturn = returnTimes.length > 0 ? returnTimes : outboundTimes;
-          routes.push({
-            line: l.line, from: l.from, to: l.to,
-            weekday: outboundTimes, saturday: outboundTimes, sunday: outboundTimes,
-            outbound_weekday: outboundTimes, outbound_saturday: outboundTimes, outbound_sunday: outboundTimes,
-            return_weekday: finalReturn, return_saturday: finalReturn, return_sunday: finalReturn,
-            carrier: "MUTTAŞ", source: l.url, type: "ilçe",
+          const parsed = parseLinePage(html, l.url);
+          const route = legacyRouteFromParsed(parsed, { from: l.from, to: l.to });
+          if (route) freshRoutes.push(route);
+          for (const d of parsed.directions) {
+            const departures = d.departures.map((x) => x.time);
+            if (departures.length === 0) continue;
+            scrapedRows.push({
+              line_code: parsed.lineCode,
+              route_name: parsed.routeName,
+              operator: parsed.operator,
+              direction: d.direction,
+              day_type: d.dayType,
+              departures,
+              stops: parsed.stops[d.direction] ?? [],
+              source_url: parsed.sourceUrl,
+              content_hash: await computeContentHash(parsed),
+              fetched_at: nowIso,
+            });
+          }
+        } catch (e) {
+          logWarn("transport-scrape", "muttas_line_parse_error", {
+            line: l.line,
+            message: e instanceof Error ? e.message : String(e),
           });
-        } catch { /* tek hat hatası diğerlerini etkilemez */ }
+        }
+      }
+      // Boş yönü public.bus_schedule'a yazma; aynı content_hash'i olan satırlar
+      // da yeniden yazılmaz (idempotent cron).
+      if (scrapedRows.length > 0) {
+        const { upsertBusSchedule } = await import("./muttas-parser.ts");
+        await upsertBusSchedule(scrapedRows);
       }
 
-      // obilet.com'dan canlı şehirlerarası seferleri ekle
-      const intercity = await scrapeIntercityBuses();
-      routes.push(...intercity);
-      if (routes.length === 0) {
-        throw new Error("bus scrape produced no routes");
+      // Kalıcı cache + kanonik public.bus_schedule + güncel obilet verisini birleştir.
+      const [canonical, intercity] = await Promise.all([
+        readCanonicalBusRoutes(),
+        scrapeIntercityBuses().catch(() => [] as any[]),
+      ]);
+      const merged = mergeBusRoutes(canonical, freshRoutes, intercity, cachedRoutes);
+
+      if (merged.length === 0) {
+        const cachedPayload = (cached?.data ?? {}) as { routes?: LegacyBusRoute[] };
+        const validCached = (Array.isArray(cachedPayload.routes) ? cachedPayload.routes : []).filter(
+          (r) => r && hasDepartures(r),
+        );
+        if (validCached.length > 0) {
+          // Boş/yanıltıcı veri yazma: son sağlam cache'i koru ve hatayı kaydet.
+          await writeCacheError(BUS_CACHE_TYPE, "bus scrape produced no valid routes; kept last known good cache");
+          await recordSourceHealth(getServiceClient(), {
+            name: BUS_CACHE_TYPE,
+            ok: false,
+            error: "bus scrape produced no valid routes",
+          });
+          logWarn("transport-scrape", "bus_no_valid_routes_preserved_cache", { count: validCached.length });
+          return new Response(JSON.stringify({
+            routes: validCached,
+            source: "Kalıcı cache (MUTTAŞ + obilet.com) — son başarılı",
+            source_period: "30 dk tazeleme",
+            cached_at: cached?.fetched_at ?? null,
+            scraped_at: new Date().toISOString(),
+            stale: true,
+            preserve_cache: true,
+            error: "bus scrape produced no valid routes",
+          }), { headers: { ...cors, "Content-Type": "application/json" } });
+        }
+        throw new Error("bus scrape produced no valid routes");
       }
 
       // Kalıcı cache'e yaz — cron bu veriyi arka planda güncel tutar,
       // frontend her açılışta obilet'e istek atmaz ve sunucu yeniden başlasa
       // bile en son canlı veri mock'a düşmeden gösterilir.
-      const cacheWrite = await writeLiveCache(BUS_CACHE_TYPE, { routes, scraped_at: new Date().toISOString() }, BUS_CACHE_TTL, "MUTTAŞ + obilet.com");
-      // Heartbeat (collector): bus scrape başarılı.
-      await recordSourceHealth(getServiceClient(), { name: BUS_CACHE_TYPE, ok: true });
+      const cacheWrite = await writeLiveCache(
+        BUS_CACHE_TYPE,
+        { routes: merged, scraped_at: nowIso },
+        BUS_CACHE_TTL,
+        "MUTTAŞ + obilet.com",
+        true, // zaman damgası her 30 dk'da güncellensin; sefer listesi valid ise
+      );
+      await recordSourceHealth(getServiceClient(), {
+        name: BUS_CACHE_TYPE,
+        ok: cacheWrite.reason !== "error",
+        error: cacheWrite.reason === "error" ? cacheWrite.error : undefined,
+      });
       logCron("transport-scrape", cacheWrite.reason === "error" ? "partial" : "ok", {
         type: "bus",
-        routes: routes.length,
+        routes: merged.length,
         written: cacheWrite.written ? 1 : 0,
         skipped: cacheWrite.skipped ? 1 : 0,
       });
 
       return new Response(JSON.stringify({
-        routes,
+        routes: merged,
         source: "MUTTAŞ resmi hat sayfaları + obilet.com (canlı)",
         source_period: "Güncel hat saatleri",
         scraped_at: new Date().toISOString(),
