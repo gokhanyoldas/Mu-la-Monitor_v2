@@ -119,7 +119,7 @@ describe("source-health-alert message", () => {
 
     expect(message).toContain("1 kaynak sorunlu");
     expect(message).toContain("bus");
-    expect(message).toContain("saattir başarılı veri yok");
+    expect(message).toContain("42 saattir başarılı veri yok");
   });
 
   it("sorts newly broken sources with a recent success first, never-succeeded last", () => {
