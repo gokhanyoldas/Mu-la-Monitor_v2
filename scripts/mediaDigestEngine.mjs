@@ -1360,7 +1360,7 @@ function renderNewsBlockHtml(newsItems, remaining) {
         <div style="font-size:11px;font-weight:600;letter-spacing:1px;text-transform:uppercase;color:#5f6368;border-bottom:1px solid #e5e7eb;padding-bottom:8px;margin-bottom:12px;">HABERLER</div>
         <table role="presentation" width="100%" cellspacing="0" cellpadding="0">
           ${cards}
-          ${remaining > 0 ? `<tr><td style="padding:8px 0;font-size:12px;line-height:1.5;color:#70757a;">... ve ${remaining} daha</td></tr>` : ""}
+          ${remaining > 0 ? `<tr><td style="padding:8px 0;font-size:12px;line-height:1.5;color:#70757a;">... ve ${remaining} daha haber</td></tr>` : ""}
         </table>
       </td>
     </tr>`;
@@ -1395,7 +1395,7 @@ function renderSocialBlockHtml(socialItems, remaining) {
         <div style="font-size:11px;font-weight:600;letter-spacing:1px;text-transform:uppercase;color:#5f6368;border-bottom:1px solid #e5e7eb;padding-bottom:8px;margin-bottom:12px;">Sosyal Medya</div>
         <table role="presentation" width="100%" cellspacing="0" cellpadding="0">
           ${rows}
-          ${remaining > 0 ? `<tr><td style="padding:6px 0;font-size:12px;line-height:1.5;color:#70757a;">... ve ${remaining} daha</td></tr>` : ""}
+          ${remaining > 0 ? `<tr><td style="padding:6px 0;font-size:12px;line-height:1.5;color:#70757a;">... ve ${remaining} daha sosyal gönderi</td></tr>` : ""}
         </table>
       </td>
     </tr>`;
