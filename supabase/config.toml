@@ -49,6 +49,9 @@ verify_jwt = false
 [functions.job-worker]
 verify_jwt = false
 
+[functions.source-health-alert]
+verify_jwt = false
+
 [functions.twitter-collect]
 verify_jwt = false
 
