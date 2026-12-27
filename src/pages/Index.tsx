@@ -382,6 +382,23 @@ const Index = () => {
   const tabUnemployment = readMonitorTabMetricNumber(monitorTabs, "ekonomi", ["unemploymentRate", "unemployment_rate", "issizlik"]);
   const tabDamAvg = readMonitorTabMetricNumber(monitorTabs, "cevre", ["avgDamOccupancy", "dam_occupancy", "baraj_doluluk"]);
 
+  const SECURITY_FRESH_MS = 24 * 60 * 60 * 1000;
+
+  function isTimestampFresh(ts: string | number | null | undefined): boolean {
+    if (ts === null || ts === undefined || ts === "") return false;
+    const ms = new Date(ts).getTime();
+    return Number.isFinite(ms) && Date.now() - ms <= SECURITY_FRESH_MS;
+  }
+
+  /** useLiveData bir REFERANS/önbellek/eskimiş payload döndürdüyse true. */
+  function isReferencePayload(payload: any): boolean {
+    if (!payload) return true;
+    if (payload.isReference === true) return true;
+    if (payload.is_real_time === false) return true;
+    if (payload.stale === true) return true;
+    return false;
+  }
+
   const resolvedWeatherTemp =
     weatherData?.temperature !== undefined && weatherData?.temperature !== null
       ? weatherData.temperature
@@ -391,7 +408,10 @@ const Index = () => {
       ? Number(aqData.aqi)
       : DEFAULT_AQI_SNAPSHOT.aqi;
 
-  const population     = demoData?.population != null ? formatNumber(demoData.population, lang) : "1.07M";
+  const weatherIsReference = isReferencePayload(weatherData);
+  const aqiIsReference = isReferencePayload(aqData);
+
+  const population     = demoData?.population != null ? formatNumber(demoData.population, lang) : formatCompact(1_070_000, lang);
   const annualTouristsRaw = tourismIntel.annualTourists ?? tabTourists ?? OFFICIAL_TOURISM_REFERENCE.annualTourists;
   const annualTourists = resolveAnnualTourists(annualTouristsRaw);
   const unemploymentVal = ecoIntel.unemploymentRate ?? tabUnemployment ?? OFFICIAL_ECONOMY_REFERENCE.unemploymentRate;
@@ -405,18 +425,26 @@ const Index = () => {
 
   // Tek tekil kaynak: store'daki deprem kayıtları (EarthquakeAlertBanner ve
   // useSecurityIntelligence ikisi de useMonitorStore.setEarthquakes ile aynı state'e yazar).
-  const topStoreMag = Number(storeQuakes.items[0]?.magnitude);
+  const topQuake = storeQuakes.items[0];
+  const topStoreMag = Number(topQuake?.magnitude);
 
-  const securityOverviewVal =
-    Number.isFinite(topStoreMag) && topStoreMag > 0
+  // Güncel doğrulanmış güvenlik verisi yoksa "Normal" değil nötr "veri yok" gösterilir.
+  const newestSecurityAt = topQuake?.occurredAt ?? secIntel.latestMeasuredAt ?? null;
+  const securityFresh =
+    Boolean(secIntel.hasVerifiedLiveData) && isTimestampFresh(newestSecurityAt);
+  const securityOverviewVal = securityFresh
+    ? Number.isFinite(topStoreMag) && topStoreMag > 0
       ? formatMagnitude(topStoreMag, lang)
-      : "Normal";
+      : secIntel.overviewValue !== "—"
+      ? secIntel.overviewValue
+      : "—"
+    : "veri yok";
+  const securityKpiColor = securityFresh ? "text-primary" : "text-muted-foreground";
 
   // KPI ile Güvenlik sekmesi tarafından gösterilen en son deprem, Bildirim Merkezi'ne
   // de yansıtılmalı: M4 ve üzeri bir deprem store'da varsa (ve zaten eklenmediyse)
   // citizen alert olarak yazılır; böylece "Aktif Uyarı: 1" ile "0 okunmamış" çelişmesi
   // ortadan kalkar (USGS doğrudan sorgusu boş dönse bile store'daki son kayıt sayılır).
-  const topQuake = storeQuakes.items[0];
   useEffect(() => {
     if (!topQuake || !Number.isFinite(topQuake.magnitude) || topQuake.magnitude < 4.0) return;
     const refId = `quake:${topQuake.id}`;
@@ -440,9 +468,18 @@ const Index = () => {
 
   const allMetricsMap: Record<
     string,
-    { label: string; value: string; color: string; category: string; targetTab: DashboardTab; sourceNote?: string }
+    {
+      label: string;
+      value: string;
+      color: string;
+      category: string;
+      targetTab: DashboardTab;
+      sourceNote?: string;
+      isReference?: boolean;
+      isNoData?: boolean;
+    }
   > = {
-    "Nüfus": { label: "Nüfus", value: population, color: "text-primary", category: "demographics", targetTab: "sosyal" },
+    "Nüfus": { label: "Nüfus", value: population, color: "text-primary", category: "demographics", targetTab: "sosyal", sourceNote: demoData?.population != null ? undefined : "REFERANS VERİ · TÜİK ADNKS 2024", isReference: demoData?.population == null },
     "Turist/Yıl": {
       label: "Turist/Yıl",
       value: annualTourists !== null ? formatCompact(annualTourists, lang) : "—",
@@ -452,6 +489,7 @@ const Index = () => {
       sourceNote: tourismIntel.annualTourists
         ? tourismIntel.movementSourceSummary
         : OFFICIAL_TOURISM_REFERENCE.annualTouristsSource,
+      isReference: tourismIntel.annualTourists == null && tabTourists == null,
     },
     "İşsizlik": {
       label: "İşsizlik",
@@ -462,6 +500,7 @@ const Index = () => {
       sourceNote: ecoIntel.unemploymentRate !== null
         ? ecoIntel.latestSourceSummary
         : OFFICIAL_ECONOMY_REFERENCE.unemploymentPeriod,
+      isReference: ecoIntel.unemploymentRate == null && tabUnemployment == null,
     },
     "Hava": {
       label: "Hava",
@@ -470,6 +509,7 @@ const Index = () => {
       category: "weather",
       targetTab: "cevre",
       sourceNote: weatherData?.source || DEFAULT_WEATHER_SNAPSHOT.source,
+      isReference: weatherIsReference,
     },
     "AQI": {
       label: "AQI",
@@ -478,6 +518,7 @@ const Index = () => {
       category: "air_quality",
       targetTab: "cevre",
       sourceNote: aqData?.source || DEFAULT_AQI_SNAPSHOT.source,
+      isReference: aqiIsReference,
     },
     "Otel Doluluk": {
       label: "Otel Doluluk",
@@ -488,6 +529,7 @@ const Index = () => {
       sourceNote: tourismIntel.hasVerifiedOccupancy
         ? tourismIntel.occupancySourceSummary
         : OFFICIAL_TOURISM_REFERENCE.hotelOccupancySource,
+      isReference: !tourismIntel.hasVerifiedOccupancy && tabOccupancy == null,
     },
     "Baraj": {
       label: "Baraj",
@@ -498,14 +540,16 @@ const Index = () => {
       sourceNote: damIntel.avgOccupancy !== null
         ? damIntel.latestSourceSummary
         : "REFERANS VERİ · DSİ / MUSKİ (8 Baraj)",
+      isReference: damIntel.avgOccupancy == null && tabDamAvg == null,
     },
     "Güvenlik": {
       label: "Güvenlik",
       value: securityOverviewVal,
-      color: "text-primary",
+      color: securityKpiColor,
       category: "security",
       targetTab: "guvenlik",
       sourceNote: secIntel.latestSourceSummary,
+      isNoData: !securityFresh,
     },
   };
 
@@ -636,8 +680,15 @@ const Index = () => {
       <EarthquakeAlertBanner />
 
       <main className="p-4 sm:p-5 max-w-[1680px] mx-auto">
-        {/* Sade Üst Özet Çubuğu — her kutu doğrudan ilgili uzmanlık sekmesine yönlendirir */}
-        <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-2.5 mb-5">
+        {/* Sade Üst Özet Çubuğu — her kutu doğrudan ilgili uzmanlık sekmesine yönlendirir.
+          Genel Bakış'ta tam 8 kolonlu şerit; diğer sekmelerde mobil/horizontal kompakt. */}
+        <div
+          className={
+            isGenel
+              ? "grid grid-cols-4 sm:grid-cols-4 lg:grid-cols-8 gap-2.5 mb-5"
+              : "flex gap-2 overflow-x-auto overscroll-x-contain snap-x snap-mandatory mb-5 pb-1 -mx-4 px-4"
+          }
+        >
           {metricOrder.map((key, index) => {
             const item = allMetricsMap[key];
             if (!item) return null;
@@ -651,7 +702,10 @@ const Index = () => {
                   e.dataTransfer.dropEffect = "move";
                 }}
                 onDrop={(e) => handleMetricDrop(e, index)}
-                className={isEditMode ? "cursor-grab active:cursor-grabbing transition-transform hover:-translate-y-0.5" : ""}
+                className={[
+                  isEditMode ? "cursor-grab active:cursor-grabbing transition-transform hover:-translate-y-0.5" : "",
+                  isGenel ? "" : "min-w-[104px] shrink-0 snap-start",
+                ].filter(Boolean).join(" ")}
               >
                 <SmartCard category={item.category as any}>
                   <button
@@ -671,12 +725,17 @@ const Index = () => {
                         : "cursor-pointer hover:border-primary/60 hover:bg-secondary/45 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
                     }`}
                   >
-                    <div className="text-[10px] font-mono text-muted-foreground tracking-wide">
+                    <div className="text-[9px] sm:text-[10px] font-mono text-muted-foreground tracking-wide">
                       {t(item.label)}
                     </div>
-                    <div className={`text-sm font-mono font-bold tabular-nums-stat mt-0.5 ${item.color}`}>
+                    <div className={`text-xs sm:text-sm font-mono font-bold tabular-nums-stat mt-0.5 ${item.color}`}>
                       {translate(item.value)}
                     </div>
+                    {item.isReference && (
+                      <div className="mt-0.5 text-[7px] font-mono uppercase tracking-wider text-amber-300/90">
+                        REFERANS
+                      </div>
+                    )}
                     {item.label === "Otel Doluluk" && tourismIntel.hasVerifiedOccupancy && (
                       <div className="text-[8px] font-mono text-muted-foreground/80 truncate mt-0.5">
                         {translate(tourismIntel.occupancySourceSummary)}

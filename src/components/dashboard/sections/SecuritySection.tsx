@@ -33,6 +33,14 @@ import { cn } from "@/lib/utils";
 
 // Deprem verisi 2 saat önce ise "GÜNCEL / CANLI VERİ" olarak gösterilmez.
 const STALE_AFTER_MS = 2 * 60 * 60 * 1000;
+// Acil durum paneli günlük besleme ile çalışır; 24 saatten eski kayıtlar
+// "veri yok" olarak nitelendirilir, risk düzeyi uydurulmaz.
+const EMERGENCY_FRESH_MS = 24 * 60 * 60 * 1000;
+function isOlderThan(ts: string | null | undefined, maxAgeMs: number): boolean {
+  if (!ts) return true;
+  const t = new Date(ts).getTime();
+  return Number.isNaN(t) || Date.now() - t > maxAgeMs;
+}
 function isTimestampStale(ts: string | null | undefined): boolean {
   // Timestamp yok/bulunamayacak/geçersiz ⇒ stale sayılır (Canlı iddiası yapılamaz).
   if (!ts) return true;
@@ -290,6 +298,7 @@ export const EmergencyPanel = () => {
     activeAlertCount,
     hasVerifiedLiveData,
     latestSourceSummary,
+    latestMeasuredAt,
   } = useSecurityIntelligence();
 
   const floodAlerts = (hub?.arbitratedEvents ?? [])
@@ -299,7 +308,16 @@ export const EmergencyPanel = () => {
   const latestFire = fireEvents[0] ?? null;
   const totalActiveAlerts = floodAlerts.length + activeAlertCount;
 
-  const panelBadge = latestFlood
+  // Veri yoksa risk düzeyleri DÜŞÜK/NORMAL olarak sunulmaz; nötr "veri yok" gösterilir.
+  const securityFresh =
+    hasVerifiedLiveData &&
+    !!latestMeasuredAt &&
+    !isOlderThan(latestMeasuredAt, EMERGENCY_FRESH_MS);
+  const showData = securityFresh || Boolean(latestFlood);
+
+  const panelBadge = !showData
+    ? "VERİ YOK"
+    : latestFlood
     ? "SEL UYARISI"
     : fireRiskLevel === "YÜKSEK"
     ? "YANGIN UYARISI"
@@ -307,75 +325,109 @@ export const EmergencyPanel = () => {
     ? "AKTİF OLAY"
     : "NORMAL";
   const panelVariant =
-    latestFlood?.riskLevel === "YÜKSEK" || fireRiskLevel === "YÜKSEK"
+    !showData
+      ? "info"
+      : latestFlood?.riskLevel === "YÜKSEK" || fireRiskLevel === "YÜKSEK"
       ? "alert"
       : latestFlood || totalActiveAlerts > 0
       ? "warning"
       : "active";
 
   return (
-    <DashboardPanel
-      title="Acil Durum & Kriz"
-      badge={panelBadge}
-      badgeVariant={panelVariant}
-    >
-      <DataOriginBadge origin={hasVerifiedLiveData ? "live" : "cached"} className="mb-2" />
-        <div className="flex items-center justify-end mb-2">
-          <DataFreshnessBadge
-            source="Muğla Monitör"
-            lastUpdated={latestFire?.publishedAt ?? null}
-            mode={hasVerifiedLiveData ? "Canlı" : "Önbellek"}
-          />
-        </div>
-      <StatusList
-        items={[
-          {
-            label: "Deprem Riski",
-            value: quakeRiskLevel,
-            status:
-              quakeRiskLevel === "YÜKSEK"
+    <div data-testid="emergency-panel">
+      <DashboardPanel
+        title="Acil Durum & Kriz"
+        badge={panelBadge}
+        badgeVariant={panelVariant}
+      >
+        <DataOriginBadge
+          origin={showData ? "live" : hasVerifiedLiveData ? "cached" : "pending"}
+          className="mb-2"
+        />
+        {hasVerifiedLiveData && (
+          <div className="flex items-center justify-end mb-2">
+            <DataFreshnessBadge
+              source="Muğla Monitör"
+              lastUpdated={latestMeasuredAt}
+              mode={securityFresh ? "Canlı" : "Önbellek"}
+            />
+          </div>
+        )}
+        {!showData && (
+          <p
+            className="mb-2 rounded border border-slate-500/30 bg-slate-500/10 px-2 py-1.5 text-[9px] font-mono text-slate-300"
+            data-testid="emergency-no-live-data"
+          >
+            {isEn
+              ? "No verified live security data — risk levels are not estimated."
+              : "Güncel doğrulanmış güvenlik verisi yok — risk düzeyleri tahmin edilmiyor."}
+          </p>
+        )}
+        <StatusList
+          items={[
+            {
+              label: "Deprem Riski",
+              value: securityFresh ? quakeRiskLevel : "veri yok",
+              status: !securityFresh
+                ? "info"
+                : quakeRiskLevel === "YÜKSEK"
                 ? "critical"
                 : quakeRiskLevel === "ORTA"
                 ? "warning"
                 : "ok",
-          },
-          {
-            label: "Sel Riski",
-            value: latestFlood ? latestFlood.riskLevel : "DÜŞÜK",
-            status: latestFlood
-              ? latestFlood.riskLevel === "YÜKSEK"
-                ? "critical"
-                : "warning"
-              : "ok",
-          },
-          {
-            label: "Yangın Riski",
-            value: fireRiskLevel,
-            status:
-              fireRiskLevel === "YÜKSEK"
+            },
+            {
+              label: "Sel Riski",
+              value: latestFlood
+                ? latestFlood.riskLevel
+                : securityFresh
+                ? "DÜŞÜK"
+                : "veri yok",
+              status: !securityFresh && !latestFlood
+                ? "info"
+                : latestFlood
+                ? latestFlood.riskLevel === "YÜKSEK"
+                  ? "critical"
+                  : "warning"
+                : "ok",
+            },
+            {
+              label: "Yangın Riski",
+              value: securityFresh ? fireRiskLevel : "veri yok",
+              status: !securityFresh
+                ? "info"
+                : fireRiskLevel === "YÜKSEK"
                 ? "critical"
                 : fireRiskLevel === "ORTA"
                 ? "warning"
                 : "ok",
-          },
-          {
-            label: "Trafik Kazası",
-            value:
-              trafficAccidentEvents.length > 0
-                ? `${trafficAccidentEvents.length} ${isEn ? "reports" : "kayıt"}`
-                : "—",
-            status: trafficAccidentEvents.length > 0 ? "warning" : "info",
-          },
-          {
-            label: "Aktif Uyarı",
-            value:
-              totalActiveAlerts > 0
-                ? `${totalActiveAlerts} ${isEn ? "Alerts" : "Bildirim"}`
-                : "YOK",
-            status: totalActiveAlerts > 0 ? "warning" : "ok",
-          },
-        ]}
-      />
+            },
+            {
+              label: "Trafik Kazası",
+              value:
+                securityFresh && trafficAccidentEvents.length > 0
+                  ? `${trafficAccidentEvents.length} ${isEn ? "reports" : "kayıt"}`
+                  : securityFresh
+                  ? "—"
+                  : "veri yok",
+              status: !securityFresh
+                ? "info"
+                : trafficAccidentEvents.length > 0
+                ? "warning"
+                : "info",
+            },
+            {
+              label: "Aktif Uyarı",
+              value:
+                securityFresh
+                  ? totalActiveAlerts > 0
+                    ? `${totalActiveAlerts} ${isEn ? "Alerts" : "Bildirim"}`
+                    : "YOK"
+                  : "veri yok",
+              status: !securityFresh ? "info" : totalActiveAlerts > 0 ? "warning" : "ok",
+            },
+          ]}
+        />
       {latestFlood && (
         <div className="mt-2 rounded border border-destructive/40 bg-destructive/10 px-2 py-1.5 text-[9px] font-mono text-rose-200">
           🌊 <b>{latestFlood.districtName}:</b> {translate(latestFlood.detail)}
@@ -404,6 +456,7 @@ export const EmergencyPanel = () => {
         {translate(latestSourceSummary)}
       </p>
     </DashboardPanel>
+    </div>
   );
 };
 

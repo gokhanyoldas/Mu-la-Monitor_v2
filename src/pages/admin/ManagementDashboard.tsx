@@ -6,6 +6,7 @@ import { DashboardPanel } from "@/components/dashboard/DashboardPanel";
 import { useAuth } from "@/hooks/useAuth";
 import { useTranslation } from "@/hooks/useTranslation";
 import { SmartCard } from "@/components/intelligence/SmartCard";
+import { formatCompact, formatNumber } from "@/lib/format";
 import { Button } from "@/components/ui/button";
 import { AISummaryCard } from "@/components/AISummaryCard";
 import { RealtimeAlertBanner } from "@/components/RealtimeAlertBanner";
@@ -181,7 +182,9 @@ export default function ManagementDashboard() {
                 <div className="p-3">
                   <div className="text-[9px] font-mono text-muted-foreground">{t("NÜFUS")}</div>
                   <div className="text-2xl font-mono font-bold tabular-nums-stat text-foreground mt-1">
-                    {demoData?.population ?? "1.07M"}
+                    {demoData?.population != null
+                      ? formatNumber(demoData.population, lang)
+                      : formatCompact(1_070_000, lang)}
                   </div>
                   <div className="text-[8px] font-mono text-muted-foreground/60 mt-1">{t("TÜİK 2024 ADNKS")}</div>
                 </div>

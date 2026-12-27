@@ -244,12 +244,17 @@ function wholeWordMatch(text: string, word: string): boolean {
     return deduped;
   }, [district, districtOverrides, ingestedDistrictPosts, groundedPosts, dbPosts, lexicon]);
 
+  // Örnek (curated) baseline gönderiler duygu sayımına ve canlı sayaçlara dahil edilmez.
+  const baselinePosts = posts.filter((p) => p.sourceKind === "baseline");
+  const livePosts = posts.filter((p) => p.sourceKind !== "baseline");
+  const hasLivePosts = livePosts.length > 0;
+
   const stats = useMemo(() => {
-    const positive = posts.filter((p) => p.sentiment === "positive").length;
-    const negative = posts.filter((p) => p.sentiment === "negative").length;
-    const neutral = posts.filter((p) => p.sentiment === "neutral").length;
-    return { positive, negative, neutral, total: posts.length };
-  }, [posts]);
+    const positive = livePosts.filter((p) => p.sentiment === "positive").length;
+    const negative = livePosts.filter((p) => p.sentiment === "negative").length;
+    const neutral = livePosts.filter((p) => p.sentiment === "neutral").length;
+    return { positive, negative, neutral, total: livePosts.length };
+  }, [livePosts]);
 
   if (!district) {
     return (
@@ -338,33 +343,53 @@ function wholeWordMatch(text: string, word: string): boolean {
               <StatCard label="Koordinat" value={`${district.lat.toFixed(2)}, ${district.lng.toFixed(2)}`} />
             </div>
             <StatusList items={[
-              { label: "Toplam Gönderi", value: String(stats.total), status: stats.total > 2 ? "ok" : "warning" },
-              { label: "Pozitif Oran", value: lang === "tr" ? `%${sentimentRatio}` : `${sentimentRatio}%`, status: sentimentRatio >= 40 ? "ok" : "warning" },
+              { label: "Toplam Gönderi", value: hasLivePosts ? String(stats.total) : "veri yok", status: !hasLivePosts ? "info" : stats.total > 2 ? "ok" : "warning" },
+              { label: "Pozitif Oran", value: hasLivePosts ? (lang === "tr" ? `%${sentimentRatio}` : `${sentimentRatio}%`) : "veri yok", status: !hasLivePosts ? "info" : sentimentRatio >= 40 ? "ok" : "warning" },
+              ...(baselinePosts.length > 0
+                ? [{ label: "Örnek İçerik", value: String(baselinePosts.length), status: "info" as const }]
+                : []),
               ...(district.tags.map(tTag => ({ label: "Etiket", value: t(tTag, tTag), status: "info" as const }))).slice(0, 3),
             ]} />
           </DashboardPanel>
 
-          <DashboardPanel title="Sosyal Duygu Özeti" icon={<TrendingUp size={14} />} badge="CANLI" badgeVariant="live">
+          <DashboardPanel
+            title="Sosyal Duygu Özeti"
+            icon={<TrendingUp size={14} />}
+            badge={hasLivePosts ? "CANLI" : baselinePosts.length > 0 ? "ÖRNEK İÇERİK" : "VERİ YOK"}
+            badgeVariant={hasLivePosts ? "live" : "info"}
+          >
+            {!hasLivePosts && (
+              <p
+                className="mb-2 rounded border border-amber-500/30 bg-amber-950/15 px-2 py-1.5 text-[9px] font-mono text-amber-200/90"
+                data-testid="district-no-live-sentiment"
+              >
+                {baselinePosts.length > 0
+                  ? "Güncel sosyal veri yok — yalnızca örnek içerik listeleniyor ve duygu sayımına dahil edilmemiştir."
+                  : "Güncel sosyal veri yok — duygu sayımı henüz üretilemiyor."}
+              </p>
+            )}
             <div className="grid grid-cols-3 gap-2 mb-2">
               <div className="text-center">
-                <div className="text-base font-mono font-bold text-green-500">{stats.positive}</div>
+                <div className="text-base font-mono font-bold text-green-500" data-testid="district-sentiment-positive">{stats.positive}</div>
                 <div className="text-[8px] font-mono text-muted-foreground">{t("Pozitif", "Pozitif")}</div>
               </div>
               <div className="text-center">
-                <div className="text-base font-mono font-bold text-gray-400">{stats.neutral}</div>
+                <div className="text-base font-mono font-bold text-gray-400" data-testid="district-sentiment-neutral">{stats.neutral}</div>
                 <div className="text-[8px] font-mono text-muted-foreground">{t("Nötr", "Nötr")}</div>
               </div>
               <div className="text-center">
-                <div className="text-base font-mono font-bold text-red-500">{stats.negative}</div>
+                <div className="text-base font-mono font-bold text-red-500" data-testid="district-sentiment-negative">{stats.negative}</div>
                 <div className="text-[8px] font-mono text-muted-foreground">{t("Negatif", "Negatif")}</div>
               </div>
             </div>
-            {/* Sentiment bar */}
-            <div className="w-full h-2 rounded-full bg-muted/30 overflow-hidden flex mt-1">
-              <div className="bg-green-500 h-full" style={{ width: `${stats.total > 0 ? (stats.positive / stats.total) * 100 : 0}%` }} />
-              <div className="bg-gray-400 h-full" style={{ width: `${stats.total > 0 ? (stats.neutral / stats.total) * 100 : 0}%` }} />
-              <div className="bg-red-500 h-full" style={{ width: `${stats.total > 0 ? (stats.negative / stats.total) * 100 : 0}%` }} />
-            </div>
+            {/* Sentiment bar — yalnızca doğrulanmış canlı gönderiler hesaplanır */}
+            {hasLivePosts && (
+              <div className="w-full h-2 rounded-full bg-muted/30 overflow-hidden flex mt-1">
+                <div className="bg-green-500 h-full" style={{ width: `${stats.total > 0 ? (stats.positive / stats.total) * 100 : 0}%` }} />
+                <div className="bg-gray-400 h-full" style={{ width: `${stats.total > 0 ? (stats.neutral / stats.total) * 100 : 0}%` }} />
+                <div className="bg-red-500 h-full" style={{ width: `${stats.total > 0 ? (stats.negative / stats.total) * 100 : 0}%` }} />
+              </div>
+            )}
           </DashboardPanel>
 
           {/* Protokol — Kaymakam & Belediye Başkanı (valilik listesi + Aktif Saha Gündemi bağlantısı) */}
@@ -428,9 +453,17 @@ function wholeWordMatch(text: string, word: string): boolean {
             title={`${district.name} Sosyal Medya Akışı`}
             subtitle="Yerel Basın ve Sosyal Medya Akışı"
             icon={<Newspaper size={14} />}
-            badge={isLoading ? "YÜKLENİYOR" : `${posts.length} POST`}
-            badgeVariant="live"
+            badge={isLoading ? "YÜKLENİYOR" : hasLivePosts ? `${livePosts.length} POST` : "ÖRNEK İÇERİK"}
+            badgeVariant={isLoading ? "warning" : hasLivePosts ? "live" : "info"}
           >
+            {baselinePosts.length > 0 && (
+              <div
+                className="mb-2 rounded border border-amber-500/30 bg-amber-950/15 px-2 py-1.5 text-[9px] font-mono text-amber-200/90"
+                data-testid="district-baseline-note"
+              >
+                {baselinePosts.length} örnek içerik duygu sayımına dahil edilmemiştir.
+              </div>
+            )}
             {/* Canlı Tarama Araç Çubuğu */}
             <div className="flex flex-wrap items-center justify-between gap-2 mb-2.5 pb-2 border-b border-border/40">
               <div className="text-[10px] font-mono text-muted-foreground flex items-center gap-1.5">
@@ -461,9 +494,13 @@ function wholeWordMatch(text: string, word: string): boolean {
                 role="region"
                 aria-label={t("Sosyal gönderiler listesi")}
               >
-                {posts.map(p => (
+                {posts.map(p => {
+                  const isBaseline = p.sourceKind === "baseline";
+                  return (
                   <div key={p.id} className={`px-3 py-2 rounded border transition-colors ${
-                    p.sourceKind === "field-ingested"
+                    isBaseline
+                      ? "bg-amber-950/15 border-amber-500/30 border-dashed"
+                      : p.sourceKind === "field-ingested"
                       ? "bg-rose-950/20 border-rose-500/40"
                       : p.sourceKind === "search-grounding"
                       ? "bg-emerald-950/20 border-emerald-500/40"
@@ -473,6 +510,11 @@ function wholeWordMatch(text: string, word: string): boolean {
                       <span className="text-[8px] font-mono px-1.5 py-0.5 rounded bg-primary/10 text-primary uppercase">
                         {p.platform}
                       </span>
+                      {isBaseline && (
+                        <span className="text-[8px] font-mono px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-500/40">
+                          ÖRNEK
+                        </span>
+                      )}
                       {p.author && (
                         <span className="text-[9px] font-mono text-muted-foreground">
                           {p.author}
@@ -516,7 +558,8 @@ function wholeWordMatch(text: string, word: string): boolean {
                       Resmî duyuru değildir
                     </p>
                   </div>
-                ))}
+                  );
+                })}
 
                 {groundingSources.length > 0 && (
                   <div className="p-2 rounded border border-emerald-500/30 bg-emerald-950/15 mt-2">
