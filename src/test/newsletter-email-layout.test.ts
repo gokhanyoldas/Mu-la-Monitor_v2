@@ -308,6 +308,96 @@ describe("Newsletter e-posta düzeni: 15 haber sınırı ve çıkış bağlantı
   });
 });
 
+describe("Newsletter e-posta düzeni: yalnızca content/author/url ile gelen satırlar", () => {
+  const contentOnly = (content: string, author: string, url: string) => ({ content, author, url });
+
+  const textBlock = (text: string, title: string) =>
+    text.split("\n\n").find((block) => block.startsWith(`• ${title}`)) || "";
+
+  it("tekrarlayan content içinden başlığı ayırır, özeti ve yayıncı tekrarını gizler", () => {
+    const content =
+      "Bodrum'da araçlar kafa kafaya çarpıştı: 2 yaralı! - Bodrum Sıcak Haber Bodrum Sıcak Haber Bodrum'da araçlar kafa kafaya çarpıştı: 2 yaralı! - Haber Bodrum";
+    const item = contentOnly(
+      content,
+      "Yerel Basın",
+      "https://www.bodrumsicakhaber.com/arabalar-kafa-kafaya"
+    );
+
+    const digest = buildMediaDigest({ items: [item], now: NOW });
+    expect(digest.items).toHaveLength(1);
+    expect(digest.items[0].title).toBe("Bodrum'da araçlar kafa kafaya çarpıştı: 2 yaralı!");
+    expect(digest.items[0].summary).toBe("");
+
+    const email = buildMediaMonitoringEmail({
+      items: [item],
+      now: NOW,
+      siteUrl: SITE,
+      unsubscribeUrl: UNSUBSCRIBE,
+    });
+
+    const expected = "Bodrum'da araçlar kafa kafaya çarpıştı: 2 yaralı!";
+    expect(email.text).toContain(`• ${expected}`);
+    expect(email.text).not.toContain("Bodrum Sıcak Haber");
+    expect(email.text).not.toContain("- Haber Bodrum");
+    expect(textBlock(email.text, expected).split("\n")).toHaveLength(2);
+
+    expect(email.html).toContain(`>${expected}</a>`);
+    expect(email.html).not.toContain("Bodrum Sıcak Haber");
+    expect(stripHtml(email.html)).not.toContain("Bodrum Sıcak Haber");
+    expect(stripHtml(email.html)).not.toContain("- Haber Bodrum");
+  });
+
+  it("tekrar yoksa tireli meşru başlığı kesmez", () => {
+    for (const content of [
+      "Muğla - Datça yolu kapanıyor",
+      "Muğla-Datça yolu kapanıyor",
+    ]) {
+      const digest = buildMediaDigest({
+        items: [contentOnly(content, "Yerel Basın", "https://example.com/yol")],
+        now: NOW,
+      });
+      expect(digest.items).toHaveLength(1);
+      expect(digest.items[0].title).toBe(content);
+      expect(digest.items[0].summary).toBe("");
+    }
+  });
+
+  it("başlığın içindeki tireyi koruyarak yayıncı tekrarını ayırır", () => {
+    const content =
+      "Muğla - Datça yolu kapanıyor - Anadolu Ajansı Anadolu Ajansı Muğla - Datça yolu kapanıyor - Haber";
+    const digest = buildMediaDigest({
+      items: [contentOnly(content, "Yerel Basın", "https://example.com/yol")],
+      now: NOW,
+    });
+
+    expect(digest.items[0].title).toBe("Muğla - Datça yolu kapanıyor");
+    expect(digest.items[0].summary).toBe("");
+  });
+
+  it("yalnızca yayıncı eki içeren content'i temizler", () => {
+    const content = "Bodrum'da trafo arızası - Anadolu Ajansı";
+    const digest = buildMediaDigest({
+      items: [contentOnly(content, "Yerel Basın", "https://example.com/trafo")],
+      now: NOW,
+    });
+
+    expect(digest.items[0].title).toBe("Bodrum'da trafo arızası");
+    expect(digest.items[0].summary).toBe("");
+  });
+
+  it("tekrarlanan başlıktan sonra gerçek bir özet varsa korur", () => {
+    const content =
+      "Bodrum'da trafo arızası - Anadolu Ajansı Anadolu Ajansı Bodrum'da trafo arızası Bu bir özet metni.";
+    const digest = buildMediaDigest({
+      items: [contentOnly(content, "Yerel Basın", "https://example.com/trafo")],
+      now: NOW,
+    });
+
+    expect(digest.items[0].title).toBe("Bodrum'da trafo arızası");
+    expect(digest.items[0].summary).toBe("Bu bir özet metni.");
+  });
+});
+
 describe("Newsletter e-posta düzeni: mailer aynı renderer'ı kullanıyor", () => {
   it("buildNewsletterEmailContent medya modunda aynı temizliği ve bölümleri üretir", () => {
     const email = buildNewsletterEmailContent({

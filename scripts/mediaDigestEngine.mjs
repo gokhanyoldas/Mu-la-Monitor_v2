@@ -230,6 +230,151 @@ function toSourceRecord(item) {
  * Farklı kaynak şekillerini (social_posts, monitor_data, alert_events, RSS,
  * protocol_changes) ortak medya öğe şekline dönüştürür.
  */
+const CONTENT_GENERIC_WORDS = new Set([
+  "haber",
+  "haberler",
+  "güncel",
+  "gazete",
+  "ajans",
+  "ajansi",
+  "ajansı",
+  "basın",
+  "basin",
+  "medya",
+  "tv",
+  "radyo",
+  "news",
+  "press",
+  "breaking",
+]);
+
+function contentWords(value) {
+  return String(value ?? "")
+    .replace(/[^\p{L}\p{N}\s]/gu, " ")
+    .split(/\s+/)
+    .filter(Boolean);
+}
+
+function contentToken(value) {
+  return String(value ?? "")
+    .toLocaleLowerCase("tr-TR")
+    .replace(/[^\p{L}\p{N}]/gu, "");
+}
+
+function contentDomain(url) {
+  if (!url) return "";
+  try {
+    return new URL(url).hostname.replace(/^www\./i, "").toLowerCase();
+  } catch {
+    return "";
+  }
+}
+
+function isContentPublisherToken(token) {
+  const value = contentToken(token);
+  if (!value) return false;
+  return (
+    CONTENT_GENERIC_WORDS.has(value) ||
+    value.startsWith("haber") ||
+    value.startsWith("ajans") ||
+    value.startsWith("gazete") ||
+    value.startsWith("bas") && (value.endsWith("sin") || value.endsWith("bin")) ||
+    value.startsWith("medya") ||
+    value === "tv" ||
+    value.startsWith("radyo") ||
+    value === "news" ||
+    value === "press" ||
+    value === "breaking"
+  );
+}
+
+function isContentTitleCandidate(head, source) {
+  const value = String(head ?? "").trim();
+  if (value.length < 10) return false;
+  if (contentWords(value).length < 2) return false;
+  if (/https?:\/\//i.test(value)) return false;
+  const normalizedSource = normalizeMediaText(source);
+  return !normalizedSource || normalizeMediaText(value) !== normalizedSource;
+}
+
+function isContentPublisherLead(lead, vocab) {
+  const value = String(lead ?? "").trim();
+  if (!value) return true;
+  if (value.length > 240) return false;
+  if (/[.!?]/.test(value)) return false;
+  const tokens = contentWords(value);
+  if (tokens.length > 10) return false;
+  if (tokens.some((token) => isContentPublisherToken(token))) {
+    return tokens.length <= 8;
+  }
+  return tokens.every((token) => vocab.has(contentToken(token)));
+}
+
+function isContentPublisherRun(text, vocab) {
+  const value = String(text ?? "").replace(/^[\s\-–—|•·]+|[\s\-–—|•·]+$/g, "").trim();
+  if (!value) return false;
+  const tokens = contentWords(value);
+  if (tokens.length < 1 || tokens.length > 8) return false;
+  const hits = tokens.filter(
+    (token) => isContentPublisherToken(token) || vocab.has(contentToken(token))
+  );
+  if (hits.length === 0) return false;
+  if (tokens.length === 1) return hits.length === 1;
+  if (tokens.length === 2) return hits.length >= 1;
+  return hits.length === tokens.length;
+}
+
+/**
+ * social_posts yalnızca content/author/url taşır; news-scrape content'i
+ * "<başlık> <açıklama>" biçiminde yazar ve Google News açıklaması başlığı
+ * tekrarlayabilir. Tekrar eden başlık/yayıncı metnini ayırarak başlık ile
+ * özeti üretir; tekrar kanıtı yoksa tireli meşru başlıkları kesmez.
+ */
+export function splitContentTitle(content, { source = "", url = "" } = {}) {
+  const text = sanitizeDigestText(content, { max: 2000 });
+  if (!text) return { title: "", summary: "" };
+
+  const domain = contentDomain(url);
+  const baseVocab = new Set([
+    ...contentWords(source).map(contentToken),
+    ...contentWords(domain).map(contentToken),
+  ]);
+  const separators = [...text.matchAll(/\s+[-–—]\s+/g)];
+
+  for (const match of separators) {
+    const head = text.slice(0, match.index).trim();
+    const tail = text.slice(match.index + match[0].length).trim();
+    if (!isContentTitleCandidate(head, source)) continue;
+
+    const first = tail.indexOf(head);
+    if (first < 0) continue;
+    const lead = tail.slice(0, first).trim();
+    if (!isContentPublisherLead(lead, baseVocab)) continue;
+
+    const vocab = new Set([...baseVocab, ...contentWords(lead).map(contentToken)]);
+    let rest = tail.slice(first + head.length);
+    rest = rest.replace(new RegExp(escapeRegExp(head), "g"), " ");
+    rest = rest.replace(/^[\s\-–—|•·]+/, "").trim();
+    const cleanedRest = sanitizeDigestText(rest, { max: 900 });
+    if (isContentPublisherRun(cleanedRest, vocab)) {
+      return { title: head, summary: "" };
+    }
+    return { title: head, summary: cleanedRest };
+  }
+
+  // Tekrar yoksa yalnızca "Başlık - Yayıncı" gibi temiz yayıncı ekiini kes;
+  // açıklama içeren veya tireli meşru başlıkları kesme.
+  for (const match of separators) {
+    const head = text.slice(0, match.index).trim();
+    const tail = text.slice(match.index + match[0].length).trim();
+    if (!isContentTitleCandidate(head, source)) continue;
+    if (!isContentPublisherRun(tail, baseVocab)) continue;
+    return { title: head, summary: "" };
+  }
+
+  return { title: text, summary: "" };
+}
+
 export function normalizeMediaItems(rawItems = [], options = {}) {
   const now = options.now instanceof Date ? options.now : new Date();
   const items = Array.isArray(rawItems) ? rawItems : [];
@@ -267,19 +412,51 @@ export function normalizeMediaItems(rawItems = [], options = {}) {
       );
       const platform = cleanMediaText(raw.platform) || "unknown";
       const url = sanitizeHttpUrl(raw.url || raw.source_url || raw.link || raw.raw_metadata?.source_url);
-      const rawTitle = sanitizeDigestText(
-        pickString(raw.title, raw.headline, raw.summary_title, raw.content, raw.description, raw.body),
-        { max: 260, stripTitle: true }
-      );
-      if (!rawTitle) continue;
+      const firstText = (...values) =>
+        values.find((value) => typeof value === "string" && value.trim()) || "";
+      let title = firstText(raw.title, raw.headline, raw.summary_title);
+      let summary = firstText(raw.summary, raw.description, raw.body, raw.contentSnippet, raw.text);
+      if (!title) {
+        // social_posts yalnızca content/author/url taşır; news-scrape content'i
+        // "<başlık> <açıklama>" olarak saklar. Başlık yoksa tekrar eden metni
+        // ayır; ayırt edilemezse içeriği başlık kabul et (tireli başlıkları kesme).
+        if (raw.content) {
+          const split = splitContentTitle(raw.content, { source, url });
+          title = split.title;
+          summary = split.summary || summary;
+        } else if (summary) {
+          title = summary;
+          summary = "";
+        }
+      } else if (
+        !summary &&
+        raw.content &&
+        ![
+          raw.summary,
+          raw.description,
+          raw.body,
+          raw.contentSnippet,
+          raw.text,
+        ].some((value) => typeof value === "string" && value.trim()) &&
+        raw.content !== title
+      ) {
+        // Kaynak satırında özet alanı yoksa content'i özet olarak kullan; ancak
+        // normalize edilmiş bir öğe (content === title) ikinci turda özet üretsin.
+        summary = sanitizeDigestText(raw.content, { max: 900 });
+      }
+      if (!title && !summary) continue;
       // Google News / kurum başlıkları genelde "Başlık - Yayıncı" biçimindedir.
       // Yayıncı ekiyi kaynağın kendisinden/URL'inden tespit edip başlıktan kaldırır;
       // uydurma özet/fetch yok, yalnızca mevcut metin temizlenir.
-      const title = truncate(stripPublisherFromTitle(rawTitle, source, url), 260);
-      const summary = sanitizeDigestText(
-        pickString(raw.summary, raw.description, raw.body, raw.contentSnippet, raw.content, raw.text),
-        { max: 900 }
+      title = truncate(
+        stripPublisherFromTitle(
+          sanitizeDigestText(title, { max: 260, stripTitle: true }),
+          source,
+          url
+        ),
+        260
       );
+      summary = sanitizeDigestText(summary, { max: 900 });
       const content = title && summary && title !== summary ? `${title} — ${summary}` : title || summary;
       const district = cleanMediaText(pickString(raw.district, raw.region, raw.district_name, raw.ilce));
       const districts = new Set(extractDistricts(`${title} ${summary} ${district}`));
