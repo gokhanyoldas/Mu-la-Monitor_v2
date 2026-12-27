@@ -186,16 +186,22 @@ describe("refresh-traffic-live migration", () => {
     "utf8"
   );
 
-  it("schedules only refresh-traffic-live every 30 minutes between 04:00 and 19:00 GMT", () => {
-    expect(sql).toContain("cron.schedule('refresh-traffic-live', '*/30 4-19 * * *'");
-    expect(sql.match(/cron\.schedule\(/g)).toHaveLength(1);
-    expect(sql).toMatch(
-      /cron\.unschedule\(jobid\) from cron\.job where jobname = 'refresh-traffic-live'/
-    );
+  it("only alters the schedule of refresh-traffic-live", () => {
+    expect(sql).toContain("cron.alter_job");
+    expect(sql).toContain("job_id := jobid");
+    expect(sql).toContain("schedule := '*/30 4-19 * * *'");
+    expect(sql).toContain("from cron.job where jobname = 'refresh-traffic-live'");
+    expect(sql).toContain("pg_extension");
+  });
+
+  it("never recreates the job or its command", () => {
+    expect(sql).not.toContain("cron.schedule");
+    expect(sql).not.toContain("cron.unschedule");
+    expect(sql).not.toContain("app.anon_key");
+    expect(sql).not.toContain("app.supabase_url");
   });
 
   it("does not touch any other cron job", () => {
     expect(sql).not.toMatch(/jobname = '(?!refresh-traffic-live)[^']+'/);
-    expect(sql).not.toMatch(/cron\.schedule\('(?!refresh-traffic-live)[^']+'/);
   });
 });
