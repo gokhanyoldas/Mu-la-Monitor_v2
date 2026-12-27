@@ -7,6 +7,7 @@
 // bölerek her çağrının duvar-saati süresini kısaltır ve zaman aşımını önler.
 // Parametre verilmezse tüm kaynaklar (geriye dönük uyumlu) işlenir.
 
+import { enrichHtmlItems, parseHtmlListItems } from "./html.ts";
 import { handleCorsPreflight } from "../_shared/cors.ts";
 import { authorizeRequest } from "../_shared/auth.ts";
 import { getServiceClient } from "../_shared/cache.ts";
@@ -27,6 +28,12 @@ const nextUA = () => USER_AGENTS[uaIdx++ % USER_AGENTS.length];
 
 // Eşzamanlı kaynak çekimi üst sınırı (zaman aşımı bütçesini korur)
 const FETCH_CONCURRENCY = 4;
+
+// HTML kaynaklarında detay sayfasından tarih için üst sınırlar: istekleri
+// düşük tutmak için kaynak başına en fazla 6 detay ve toplamda 14 günden
+// eskileri atlanır.
+const MAX_DETAIL_FETCHES_PER_SOURCE = 6;
+const MAX_ITEM_AGE_DAYS = 14;
 
 interface FeedSource { name: string; url: string; type: "rss" | "html"; platform: "news" | "emergency"; }
 
@@ -107,14 +114,14 @@ function sourcesForBatch(batch: BatchId | null): FeedSource[] {
   return SOURCES.filter((_, i) => BATCH_IDS[i % BATCH_IDS.length] === batch);
 }
 
-function parseRssItems(xml: string, limit = 20): { title: string; link: string; pubDate: string; description: string }[] {
+function parseRssItems(xml: string, limit = 20): { title: string; link: string; pubDate: string | null; description: string }[] {
   // Atom feed'leri (USGS vb.) <entry> kullanır — ikisini de destekle
   const atom = xml.match(/<entry>([\s\S]*?)<\/entry>/g);
   if (atom) {
     return atom.slice(0, limit).map(e => ({
       title: stripCdata(e.match(/<title[^>]*>([\s\S]*?)<\/title>/)?.[1] ?? ""),
       link: e.match(/<link[^>]*href="([^"]+)"/)?.[1] ?? "",
-      pubDate: e.match(/<updated>([\s\S]*?)<\/updated>/)?.[1] ?? e.match(/<published>([\s\S]*?)<\/published>/)?.[1] ?? new Date().toISOString(),
+      pubDate: e.match(/<updated>([\s\S]*?)<\/updated>/)?.[1] ?? e.match(/<published>([\s\S]*?)<\/published>/)?.[1] ?? null,
       description: stripCdata(e.match(/<summary[^>]*>([\s\S]*?)<\/summary>/)?.[1] ?? "").replace(/<[^>]+>/g, ""),
     })).filter(i => i.title.length > 5);
   }
@@ -122,7 +129,7 @@ function parseRssItems(xml: string, limit = 20): { title: string; link: string; 
   return items.slice(0, limit).map(item => ({
     title: stripCdata(item.match(/<title>([\s\S]*?)<\/title>/)?.[1] ?? ""),
     link: stripCdata(item.match(/<link>([\s\S]*?)<\/link>/)?.[1] ?? ""),
-    pubDate: item.match(/<pubDate>([\s\S]*?)<\/pubDate>/)?.[1] ?? new Date().toISOString(),
+    pubDate: item.match(/<pubDate>([\s\S]*?)<\/pubDate>/)?.[1] ?? null,
     description: stripCdata(item.match(/<description>([\s\S]*?)<\/description>/)?.[1] ?? "").replace(/<[^>]+>/g, ""),
   })).filter(i => i.title.length > 5);
 }
@@ -130,19 +137,34 @@ function parseRssItems(xml: string, limit = 20): { title: string; link: string; 
 const stripCdata = (s: string) =>
   s.replace(/<!\[CDATA\[(.*?)\]\]>/g, "$1").replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">").trim();
 
-// Basit HTML başlık kazıma (belediye siteleri RSS sunmuyorsa)
-function parseHtmlTitles(html: string, limit = 15): { title: string; link: string }[] {
-  const anchors = html.match(/<a[^>]+href="([^"]*(?:haber|duyuru|news)[^"]*)"[^>]*>([^<]{10,200})<\/a>/gi) ?? [];
-  const out: { title: string; link: string }[] = [];
-  for (const a of anchors.slice(0, limit)) {
-    const href = a.match(/href="([^"]+)"/i)?.[1] ?? "";
-    const text = a.replace(/<[^>]+>/g, "").trim();
-    if (text.length > 10 && href) out.push({ title: text, link: href });
-  }
-  return out;
+// (HTML liste parsing ve tarih zenginleştirme supabase/functions/news-scrape/html.ts'de)
+
+interface SourceStat {
+  fetched: number;
+  inserted: number;
+  duplicates: number;
+  skippedNoDate: number;
+  skippedOld: number;
+  status: "ok" | "error" | "skipped";
 }
 
-interface SourceStat { fetched: number; inserted: number; duplicates: number; status: "ok" | "error" | "skipped"; }
+interface RawItem {
+  title: string;
+  link: string;
+  text: string;
+  description: string;
+  publishedAt: string | null;
+}
+
+async function fetchDetailPage(url: string): Promise<string | null> {
+  // Detay sayfaları yeniden denemez: istekleri düşük tutar.
+  const outcome = await fetchWithRetry(url, {
+    headers: { "User-Agent": nextUA(), Accept: "text/html,application/xhtml+xml" },
+    timeoutMs: 8000,
+    retries: 0,
+  });
+  return outcome.ok ? outcome.body : null;
+}
 
 Deno.serve(async (req) => {
   const preflight = handleCorsPreflight(req, false);
@@ -177,7 +199,7 @@ Deno.serve(async (req) => {
   const seenCanonical = new Set<string>();
 
   await mapWithConcurrency(sources, FETCH_CONCURRENCY, async (src) => {
-    stats[src.name] = { fetched: 0, inserted: 0, duplicates: 0, status: "ok" };
+    stats[src.name] = { fetched: 0, inserted: 0, duplicates: 0, skippedNoDate: 0, skippedOld: 0, status: "ok" };
 
     if (openCircuits.has(src.name)) {
       stats[src.name].status = "skipped";
@@ -209,22 +231,42 @@ Deno.serve(async (req) => {
     }
 
     try {
-      const items = src.type === "rss"
-        ? parseRssItems(outcome.body).map(i => ({ ...i, text: `${i.title} ${i.description}` }))
-        : parseHtmlTitles(outcome.body).map(i => ({ ...i, pubDate: new Date().toISOString(), text: i.title, description: "" }));
+      const now = new Date();
+      const cutoff = now.getTime() - MAX_ITEM_AGE_DAYS * 86_400_000;
 
-      stats[src.name].fetched = items.length;
+      const rawItems: RawItem[] = [];
+      if (src.type === "rss") {
+        for (const i of parseRssItems(outcome.body)) {
+          rawItems.push({
+            title: i.title,
+            link: i.link,
+            text: `${i.title} ${i.description}`,
+            description: i.description,
+            publishedAt: i.pubDate,
+          });
+        }
+      } else {
+        for (const i of parseHtmlListItems(outcome.body)) {
+          rawItems.push({
+            title: i.title,
+            link: i.link,
+            text: i.title,
+            description: "",
+            publishedAt: null,
+          });
+        }
+      }
+
+      stats[src.name].fetched = rawItems.length;
 
       // URL'leri çöz + kanonikleştir (sendikasyon/parametre tekrarlarını yakala)
-      const enriched = items.map(item => {
+      const resolved = rawItems.map(item => {
         const url = item.link.startsWith("http") ? item.link : new URL(item.link, src.url).href;
-        return { item, url, canonical: canonicalizeUrl(url) };
+        return { ...item, url, canonical: canonicalizeUrl(url) };
       });
 
       // Aynı kanonik URL daha önce kaydedilmiş mi? (tek toplu sorgu)
-      const canonicalList = enriched
-        .map(e => e.canonical)
-        .filter((c): c is string => !!c);
+      const canonicalList = resolved.map(r => r.canonical).filter((c): c is string => !!c);
       const existing = new Set<string>();
       if (canonicalList.length > 0) {
         const { data } = await sb
@@ -236,21 +278,50 @@ Deno.serve(async (req) => {
         }
       }
 
-      for (const { item, url, canonical } of enriched) {
-        if (canonical && (seenCanonical.has(canonical) || existing.has(canonical))) {
-          stats[src.name].duplicates++;
-          continue;
-        }
-        if (canonical) seenCanonical.add(canonical);
+      const fresh = resolved.filter(r => !(r.canonical && (seenCanonical.has(r.canonical) || existing.has(r.canonical))));
+      for (const r of fresh) if (r.canonical) seenCanonical.add(r.canonical);
 
+      let candidates: Array<RawItem & { url: string; canonical: string | null; publishedAt: string }>;
+
+      if (src.type === "html") {
+        // HTML: gerçek tarih yalnızca detay sayfasından gelir; tarih yoksa veya
+        // 14 günden eskiyse öğe atlanır (collection_time as published_at asla).
+        const enrichment = await enrichHtmlItems(
+          fresh,
+          fetchDetailPage,
+          { now, maxFetches: MAX_DETAIL_FETCHES_PER_SOURCE, ttlDays: MAX_ITEM_AGE_DAYS },
+        );
+        stats[src.name].skippedNoDate += enrichment.skippedNoDate;
+        stats[src.name].skippedOld += enrichment.skippedOld;
+        candidates = enrichment.items;
+      } else {
+        candidates = fresh.flatMap(r => {
+          if (!r.publishedAt) {
+            stats[src.name].skippedNoDate++;
+            return [];
+          }
+          const published = new Date(r.publishedAt);
+          if (Number.isNaN(published.getTime())) {
+            stats[src.name].skippedNoDate++;
+            return [];
+          }
+          if (published.getTime() < cutoff) {
+            stats[src.name].skippedOld++;
+            return [];
+          }
+          return [{ ...r, publishedAt: r.publishedAt }];
+        });
+      }
+
+      for (const item of candidates) {
         const nlp = analyzeText(item.text);
         const { error } = await sb.from("social_posts").upsert({
           platform: src.platform === "emergency" ? "emergency_feed" : "news",
           content: item.text.slice(0, 2000),
           author: src.name,
-          url,
-          url_canonical: canonical,
-          published_at: new Date(item.pubDate).toISOString(),
+          url: item.url,
+          url_canonical: item.canonical,
+          published_at: new Date(item.publishedAt).toISOString(),
           keywords_matched: nlp.entities.map(e => e.name),
           region: nlp.district,
           district: nlp.district,
@@ -274,7 +345,7 @@ Deno.serve(async (req) => {
               body: (item.description || item.text || "").slice(0, 400),
               source: src.name,
               lat: nlp.lat, lon: nlp.lon,
-              metadata: { url },
+              metadata: { url: item.url },
             }).then(() => {}, () => {});
           }
         }
@@ -316,11 +387,13 @@ Deno.serve(async (req) => {
       acc.fetched += s.fetched;
       acc.inserted += s.inserted;
       acc.duplicates += s.duplicates;
+      acc.skippedNoDate += s.skippedNoDate;
+      acc.skippedOld += s.skippedOld;
       if (s.status === "error") acc.errors++;
       if (s.status === "skipped") acc.skipped++;
       return acc;
     },
-    { sources: 0, fetched: 0, inserted: 0, duplicates: 0, errors: 0, skipped: 0 },
+    { sources: 0, fetched: 0, inserted: 0, duplicates: 0, skippedNoDate: 0, skippedOld: 0, errors: 0, skipped: 0 },
   );
 
   logCron("news-scrape", failedSources.length > 0 ? "partial" : "ok", {
