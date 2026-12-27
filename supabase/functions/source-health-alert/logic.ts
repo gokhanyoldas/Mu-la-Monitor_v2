@@ -62,6 +62,30 @@ function truncate(value: string, max: number): string {
   return flat.length <= max ? flat : `${flat.slice(0, max - 1)}…`;
 }
 
+function lastSuccessTime(row: SourceHealthRow): number | null {
+  if (!row.last_success_at) return null;
+  const ms = new Date(row.last_success_at).getTime();
+  return Number.isFinite(ms) ? ms : null;
+}
+
+/**
+ * Mesaj sıralaması (8 kaynağa kesmeden ÖNCE uygulanır):
+ * geçerli bir son başarıya sahip kaynaklar önce — en yeni başarı en üstte —
+ * ve hiç başarısı olmayan kaynaklar en sonda.
+ */
+export function sortAlertSourcesForMessage(
+  sources: readonly SourceHealthRow[],
+): SourceHealthRow[] {
+  return [...sources].sort((a, b) => {
+    const ta = lastSuccessTime(a);
+    const tb = lastSuccessTime(b);
+    if (ta === null && tb === null) return 0;
+    if (ta === null) return 1; // hiç başarısı yok → en sonda
+    if (tb === null) return -1;
+    return tb - ta; // en yeni başarı önce
+  });
+}
+
 /** Tek kaynak için Türkçe açıklama: nedensellik + en güncel zaman damgası. */
 export function describeSource(row: SourceHealthRow, nowMs: number): string {
   const parts: string[] = [];
@@ -73,9 +97,8 @@ export function describeSource(row: SourceHealthRow, nowMs: number): string {
   const last = lastSuccessMs(row);
   if (last === null) {
     parts.push("hiç başarı kaydı yok");
-  } else {
-    const hours = Math.max(0, Math.floor((nowMs - last) / HOUR_MS));
-    if (hours > STALE_AFTER_HOURS) parts.push(`${hours} saat dinlenme`);
+  } else if (nowMs - last > STALE_AFTER_HOURS * HOUR_MS) {
+    parts.push("saattir başarılı veri yok");
   }
 
   if (row.last_failure_at) parts.push(`son hata ${formatUtc(row.last_failure_at)}`);
@@ -97,11 +120,12 @@ export function buildAlertMessage(
   if (sources.length === 0) return "";
 
   const nowMs = now.getTime();
-  const lines = sources.slice(0, MAX_LISTED_SOURCES).map(
+  const ordered = sortAlertSourcesForMessage(sources);
+  const lines = ordered.slice(0, MAX_LISTED_SOURCES).map(
     (row) => `• ${row.source_name} — ${describeSource(row, nowMs)}`,
   );
 
-  const remaining = sources.length - MAX_LISTED_SOURCES;
+  const remaining = ordered.length - MAX_LISTED_SOURCES;
   if (remaining > 0) lines.push(`• ve ${remaining} kaynak daha`);
 
   return [

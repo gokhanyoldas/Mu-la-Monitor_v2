@@ -111,7 +111,7 @@ describe("source-health-alert message", () => {
     expect(message.length).toBeLessThan(500);
   });
 
-  it("explains staleness with hours since the last success", () => {
+  it("explains staleness with the required Turkish reason", () => {
     const message = buildAlertMessage(
       [row({ source_name: "bus", last_success_at: "2026-12-25T12:00:00Z" })],
       NOW,
@@ -119,7 +119,53 @@ describe("source-health-alert message", () => {
 
     expect(message).toContain("1 kaynak sorunlu");
     expect(message).toContain("bus");
-    expect(message).toContain("42 saat dinlenme");
+    expect(message).toContain("saattir başarılı veri yok");
+  });
+
+  it("sorts newly broken sources with a recent success first, never-succeeded last", () => {
+    const message = buildAlertMessage(
+      [
+        row({ source_name: "never-old", last_success_at: null }),
+        row({ source_name: "old", last_success_at: "2026-12-20T00:00:00Z" }),
+        row({ source_name: "recent", last_success_at: "2026-12-27T05:00:00Z" }),
+      ],
+      NOW,
+    );
+
+    const listed = message
+      .split("\n")
+      .filter((line) => line.startsWith("• "))
+      .map((line) => line.replace(/^• /, "").split(" — ")[0]);
+
+    expect(listed).toEqual(["recent", "old", "never-old"]);
+  });
+
+  it("sorts before truncating to 8, keeping never-succeeded last", () => {
+    const sources: SourceHealthRow[] = [
+      ...["never-1", "never-2", "never-3", "never-4", "never-5", "never-6"].map((name) =>
+        row({ source_name: name }),
+      ),
+      row({ source_name: "old", last_success_at: "2026-12-20T00:00:00Z" }),
+      row({ source_name: "mid", last_success_at: "2026-12-26T00:00:00Z" }),
+      row({ source_name: "recent", last_success_at: "2026-12-27T05:00:00Z" }),
+    ];
+
+    const message = buildAlertMessage(sources, NOW);
+    const listed = message
+      .split("\n")
+      .filter((line) => line.startsWith("• ") && line.includes(" — "))
+      .map((line) => line.replace(/^• /, "").split(" — ")[0]);
+
+    expect(listed.slice(0, 3)).toEqual(["recent", "mid", "old"]);
+    expect(listed.slice(3)).toEqual([
+      "never-1",
+      "never-2",
+      "never-3",
+      "never-4",
+      "never-5",
+    ]);
+    expect(listed).toHaveLength(8);
+    expect(message).toContain("ve 1 kaynak daha");
   });
 
   it("mentions missing success history without inventing a timestamp", () => {
