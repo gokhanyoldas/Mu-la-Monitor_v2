@@ -97,8 +97,9 @@ export function describeSource(row: SourceHealthRow, nowMs: number): string {
   const last = lastSuccessMs(row);
   if (last === null) {
     parts.push("hiç başarı kaydı yok");
-  } else if (nowMs - last > STALE_AFTER_HOURS * HOUR_MS) {
-    parts.push("saattir başarılı veri yok");
+  } else {
+    const hours = Math.max(0, Math.floor((nowMs - last) / HOUR_MS));
+    if (hours > STALE_AFTER_HOURS) parts.push(`${hours} saattir başarılı veri yok`);
   }
 
   if (row.last_failure_at) parts.push(`son hata ${formatUtc(row.last_failure_at)}`);

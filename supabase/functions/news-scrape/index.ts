@@ -44,8 +44,13 @@ const SOURCES: FeedSource[] = [
   // ── Muğla Büyükşehir & 13 İlçe Belediyesi Resmi Siteleri (14 Kaynak) ──
   { name: "Muğla Büyükşehir Belediyesi", type: "html", platform: "news", url: "https://www.mugla.bel.tr/haberler" },
   { name: "Bodrum Belediyesi", type: "html", platform: "news", url: "https://www.bodrum.bel.tr/haberler" },
-  { name: "Fethiye Belediyesi", type: "html", platform: "news", url: "https://www.fethiye.bel.tr/haberler" },
-  { name: "Marmaris Belediyesi", type: "html", platform: "news", url: "https://www.marmaris.bel.tr/haberler" },
+  // DISABLED 2026-12-27: /haberler 404 and the candidate URL
+  // https://www.fethiye.bel.tr/Fethiye-Belediyesi-Haberler returns 200 but parseHtmlTitles
+  // extracts 0 items (no haber/duyuru/news anchors); not verified.
+  // { name: "Fethiye Belediyesi", type: "html", platform: "news", url: "https://www.fethiye.bel.tr/haberler" },
+  // DISABLED 2026-12-27: https://www.marmaris.bel.tr/haberler returns 403 (bot protection);
+  // no verified alternative URL found.
+  // { name: "Marmaris Belediyesi", type: "html", platform: "news", url: "https://www.marmaris.bel.tr/haberler" },
   { name: "Menteşe Belediyesi", type: "html", platform: "news", url: "https://www.mentese.bel.tr/haberler" },
   { name: "Milas Belediyesi", type: "html", platform: "news", url: "https://www.milas.bel.tr/haberler" },
   { name: "Datça Belediyesi", type: "html", platform: "news", url: "https://www.datca.bel.tr/haberler" },
@@ -53,9 +58,13 @@ const SOURCES: FeedSource[] = [
   { name: "Ortaca Belediyesi", type: "html", platform: "news", url: "https://www.ortaca.bel.tr/haberler" },
   { name: "Köyceğiz Belediyesi", type: "html", platform: "news", url: "https://www.koycegiz.bel.tr/haberler" },
   { name: "Ula Belediyesi", type: "html", platform: "news", url: "https://www.ula.bel.tr/haberler" },
-  { name: "Yatağan Belediyesi", type: "html", platform: "news", url: "https://www.yatagan.bel.tr/haberler" },
-  { name: "Seydikemer Belediyesi", type: "html", platform: "news", url: "https://www.seydikemer.bel.tr/haberler" },
-  { name: "Kavaklıdere Belediyesi", type: "html", platform: "news", url: "https://www.kavaklidere.bel.tr/haberler" },
+  // DISABLED 2026-12-27: /haberler 404; the candidate page https://yatagan.bel.tr/HOME/INDEX/GUNCEL/HABERLER
+  // returns 200 but parseHtmlTitles extracts 0 items (news rendered via JS/other markup); not verified.
+  // { name: "Yatağan Belediyesi", type: "html", platform: "news", url: "https://www.yatagan.bel.tr/haberler" },
+  { name: "Seydikemer Belediyesi", type: "html", platform: "news", url: "https://www.seydikemer.bel.tr/AnaSayfa/Haberler" }, // verified 2026-12-27: 200, 18 anchors
+  // DISABLED 2026-12-27: /haberler 404 (www and bare); the news page https://www.kavaklidere.bel.tr/Home/Haberler
+  // returns 200 but parseHtmlTitles extracts 0 items (anchor text is empty/<10 chars); not verified.
+  // { name: "Kavaklıdere Belediyesi", type: "html", platform: "news", url: "https://www.kavaklidere.bel.tr/haberler" },
 
   // ── Muğla Valiliği & 13 İlçe Kaymakamlığı Resmi Siteleri (14 Kaynak) ──
   { name: "Muğla Valiliği", type: "html", platform: "news", url: "http://www.mugla.gov.tr/haberler" },
@@ -202,7 +211,7 @@ Deno.serve(async (req) => {
     try {
       const items = src.type === "rss"
         ? parseRssItems(outcome.body).map(i => ({ ...i, text: `${i.title} ${i.description}` }))
-        : parseHtmlTitles(outcome.body).map(i => ({ ...i, pubDate: new Date().toISOString(), text: i.title }));
+        : parseHtmlTitles(outcome.body).map(i => ({ ...i, pubDate: new Date().toISOString(), text: i.title, description: "" }));
 
       stats[src.name].fetched = items.length;
 
