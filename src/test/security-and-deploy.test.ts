@@ -280,6 +280,7 @@ describe("3. Supabase Edge Functions Auth, CORS & Secret Hygiene", () => {
       "reference-data",
       "social-collect",
       "social-cron",
+      "source-health-alert",
       "spike-scan",
       "telegram-webhook",
       "tourism-data-checker",
