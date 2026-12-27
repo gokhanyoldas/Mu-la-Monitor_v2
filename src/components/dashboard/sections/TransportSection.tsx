@@ -19,6 +19,7 @@ import {
   useTrafficAlertsQuery,
 } from "@/queries/dashboardQueries";
 import { toIstanbul } from "@/lib/istanbulTime";
+import { getTrafficFreshness } from "@/lib/trafficStaleness";
 import { DataFreshnessBadge } from "@/components/common/DataFreshnessBadge";
 
 type RoadWorksProject = {
@@ -109,28 +110,46 @@ export const TrafficSummaryPanel = () => {
   const roadItems = [...groundedRoadItems, ...projectRoadItems];
 
   // Reference snapshot (DEFAULT_TRAFFIC_SNAPSHOT / isReference) asla "live" sayılmaz.
+  // Tazelik hotspot fetched_at'inden hesaplanır: 60 dakikadan eskiyse veri
+  // asla CANLI gösterilmez (payload'ın status/stale bayraklarına güvenilmez).
+  const trafficNow = Date.now();
+  const trafficFreshness = getTrafficFreshness(trafficData, trafficNow);
   const hasLiveTraffic = Array.isArray(hotspots) && hotspots.length > 0 && !trafficData?.isReference;
-  const trafficStatus = trafficData?.status === "partial" || trafficData?.stale
-    ? "partial"
-    : trafficData?.cache_hit ? "cached" : hasLiveTraffic ? "live" : "reference";
+  const isStaleTraffic = hasLiveTraffic && !trafficFreshness.live;
+  const explicitPartial = trafficData?.status === "partial" || trafficData?.partial;
+  const trafficStatus = isStaleTraffic
+    ? "stale"
+    : trafficFreshness.live && !trafficData?.isReference && !explicitPartial
+      ? "live"
+      : explicitPartial
+        ? "partial"
+        : trafficData?.cache_hit
+          ? "cached"
+          : "reference";
   const fetchedAt = typeof trafficData?.fetched_at === "string"
     ? trafficData.fetched_at
     : typeof trafficData?.updated_at === "string" ? trafficData.updated_at : null;
-  const fetchedTime = fetchedAt ? new Date(fetchedAt).getTime() : Number.NaN;
-  const isTrafficFresh = Number.isFinite(fetchedTime) && Date.now() - fetchedTime <= 2 * 60 * 60 * 1000;
-  const trafficIsLive = trafficStatus === "live" && isTrafficFresh;
+  const lastUpdate = trafficFreshness.newestFetchedAt ?? fetchedAt;
+  const lastUpdateTime =
+    lastUpdate && !Number.isNaN(new Date(lastUpdate).getTime())
+      ? toIstanbul(lastUpdate).toLocaleString(isEn ? "en-US" : "tr-TR")
+      : null;
+  const trafficIsLive = trafficStatus === "live";
   // Panel rozeti ile kaynak satırı + tazelik rozeti aynı durumdan türetilir:
   // bayat veri asla "CANLI" / "TomTom ... canlı" olarak gösterilmez.
   const trafficBadge = trafficIsLive
     ? "CANLI"
+    : trafficStatus === "stale"
+    ? (isEn ? "NOT UP TO DATE" : "GÜNCEL DEĞİL")
     : trafficStatus === "partial"
     ? (isEn ? "PARTIAL DATA" : "KISMİ VERİ")
     : trafficStatus === "cached"
     ? (isEn ? "CACHED" : "ÖNBELLEK")
-    : isTrafficFresh
-    ? (isEn ? "REFERENCE" : "REFERANS")
-    : "TAHMİNİ";
+    : (isEn ? "REFERENCE" : "REFERANS");
   const trafficMode = trafficIsLive ? "Canlı" : trafficStatus === "cached" ? "Önbellek" : "Tahmini";
+  // Kaynak satırında "…canlı, 30 sn tazeleme" gibi tazeleme aralığı ifadeleri
+  // gösterilmez; tazelik durumunun kendisi (güncel değil / son güncelleme) yeterlidir.
+  const displaySource = String(trafficData?.source ?? "").replace(/\s*\([^)]*tazeleme[^)]*\)/gi, "").trim();
   const hasRoadWorks = projects.length > 0 || topicIncidents.length > 0;
   const latestTopic = topicIncidents[0];
   const latestTopicDate = latestTopic ? formatShortTurkishDate(latestTopic.publishedAt) : "";
@@ -140,7 +159,7 @@ export const TrafficSummaryPanel = () => {
       title="Ulaşım & Trafik Akışı"
       icon={<Car size={14} />}
       badge={trafficBadge}
-      badgeVariant={trafficIsLive ? "live" : trafficStatus === "partial" ? "warning" : "info"}
+      badgeVariant={trafficIsLive ? "live" : trafficStatus === "partial" || trafficStatus === "stale" ? "warning" : "info"}
       count={(hasLiveTraffic ? 1 : 0) + trafficAlerts.length + projects.length + topicIncidents.length}
     >
       <button
@@ -203,12 +222,22 @@ export const TrafficSummaryPanel = () => {
       </div>
       <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 mb-2 text-[8px] font-mono text-muted-foreground">
         <span>
-          {isEn ? "Traffic source" : "Trafik kaynağı"}: {String(trafficData?.source ?? (trafficIsLive ? "TomTom Traffic Flow" : trafficStatus === "reference" ? (isEn ? "District reference data" : "İlçe referans verisi") : "TomTom önbellek / tahmini"))}
+          {isEn ? "Traffic source" : "Trafik kaynağı"}:{" "}
+          {trafficStatus === "stale"
+            ? `${t("güncel değil")} · ${t("son güncelleme")}: ${lastUpdateTime ?? "—"}`
+            : displaySource ||
+              (trafficIsLive
+                ? "TomTom Traffic Flow"
+                : trafficStatus === "reference"
+                  ? (isEn ? "District reference data" : "İlçe referans verisi")
+                  : "TomTom önbellek / tahmini")}
         </span>
         <span>
-          {fetchedAt && !Number.isNaN(new Date(fetchedAt).getTime())
-            ? `${isEn ? "Fetched" : "Alındı"}: ${toIstanbul(fetchedAt).toLocaleString(isEn ? "en-US" : "tr-TR")}${isTrafficFresh ? "" : ` · ${isEn ? "stale" : "bayat"}`}`
-            : (isEn ? "Fetch time unavailable" : "Alınma zamanı bilinmiyor")}
+          {trafficStatus === "stale"
+            ? ""
+            : lastUpdateTime
+              ? `${isEn ? "Fetched" : "Alındı"}: ${lastUpdateTime}`
+              : (isEn ? "Fetch time unavailable" : "Alınma zamanı bilinmiyor")}
         </span>
       </div>
 

@@ -25,6 +25,12 @@ import {
   eaqiToTurkishLabel,
 } from "@/data/officialReferenceData";
 import { useMonitorStore, selectEarthquakes } from "@/store/useMonitorStore";
+import {
+  getTrafficFreshness,
+  getTrafficHotspots,
+  isHotspotFresh,
+  type TrafficHotspotLike,
+} from "@/lib/trafficStaleness";
 
 export type SummaryType = "daily" | "social" | "earthquake" | "weather" | "pulse";
 
@@ -158,7 +164,16 @@ function getAqiLabelEn(aqi: number, _fallbackLabel?: string): string {
 export interface DynamicCityPulseInput {
   weather?: { temperature?: number | string | null; condition?: string | null } | null;
   airQuality?: { aqi?: number | string | null; aqi_label?: string | null } | null;
-  traffic?: { hotspots?: Array<{ name?: string; density?: number }> } | null;
+  traffic?: {
+    hotspots?: TrafficHotspotLike[];
+    zones?: TrafficHotspotLike[];
+    fetched_at?: string | null;
+    updated_at?: string | null;
+    status?: string | null;
+    stale?: boolean | null;
+    is_real_time?: boolean | null;
+    isReference?: boolean | null;
+  } | null;
   dams: Pick<
     DamIntelligenceSnapshot,
     "avgOccupancy" | "latestSourceSummary" | "latestMeasuredAt" | "verifiedCount"
@@ -180,7 +195,8 @@ export interface DynamicCityPulseInput {
  */
 export function buildDynamicCityPulse(
   input: DynamicCityPulseInput,
-  lang: Language = "tr"
+  lang: Language = "tr",
+  now: number = Date.now()
 ): AISummary {
   const { weather, airQuality, traffic, dams, tourism, security } = input;
   const isEn = lang === "en";
@@ -237,33 +253,40 @@ export function buildDynamicCityPulse(
       : `2. Barajlar için güncel ölçüm bekleniyor (${dams.latestSourceSummary}).`;
 
   // 3. Canlı Trafik (TomTom hotspots — sabit Menteşe %32 yok)
-  const validHotspots = Array.isArray(traffic?.hotspots)
-    ? traffic!.hotspots.filter(
-        (h) => h && typeof h.name === "string" && Number.isFinite(Number(h.density))
-      )
-    : [];
+  //    Tazelik yalnızca hotspot fetched_at'inden gelir; 60 dakikadan eski
+  //    hotspot'lar "anlık" cümleden tamamen çıkarılır.
+  const trafficNow = now;
+  const trafficHotspots = getTrafficHotspots(traffic).filter(
+    (h) => h && typeof h.name === "string" && Number.isFinite(Number(h.density))
+  );
+  const freshHotspots = trafficHotspots.filter((h) => isHotspotFresh(h, trafficNow));
   let p3: string;
-  if (validHotspots.length > 0) {
+  if (freshHotspots.length > 0) {
     const avgDensity = Math.round(
-      validHotspots.reduce((acc, h) => acc + Number(h.density), 0) / validHotspots.length
+      freshHotspots.reduce((acc, h) => acc + Number(h.density), 0) / freshHotspots.length
     );
-    const busiest = [...validHotspots].sort((a, b) => Number(b.density) - Number(a.density))[0];
-    const criticalCount = validHotspots.filter((h) => Number(h.density) >= 50).length;
+    const busiest = [...freshHotspots].sort((a, b) => Number(b.density) - Number(a.density))[0];
+    const criticalCount = freshHotspots.filter((h) => Number(h.density) >= 50).length;
+    const totalCount = trafficHotspots.length;
     if (isEn) {
       p3 =
         criticalCount > 0
-          ? `3. Average live traffic congestion across ${validHotspots.length} districts is ${avgDensity}%; busiest district is ${busiest.name} (${busiest.density}%) with ${criticalCount} congested zones monitored.`
-          : `3. Traffic is flowing smoothly across ${validHotspots.length} districts at ${avgDensity}% average congestion; busiest district is ${busiest.name} (${busiest.density}%).`;
+          ? `3. Average live traffic congestion across ${freshHotspots.length} of ${totalCount} districts is ${avgDensity}%; busiest district is ${busiest.name} (${busiest.density}%) with ${criticalCount} congested zones monitored.`
+          : `3. Traffic is flowing smoothly across ${freshHotspots.length} of ${totalCount} districts at ${avgDensity}% average congestion; busiest district is ${busiest.name} (${busiest.density}%).`;
     } else {
       p3 =
         criticalCount > 0
-          ? `3. ${validHotspots.length} ilçede anlık ortalama trafik yoğunluğu %${avgDensity}; en yoğun nokta ${busiest.name} (%${busiest.density}) ve ${criticalCount} bölgede kritik yoğunluk izleniyor.`
-          : `3. ${validHotspots.length} ilçede anlık ortalama trafik yoğunluğu %${avgDensity} ile akıcı seyrediyor; en yoğun nokta ${busiest.name} (%${busiest.density}).`;
+          ? `3. ${freshHotspots.length} ilçede (toplam ${totalCount}) anlık ortalama trafik yoğunluğu %${avgDensity}; en yoğun nokta ${busiest.name} (%${busiest.density}) ve ${criticalCount} bölgede kritik yoğunluk izleniyor.`
+          : `3. ${freshHotspots.length} ilçede (toplam ${totalCount}) anlık ortalama trafik yoğunluğu %${avgDensity} ile akıcı seyrediyor; en yoğun nokta ${busiest.name} (%${busiest.density}).`;
     }
-  } else {
+  } else if (trafficHotspots.length === 0) {
     p3 = isEn
       ? "3. Live province-wide traffic congestion sensor data is pending."
       : "3. İl genelinde canlı trafik yoğunluğu sensör verisi bekleniyor.";
+  } else {
+    p3 = isEn
+      ? "3. Traffic data is more than 60 minutes old; live congestion is not available."
+      : "3. Trafik verisi 60 dakikadan eskidir; güncel anlık trafik yoğunluğu sunulamıyor.";
   }
 
   // 4. Turizm & Deprem / Güvenlik (üst KPI "Otel Doluluk" ve "Güvenlik" ile birebir senkron)
