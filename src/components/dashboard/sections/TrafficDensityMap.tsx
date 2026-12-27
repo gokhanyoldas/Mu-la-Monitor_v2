@@ -11,6 +11,10 @@ import { toIstanbul } from "@/lib/istanbulTime";
 import { MapLibreMap, type MapMarker, type MapLibreMapRef } from "@/components/map/MapLibreMap";
 import MapErrorBoundary from "@/components/map/MapErrorBoundary";
 import { MUGLA_DISTRICTS_GEOJSON } from "@/data/muglaDistrictsGeoJSON";
+import {
+  getTrafficFreshness,
+  isHotspotFresh,
+} from "@/lib/trafficStaleness";
 import { cn } from "@/lib/utils";
 
 type DistrictZone = {
@@ -119,7 +123,7 @@ export function formatPlainTrafficNotice(
 }
 
 export const TrafficDensityMap = () => {
-  const { lang } = useTranslation();
+  const { lang, t } = useTranslation();
   const isEn = lang === "en";
   const dateLocale = isEn ? "en-US" : lang === "de" ? "de-DE" : "tr-TR";
   const [selectedZoneKey, setSelectedZoneKey] = useState<string | null>(null);
@@ -146,23 +150,37 @@ export const TrafficDensityMap = () => {
       : fallbackZones;
   const hasTrafficPayload = Boolean(trafficData?.hotspots?.length || trafficData?.zones?.length);
 
-  // Yaş bazlı bayatlık: fetched_at/updated_at 24 saatten eskiyse veri bayat sayılır,
-  // hatta stale bayrağı sıfır olsa bile "ÖNBELLEK/BAYAT" olarak gösterilir.
-  const fetchedAtStr = typeof trafficData?.fetched_at === "string" ? trafficData.fetched_at : typeof trafficData?.updated_at === "string" ? trafficData.updated_at : null;
-  const fetchedTime = fetchedAtStr ? new Date(fetchedAtStr).getTime() : Number.NaN;
-  const isAgeStale = Number.isFinite(fetchedTime) && Date.now() - fetchedTime > 24 * 60 * 60 * 1000;
+  // Tazelik yalnızca hotspot fetched_at/updated_at tarihlerinden gelir:
+  // 60 dakikadan eskiyse (veya zamanı yoksa) veri asla "canlı" gösterilmez.
+  // Payload'ın status/stale bayraklarına güvenilmez.
+  const trafficNow = Date.now();
+  const trafficFreshness = getTrafficFreshness(trafficData, trafficNow);
+  const isStaleTraffic = hasTrafficPayload && !trafficFreshness.live;
+  const explicitPartial = trafficData?.status === "partial" || trafficData?.partial;
+  const lastUpdate =
+    trafficFreshness.newestFetchedAt ??
+    (typeof trafficData?.fetched_at === "string" ? trafficData.fetched_at : null) ??
+    (typeof trafficData?.updated_at === "string" ? trafficData.updated_at : null);
+  const lastUpdateTime =
+    lastUpdate && !Number.isNaN(new Date(lastUpdate).getTime())
+      ? toIstanbul(lastUpdate).toLocaleString(dateLocale)
+      : null;
 
-  const trafficStatus = (trafficData?.status === "partial" || trafficData?.partial || trafficData?.stale || isAgeStale)
-    ? "partial"
-    : trafficData?.cache_hit || trafficData?.isCached
-      ? "cached"
-      : hasTrafficPayload && !trafficData?.isReference ? "live" : "reference";
+  const trafficStatus = isStaleTraffic
+    ? "stale"
+    : trafficFreshness.live && !trafficData?.isReference && !explicitPartial
+      ? "live"
+      : explicitPartial
+        ? "partial"
+        : trafficData?.cache_hit || trafficData?.isCached
+          ? "cached"
+          : "reference";
   const trafficBadge = trafficStatus === "live"
     ? (isEn ? "LIVE" : "CANLI")
-    : trafficStatus === "cached"
-      ? (isEn ? "CACHED" : "ÖNBELLEK")
-      : trafficStatus === "partial"
-        ? (isEn ? "PARTIAL DATA" : "KISMİ VERİ")
+    : trafficStatus === "stale"
+      ? (isEn ? "NOT UP TO DATE" : "GÜNCEL DEĞİL")
+      : trafficStatus === "cached"
+        ? (isEn ? "CACHED" : "ÖNBELLEK")
         : (isEn ? "REFERENCE" : "REFERANS");
 
   // Map ref for programmatic flyTo when a warning patch is focused.
@@ -202,7 +220,7 @@ export const TrafficDensityMap = () => {
     lat: z.lat,
     lon: z.lng,
     label: `${z.name} ${z.density}%`,
-    severity: severityFor(z.density, z.stale || isAgeStale),
+    severity: severityFor(z.density, !isHotspotFresh(z, trafficNow)),
   }));
 
   const avgDensity = Math.round(
@@ -231,7 +249,11 @@ export const TrafficDensityMap = () => {
           value={`${avgDensity}`}
           unit="%"
           variant="primary"
-          info={isEn ? "Live average traffic density across 13 districts" : "13 ilçenin anlık ortalama trafik yoğunluğu"}
+          info={
+            trafficStatus === "stale"
+              ? (isEn ? "Traffic data is not up to date; last known values are shown" : "Trafik verisi güncel değil; son bilinen değerler gösteriliyor")
+              : isEn ? "Live average traffic density across 13 districts" : "13 ilçenin anlık ortalama trafik yoğunluğu"
+          }
         />
         <StatCard
           label="En Yoğun Bölge"
@@ -303,13 +325,14 @@ export const TrafficDensityMap = () => {
               </div>
             )}
             <div className="mt-1 text-[9px] font-mono text-muted-foreground">
-              {selectedZone.stale || isAgeStale
-                ? (isEn ? "⚠ Stale / last known" : "⚠ Bayat / son bilinen")
+              {!isHotspotFresh(selectedZone, trafficNow)
+                ? `${t("güncel değil")} · ${t("son güncelleme")}: ${
+                    selectedZone.fetched_at && !Number.isNaN(new Date(selectedZone.fetched_at).getTime())
+                      ? toIstanbul(selectedZone.fetched_at).toLocaleTimeString(dateLocale)
+                      : "—"
+                  }`
                 : isEn ? "● Live" : "● Canlı"}
               {selectedZone.confidence != null && <> · {isEn ? "Conf." : "Güven."} {selectedZone.confidence}%</>}
-              {selectedZone.fetched_at && (
-                <> · {toIstanbul(selectedZone.fetched_at).toLocaleTimeString(dateLocale)}</>
-              )}
             </div>
           </div>
         )}
@@ -400,13 +423,18 @@ export const TrafficDensityMap = () => {
       </div>
 
       <div className="tech-meta-only text-[9px] font-mono text-muted-foreground mt-2 text-center">
-        {isEn ? "Source" : "Kaynak"}: {String(trafficData?.source ?? (trafficStatus === "reference" ? "İlçe referans verisi" : "TomTom Traffic Flow"))}
-        {(typeof trafficData?.fetched_at === "string" || typeof trafficData?.updated_at === "string") && (() => {
-          const fetchedAt = trafficData.fetched_at ?? trafficData.updated_at;
-          return !Number.isNaN(new Date(fetchedAt).getTime())
-            ? ` · ${isEn ? "Fetched" : "Alındı"}: ${toIstanbul(fetchedAt).toLocaleString(dateLocale)}`
-            : "";
-        })()}
+        {trafficStatus === "stale" ? (
+          <>
+            {t("güncel değil")} · {t("son güncelleme")}: {lastUpdateTime ?? "—"}
+          </>
+        ) : (
+          <>
+            {isEn ? "Source" : "Kaynak"}:{" "}
+            {String(trafficData?.source ?? "").replace(/\s*\([^)]*tazeleme[^)]*\)/gi, "").trim() ||
+              (trafficStatus === "reference" ? (isEn ? "District reference data" : "İlçe referans verisi") : "TomTom Traffic Flow")}
+            {lastUpdateTime ? ` · ${isEn ? "Fetched" : "Alındı"}: ${lastUpdateTime}` : ""}
+          </>
+        )}
       </div>
     </DashboardPanel>
   );
