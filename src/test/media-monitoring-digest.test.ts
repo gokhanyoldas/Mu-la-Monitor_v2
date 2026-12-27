@@ -283,16 +283,20 @@ describe("Medya izleme: 4-bölümlük e-posta (HTML + plain text) ve Telegram", 
     const headlineLinks = email.html.match(/<a href="https:\/\/example\.com\//g) || [];
     expect(headlineLinks.length).toBeGreaterThanOrEqual(1);
 
-    // 3 kaynaklı deprem kartında e-posta/düz metin tüm linkleri taşır;
-    // Telegram kompakt kuralı gereği tek temsilci linki + "3 kaynak" gösterir.
+    // 3 kaynaklı deprem kartında yalnızca başlık/tek temsilci linki ve en fazla
+    // 3 yayıncı adı link olarak görünür; ham URL metni basılmaz.
+    const visibleHtml = email.html.replace(/<[^>]+>/g, " ");
     for (const url of [
       "https://example.com/afad-datca-42",
       "https://example.com/usgs-datca-43",
       "https://example.com/local-astypalaya-44",
     ]) {
-      expect(email.html).toContain(url);
-      expect(text).toContain(url);
+      expect(visibleHtml).not.toContain(url);
     }
+    for (const publisher of ["AFAD", "USGS", "Yerel Basın"]) {
+      expect(email.html).toContain(`>${publisher}</a>`);
+    }
+    expect(text).not.toContain("https://example.com/");
     expect(telegram).toContain("3 kaynak");
     expect(
       [
@@ -1007,7 +1011,7 @@ describe("16:54 canlı veri kalitesi — strict coğrafya, aynı gün birleştir
       const digest = buildMediaDigest({ items: [dirty], now: NOW });
       expect(digest.items).toHaveLength(1);
       const item = digest.items[0];
-      expect(item.title).toBe("Bodrum'da su boru patlaması - Milliyet");
+      expect(item.title).toBe("Bodrum'da su boru patlaması");
       expect(item.summary).not.toContain("https://");
       expect(item.summary).not.toContain("&nbsp;");
       expect(item.summary).not.toContain("#deprem");

@@ -230,6 +230,151 @@ function toSourceRecord(item) {
  * Farklı kaynak şekillerini (social_posts, monitor_data, alert_events, RSS,
  * protocol_changes) ortak medya öğe şekline dönüştürür.
  */
+const CONTENT_GENERIC_WORDS = new Set([
+  "haber",
+  "haberler",
+  "güncel",
+  "gazete",
+  "ajans",
+  "ajansi",
+  "ajansı",
+  "basın",
+  "basin",
+  "medya",
+  "tv",
+  "radyo",
+  "news",
+  "press",
+  "breaking",
+]);
+
+function contentWords(value) {
+  return String(value ?? "")
+    .replace(/[^\p{L}\p{N}\s]/gu, " ")
+    .split(/\s+/)
+    .filter(Boolean);
+}
+
+function contentToken(value) {
+  return String(value ?? "")
+    .toLocaleLowerCase("tr-TR")
+    .replace(/[^\p{L}\p{N}]/gu, "");
+}
+
+function contentDomain(url) {
+  if (!url) return "";
+  try {
+    return new URL(url).hostname.replace(/^www\./i, "").toLowerCase();
+  } catch {
+    return "";
+  }
+}
+
+function isContentPublisherToken(token) {
+  const value = contentToken(token);
+  if (!value) return false;
+  return (
+    CONTENT_GENERIC_WORDS.has(value) ||
+    value.startsWith("haber") ||
+    value.startsWith("ajans") ||
+    value.startsWith("gazete") ||
+    value.startsWith("bas") && (value.endsWith("sin") || value.endsWith("bin")) ||
+    value.startsWith("medya") ||
+    value === "tv" ||
+    value.startsWith("radyo") ||
+    value === "news" ||
+    value === "press" ||
+    value === "breaking"
+  );
+}
+
+function isContentTitleCandidate(head, source) {
+  const value = String(head ?? "").trim();
+  if (value.length < 10) return false;
+  if (contentWords(value).length < 2) return false;
+  if (/https?:\/\//i.test(value)) return false;
+  const normalizedSource = normalizeMediaText(source);
+  return !normalizedSource || normalizeMediaText(value) !== normalizedSource;
+}
+
+function isContentPublisherLead(lead, vocab) {
+  const value = String(lead ?? "").trim();
+  if (!value) return true;
+  if (value.length > 240) return false;
+  if (/[.!?]/.test(value)) return false;
+  const tokens = contentWords(value);
+  if (tokens.length > 10) return false;
+  if (tokens.some((token) => isContentPublisherToken(token))) {
+    return tokens.length <= 8;
+  }
+  return tokens.every((token) => vocab.has(contentToken(token)));
+}
+
+function isContentPublisherRun(text, vocab) {
+  const value = String(text ?? "").replace(/^[\s\-–—|•·]+|[\s\-–—|•·]+$/g, "").trim();
+  if (!value) return false;
+  const tokens = contentWords(value);
+  if (tokens.length < 1 || tokens.length > 8) return false;
+  const hits = tokens.filter(
+    (token) => isContentPublisherToken(token) || vocab.has(contentToken(token))
+  );
+  if (hits.length === 0) return false;
+  if (tokens.length === 1) return hits.length === 1;
+  if (tokens.length === 2) return hits.length >= 1;
+  return hits.length === tokens.length;
+}
+
+/**
+ * social_posts yalnızca content/author/url taşır; news-scrape content'i
+ * "<başlık> <açıklama>" biçiminde yazar ve Google News açıklaması başlığı
+ * tekrarlayabilir. Tekrar eden başlık/yayıncı metnini ayırarak başlık ile
+ * özeti üretir; tekrar kanıtı yoksa tireli meşru başlıkları kesmez.
+ */
+export function splitContentTitle(content, { source = "", url = "" } = {}) {
+  const text = sanitizeDigestText(content, { max: 2000 });
+  if (!text) return { title: "", summary: "" };
+
+  const domain = contentDomain(url);
+  const baseVocab = new Set([
+    ...contentWords(source).map(contentToken),
+    ...contentWords(domain).map(contentToken),
+  ]);
+  const separators = [...text.matchAll(/\s+[-–—]\s+/g)];
+
+  for (const match of separators) {
+    const head = text.slice(0, match.index).trim();
+    const tail = text.slice(match.index + match[0].length).trim();
+    if (!isContentTitleCandidate(head, source)) continue;
+
+    const first = tail.indexOf(head);
+    if (first < 0) continue;
+    const lead = tail.slice(0, first).trim();
+    if (!isContentPublisherLead(lead, baseVocab)) continue;
+
+    const vocab = new Set([...baseVocab, ...contentWords(lead).map(contentToken)]);
+    let rest = tail.slice(first + head.length);
+    rest = rest.replace(new RegExp(escapeRegExp(head), "g"), " ");
+    rest = rest.replace(/^[\s\-–—|•·]+/, "").trim();
+    const cleanedRest = sanitizeDigestText(rest, { max: 900 });
+    if (isContentPublisherRun(cleanedRest, vocab)) {
+      return { title: head, summary: "" };
+    }
+    return { title: head, summary: cleanedRest };
+  }
+
+  // Tekrar yoksa yalnızca "Başlık - Yayıncı" gibi temiz yayıncı ekiini kes;
+  // açıklama içeren veya tireli meşru başlıkları kesme.
+  for (const match of separators) {
+    const head = text.slice(0, match.index).trim();
+    const tail = text.slice(match.index + match[0].length).trim();
+    if (!isContentTitleCandidate(head, source)) continue;
+    if (!isContentPublisherRun(tail, baseVocab)) continue;
+    return { title: head, summary: "" };
+  }
+
+  return { title: text, summary: "" };
+}
+
 export function normalizeMediaItems(rawItems = [], options = {}) {
   const now = options.now instanceof Date ? options.now : new Date();
   const items = Array.isArray(rawItems) ? rawItems : [];
@@ -255,17 +400,6 @@ export function normalizeMediaItems(rawItems = [], options = {}) {
         continue;
       }
 
-      const title = sanitizeDigestText(
-        pickString(raw.title, raw.headline, raw.summary_title, raw.content, raw.description, raw.body),
-        { max: 260, stripTitle: true }
-      );
-      if (!title) continue;
-
-      const summary = sanitizeDigestText(
-        pickString(raw.summary, raw.description, raw.body, raw.contentSnippet, raw.content, raw.text),
-        { max: 900 }
-      );
-      const content = title && summary && title !== summary ? `${title} — ${summary}` : title || summary;
       const source = cleanMediaText(
         pickString(
           raw.source,
@@ -278,6 +412,52 @@ export function normalizeMediaItems(rawItems = [], options = {}) {
       );
       const platform = cleanMediaText(raw.platform) || "unknown";
       const url = sanitizeHttpUrl(raw.url || raw.source_url || raw.link || raw.raw_metadata?.source_url);
+      const firstText = (...values) =>
+        values.find((value) => typeof value === "string" && value.trim()) || "";
+      let title = firstText(raw.title, raw.headline, raw.summary_title);
+      let summary = firstText(raw.summary, raw.description, raw.body, raw.contentSnippet, raw.text);
+      if (!title) {
+        // social_posts yalnızca content/author/url taşır; news-scrape content'i
+        // "<başlık> <açıklama>" olarak saklar. Başlık yoksa tekrar eden metni
+        // ayır; ayırt edilemezse içeriği başlık kabul et (tireli başlıkları kesme).
+        if (raw.content) {
+          const split = splitContentTitle(raw.content, { source, url });
+          title = split.title;
+          summary = split.summary || summary;
+        } else if (summary) {
+          title = summary;
+          summary = "";
+        }
+      } else if (
+        !summary &&
+        raw.content &&
+        ![
+          raw.summary,
+          raw.description,
+          raw.body,
+          raw.contentSnippet,
+          raw.text,
+        ].some((value) => typeof value === "string" && value.trim()) &&
+        raw.content !== title
+      ) {
+        // Kaynak satırında özet alanı yoksa content'i özet olarak kullan; ancak
+        // normalize edilmiş bir öğe (content === title) ikinci turda özet üretsin.
+        summary = sanitizeDigestText(raw.content, { max: 900 });
+      }
+      if (!title && !summary) continue;
+      // Google News / kurum başlıkları genelde "Başlık - Yayıncı" biçimindedir.
+      // Yayıncı ekiyi kaynağın kendisinden/URL'inden tespit edip başlıktan kaldırır;
+      // uydurma özet/fetch yok, yalnızca mevcut metin temizlenir.
+      title = truncate(
+        stripPublisherFromTitle(
+          sanitizeDigestText(title, { max: 260, stripTitle: true }),
+          source,
+          url
+        ),
+        260
+      );
+      summary = sanitizeDigestText(summary, { max: 900 });
+      const content = title && summary && title !== summary ? `${title} — ${summary}` : title || summary;
       const district = cleanMediaText(pickString(raw.district, raw.region, raw.district_name, raw.ilce));
       const districts = new Set(extractDistricts(`${title} ${summary} ${district}`));
       if (district) districts.add(district);
@@ -971,7 +1151,8 @@ function sourceListHtml(item, max = 6) {
  */
 export function renderMediaDigestText(digest, options = {}) {
   const now = options.now instanceof Date ? options.now : new Date(digest?.generatedAt || Date.now());
-  const siteUrl = safeLink(options.siteUrl) || "https://muglamonitor.vercel.app";
+  const siteUrl = (safeLink(options.siteUrl) || "https://muglamonitor.vercel.app").replace(/\/+$/, "");
+  const unsubscribeUrl = safeLink(options.unsubscribeUrl) || `${siteUrl}/?newsletter_manage=1`;
   const body = renderMediaDigestSectionsText(digest, options);
   const lines = [
     "Muğla Monitör — Günlük Bülten",
@@ -980,6 +1161,7 @@ export function renderMediaDigestText(digest, options = {}) {
     body,
     "",
     `Muğla Monitör'ü Aç: ${siteUrl}`,
+    `Abonelikten çık (KVKK/İYS): ${unsubscribeUrl}`,
     "Bu bülten yalnızca Muğla ile ilgili doğrulanmış gelişmeleri içerir.",
   ];
   return lines.filter((line, index, array) => !(line === "" && array[index - 1] === "")).join("\n").trim();
@@ -1058,9 +1240,208 @@ function domainOf(url) {
   }
 }
 
+const SOCIAL_PLATFORMS = new Set(["bluesky", "mastodon"]);
+const MAX_DIGEST_NEWS = 15;
+const MAX_DIGEST_SOCIAL = 5;
+
+const BARE_SITE_OR_SECTION_RE =
+  /^(?:https?:\/\/)?(?:www\.)?[a-z0-9][a-z0-9.-]*\.[a-z]{2,}(?:[/?#]\S*)?$/i;
+const SECTION_NAME_RE =
+  /^(?:haber|haberler|duyuru|duyurular|sosyal\s+medya|etkinlik|etkinlikler|ilan|ilanlar|ana\s+sayfa|giris|hakinda|iletisim|site|web\s+sitesi)$/i;
+
+const PLACE_NAME_KEYS = new Set(
+  [...DISTRICTS, "Muğla", "Muğla Büyükşehir"].map((value) => normalizeMediaText(value))
+);
+
+function isSocialPlatform(item) {
+  return SOCIAL_PLATFORMS.has(String(item?.platform || "").toLowerCase());
+}
+
+/**
+ * Yayıncı adayıları: temiz etiket, ham handle/e-posta, alan adı ve (çok
+ * kelimeli kurum adlarındaki) ilk kelime. "Yatağan" gibi ilçe adları yayıncı
+ * değildir; bu yüzden place adları listeye alınmaz.
+ */
+function publisherLabelCandidates({ source, sources = [], url } = {}) {
+  const labels = new Set();
+  const multiWordSources = [];
+
+  const addSource = (value) => {
+    const raw = String(value ?? "").trim();
+    if (!raw) return;
+    const clean = cleanPublisherLabel(raw);
+    if (clean && clean !== "Yerel Basın") {
+      labels.add(clean);
+      multiWordSources.push(clean);
+    }
+    if (raw && clean !== "Yerel Basın") labels.add(raw);
+  };
+
+  addSource(source);
+  for (const entry of sources) addSource(entry?.source || entry?.platform);
+
+  const domains = new Set();
+  for (const candidate of [url, ...sources.map((entry) => entry?.url)]) {
+    const domain = domainOf(candidate);
+    if (!domain) continue;
+    domains.add(domain);
+    const host = domain.split(".")[0];
+    if (host && !PLACE_NAME_KEYS.has(normalizeMediaText(host)) && host.length >= 4) {
+      domains.add(host);
+    }
+  }
+  for (const domain of domains) labels.add(domain);
+
+  for (const label of multiWordSources) {
+    if (label.includes(".") && !label.includes(" ")) continue;
+    const firstWord = label.split(/\s+/)[0];
+    if (firstWord && firstWord.length >= 4 && !PLACE_NAME_KEYS.has(normalizeMediaText(firstWord))) {
+      labels.add(firstWord);
+    }
+  }
+
+  return [...labels].sort((a, b) => b.length - a.length);
+}
+
+/**
+ * Başlığın sonda " - Yayıncı" ekinini kaldırır. "(N kaynak)" soneki korunur;
+ * HTML render'da bu sonek ayrıca düşürülür. Kısa/kırık başlıklarda asla
+ * üzerinde tahmin yok: orijinal başlık döner.
+ */
+export function stripPublisherFromTitle(title, source = "", url = "", sources = []) {
+  const value = String(title ?? "").trim();
+  if (!value) return value;
+
+  const countMatch = value.match(/^(.*?)\s*\((\d+)\s*kaynak\)\s*$/i);
+  const base = countMatch ? countMatch[1].trim() : value;
+  const suffix = countMatch ? ` (${countMatch[2]} kaynak)` : "";
+
+  const labels = publisherLabelCandidates({ source, url, sources });
+  if (labels.length === 0) return value;
+
+  let stripped = base;
+  for (const label of labels) {
+    const escaped = escapeRegExp(label);
+    const re = new RegExp(`\\s+[-\\u2013\\u2014]\\s+${escaped}$`, "i");
+    if (re.test(stripped)) {
+      stripped = stripped.replace(re, "").trim();
+      break;
+    }
+  }
+
+  if (stripped.length < 8) return value;
+  return stripped + suffix;
+}
+
+function displayTitleHtml(item) {
+  const raw = sanitizeDigestText(item.title, { max: 260, stripTitle: true });
+  const countMatch = raw.match(/^(.*?)\s*\((\d+)\s*kaynak\)\s*$/i);
+  const base = countMatch ? countMatch[1].trim() : raw;
+  const stripped = stripPublisherFromTitle(base, item.source, item.url, item.sources);
+  return stripped || "Doğrulanmış gelişme";
+}
+
+function displayTitleText(item) {
+  const raw = sanitizeDigestText(item.title, { max: 260, stripTitle: true });
+  const countMatch = raw.match(/^(.*?)\s*\((\d+)\s*kaynak\)\s*$/i);
+  const base = countMatch ? countMatch[1].trim() : raw;
+  const suffix = countMatch ? ` (${countMatch[2]} kaynak)` : "";
+  const stripped = stripPublisherFromTitle(base, item.source, item.url, item.sources);
+  return `${stripped || "Doğrulanmış gelişme"}${suffix}`;
+}
+
+/** Özet yalnızca başlığı veya yayıncıyı tekrarlıyorsa gizle; fetch/uydurma yok. */
+function summarySuppressed(title, summary, item) {
+  const cleanTitle = String(title || "").trim();
+  const cleanSummary = String(summary || "").trim();
+  if (!cleanSummary) return true;
+
+  const source = item?.source || item?.sources?.[0]?.source || "";
+  if (isRedundantSummary(cleanTitle, cleanSummary, source)) return true;
+
+  const labels = publisherLabelCandidates({
+    source,
+    url: item?.url,
+    sources: item?.sources || [],
+  });
+  const normalizedTitle = normalizeMediaText(cleanTitle);
+  let withoutPublishers = normalizeMediaText(cleanSummary);
+  for (const label of labels) {
+    const key = normalizeMediaText(label);
+    if (key) withoutPublishers = withoutPublishers.split(key).join(" ");
+  }
+  withoutPublishers = normalizeMediaText(withoutPublishers);
+
+  if (!withoutPublishers) return true;
+  if (normalizedTitle && withoutPublishers === normalizedTitle) return true;
+  if (
+    normalizedTitle.length >= 20 &&
+    withoutPublishers.length <= 140 &&
+    normalizedTitle.includes(withoutPublishers)
+  ) {
+    return true;
+  }
+  return false;
+}
+
+function renderSourceEntries(item, limit = Infinity) {
+  const seen = new Set();
+  const entries = [];
+  const sources =
+    Array.isArray(item?.sources) && item.sources.length > 0
+      ? item.sources
+      : [{ source: item?.source, platform: item?.platform, url: item?.url }];
+
+  for (const entry of sources) {
+    const label = cleanPublisherLabel(entry?.source || entry?.platform || "");
+    if (!label) continue;
+    const key = label.toLocaleLowerCase("tr-TR");
+    if (seen.has(key)) continue;
+    seen.add(key);
+    entries.push({ label, url: safeLink(entry?.url) || "" });
+    if (entries.length >= limit) break;
+  }
+  return entries;
+}
+
+function renderSourceNamesHtml(item) {
+  if ((item.sourceCount || 1) <= 1) return "";
+  const entries = renderSourceEntries(item);
+  if (entries.length === 0) return "";
+  const visible = entries.slice(0, 3);
+  const extra = Math.max(0, entries.length - visible.length);
+  const names = visible
+    .map(({ label, url }) =>
+      url
+        ? `<a href="${escapeHtml(url)}" style="color:#70757a;text-decoration:underline;">${escapeHtml(label)}</a>`
+        : escapeHtml(label)
+    )
+    .join(" · ");
+  return `<div style="margin-top:6px;font-size:12px;line-height:1.4;color:#70757a;">${names}${
+    extra > 0 ? ` · +${extra} daha` : ""
+  }</div>`;
+}
+
+function isBareSocialItem(item) {
+  const title = sanitizeDigestText(item.title, { max: 260 });
+  if (!title) return true;
+  const source = String(item.source || item.sources?.[0]?.source || "").trim();
+  if (BARE_SITE_OR_SECTION_RE.test(title)) return true;
+  if (SECTION_NAME_RE.test(normalizeMediaText(title))) return true;
+  if (source && normalizeMediaText(title) === normalizeMediaText(source)) return true;
+  if (source && BARE_SITE_OR_SECTION_RE.test(source) && normalizeMediaText(title) === normalizeMediaText(domainOf(source))) {
+    return true;
+  }
+  return false;
+}
+
+function itemPublishedAt(item) {
+  return item?.publishedAt || item?.firstPublishedAt || item?.published_at || item?.collectedAt || "";
+}
+
 /** DD MMM HH:MM · <İlçe> · <domain> — kanal/ton etiketleri yok. */
 function itemMetaText(item) {
-  const parts = [formatItemTime(item.publishedAt || item.firstPublishedAt || item.collectedAt)];
+  const parts = [formatItemTime(itemPublishedAt(item))];
   if (item.district) parts.push(item.district);
   const domain = domainOf(item.url || (item.sources || [])[0]?.url);
   if (domain) parts.push(domain);
@@ -1108,112 +1489,194 @@ function renderLeadEntityHeadline(headline = "") {
   return result;
 }
 
-function renderMediaDigestSectionsHtml(digest, options = {}) {
-  const maxPerSection = options.maxPerSection == null ? Infinity : Number(options.maxPerSection);
+function renderNewsCardHtml(item) {
+  const title = displayTitleHtml(item);
+  const url = safeLink(item.url) || safeLink(item.sources?.[0]?.url);
+  const headlineHtml = url
+    ? `<a href="${escapeHtml(url)}" style="color:#1155cc;text-decoration:none;">${renderLeadEntityHeadline(title)}</a>`
+    : renderLeadEntityHeadline(title);
 
-  // Tek "HABERLER" bölümü: tüm temizlenmiş/kümelenmiş öğeler tek akışta.
-  const allItems = (digest?.sections || []).flatMap((section) => section.items || []).slice(0, maxPerSection);
+  const firstSource = item.sources?.[0] || {};
+  const sourceLabel = cleanPublisherLabel(firstSource.source || firstSource.platform || item.source || "");
+  const dateStr = formatDigestSourceDate(itemPublishedAt(item));
+  const district = item.district || "";
+  const domain = domainOf(item.url || firstSource.url);
+  const clustered = (item.sourceCount || 1) > 1;
+  const metaParts = clustered
+    ? [dateStr, district, domain].filter(Boolean)
+    : [sourceLabel, dateStr, district].filter(Boolean);
 
-  if (allItems.length === 0) return "";
+  const summaryRaw = sanitizeDigestText(item.summary, { max: 900 });
+  const summary = summarySuppressed(title, summaryRaw, item) ? "" : truncate(summaryRaw, 220);
+  const summaryHtml = summary
+    ? `<div style="color:#202124;font-size:13px;line-height:1.5;max-height:42px;overflow:hidden;text-overflow:ellipsis;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;margin-bottom:6px;">${escapeHtml(summary)}…</div>`
+    : "";
 
-  const cards = allItems.map((item, index) => {
-    const title = String(item.title || "").replace(/\s*\(\d+\s*kaynak\)\s*$/i, "").trim();
-    const headlineHtml = renderLeadEntityHeadline(title);
-    const summary = item.summary && !isRedundantSummary(item.title, item.summary, item.source) ? item.summary : "";
-    const summaryHtml = summary ? escapeHtml(truncate(summary, 220)) : "";
-    const sourceLabel = cleanPublisherLabel(
-      (item.sources && item.sources[0] ? item.sources[0].source : item.source) || "Yerel Basın"
-    );
-    const district = item.district || "";
-    const dateStr = formatDigestSourceDate(item.publishedAt || item.firstPublishedAt || "");
-    const sourceLine = [sourceLabel, dateStr, district].filter(Boolean).join(" · ");
-
-    // Gerçek, farklı URL'li kaynaklar yalnızca gizli/ince bir "Kaynaklar" satırıyla gösterilir.
-    const distinctUrls = (item.sources || [])
-      .map((s) => s.url)
-      .filter(Boolean);
-    const uniqueUrls = [...new Set(distinctUrls)];
-    const linksHtml =
-      uniqueUrls.length > 1
-        ? `<div style="margin-top:6px;font-size:12px;line-height:1.4;color:#70757a;">${uniqueUrls
-            .slice(0, 4)
-            .map(
-              (u) =>
-                `<a href="${escapeHtml(u)}" style="color:#70757a;text-decoration:underline;">${escapeHtml(u.replace(/^https?:\/\//, ""))}</a>`
-            )
-            .join(" · ")}</div>`
-        : "";
-
-    return `
+  return `
       <tr>
         <td style="padding:0 0 12px 0;">
           <div style="background:#ffffff;border:none;border-radius:0;padding:12px 16px;">
             <div style="color:#1155cc;font-size:18px;font-weight:400;line-height:1.4;margin-bottom:5px;">${headlineHtml}</div>
             ${
-              sourceLine
-                ? `<div style="color:#70757a;font-size:13px;line-height:1.4;margin-bottom:5px;">${escapeHtml(sourceLine)}</div>`
+              metaParts.length
+                ? `<div style="color:#70757a;font-size:13px;line-height:1.4;margin-bottom:5px;">${escapeHtml(metaParts.join(" · "))}</div>`
                 : ""
             }
-            ${summaryHtml ? `<div style="color:#202124;font-size:13px;line-height:1.5;max-height:42px;overflow:hidden;text-overflow:ellipsis;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;margin-bottom:6px;">${summaryHtml}…</div>` : ""}
-            ${linksHtml}
+            ${summaryHtml}
+            ${renderSourceNamesHtml(item)}
           </div>
         </td>
       </tr>`;
-  }).join("");
+}
 
-  const totalItemCount = (digest?.sections || []).flatMap((section) => section.items || []).length;
-
+function renderNewsBlockHtml(newsItems, remaining) {
+  const cards = newsItems.map(renderNewsCardHtml).join("");
   return `
     <tr>
       <td style="padding:0 0 16px 0;">
         <div style="font-size:11px;font-weight:600;letter-spacing:1px;text-transform:uppercase;color:#5f6368;border-bottom:1px solid #e5e7eb;padding-bottom:8px;margin-bottom:12px;">HABERLER</div>
         <table role="presentation" width="100%" cellspacing="0" cellpadding="0">
           ${cards}
-          ${allItems.length < totalItemCount
-            ? `<tr><td style="padding:8px 0;font-size:12px;line-height:1.5;color:#70757a;">... ve ${totalItemCount - allItems.length} daha</td></tr>`
-            : ""}
+          ${remaining > 0 ? `<tr><td style="padding:8px 0;font-size:12px;line-height:1.5;color:#70757a;">... ve ${remaining} daha haber</td></tr>` : ""}
         </table>
       </td>
     </tr>`;
 }
 
-function renderMediaDigestSectionsText(digest, options = {}) {
-  const maxItems = Number.isFinite(Number(options.maxPerItem))
-    ? Number(options.maxPerItem)
-    : Number.isFinite(Number(options.maxPerSection))
-      ? Number(options.maxPerSection)
-      : 12;
-  const siteUrl = safeLink(options.siteUrl) || "https://muglamonitor.vercel.app";
-  const items = (digest?.items || []).slice(0, maxItems);
-  if (items.length === 0) return "Bu dönem için gösterilebilir medya kaydı bulunmuyor.";
+function renderSocialCardHtml(item) {
+  const title = sanitizeDigestText(item.title, { max: 260 });
+  const url = safeLink(item.url) || safeLink(item.sources?.[0]?.url);
+  const headline = url
+    ? `<a href="${escapeHtml(url)}" style="color:#1155cc;text-decoration:none;">${escapeHtml(title)}</a>`
+    : escapeHtml(title);
+  const platformLabel = String(item.platform || "").toLowerCase() === "bluesky" ? "Bluesky" : "Mastodon";
+  const author = String(item.source || item.sources?.[0]?.source || "").trim() || "Sosyal Medya";
+  const date = formatDigestSourceDate(itemPublishedAt(item));
+  const meta = [platformLabel, author, date].filter(Boolean).join(" · ");
+  return `
+      <tr>
+        <td style="padding:0 0 10px 0;">
+          <div style="padding:10px 12px;background:#f8fafc;border:1px solid #e5e7eb;border-radius:8px;">
+            <div style="color:#1155cc;font-size:15px;font-weight:400;line-height:1.4;margin-bottom:3px;">${headline}</div>
+            <div style="color:#70757a;font-size:12px;line-height:1.4;">${escapeHtml(meta)}</div>
+          </div>
+        </td>
+      </tr>`;
+}
 
-  const blocks = items.map((item) => {
-    const headline = sanitizeDigestText(item.title, { max: 260, stripTitle: true });
-    const summary = isRedundantSummary(headline, sanitizeDigestText(item.summary, { max: 220 }), item.source)
-      ? ""
-      : sanitizeDigestText(item.summary, { max: 220 });
-    const lines = ["• " + headline];
-    if (summary) lines.push(summary);
-    lines.push(itemMetaText(item));
-    const sources = (item.sources || []).filter((source) => safeLink(source.url)).slice(0, 5);
-    if (sources.length > 1 && (item.sourceCount || 1) > 1) {
-      const extra = Math.max(0, (item.sourceCount || 1) - sources.length);
-      lines.push(
-        `↳ ${item.sourceCount} benzer kaynak: ${sources
-          .map((source) => (safeLink(source.url) ? `${source.source || source.platform || "Kaynak"} (${safeLink(source.url)})` : source.source || "Kaynak"))
-          .join(" · ")}${extra > 0 ? ` +${extra} daha (${siteUrl})` : ""}`
-      );
-    }
-    return lines.join("\n");
-  });
+function renderSocialBlockHtml(socialItems, remaining) {
+  const rows = socialItems.map(renderSocialCardHtml).join("");
+  return `
+    <tr>
+      <td style="padding:16px 0 0 0;">
+        <div style="font-size:11px;font-weight:600;letter-spacing:1px;text-transform:uppercase;color:#5f6368;border-bottom:1px solid #e5e7eb;padding-bottom:8px;margin-bottom:12px;">Sosyal Medya</div>
+        <table role="presentation" width="100%" cellspacing="0" cellpadding="0">
+          ${rows}
+          ${remaining > 0 ? `<tr><td style="padding:6px 0;font-size:12px;line-height:1.5;color:#70757a;">... ve ${remaining} daha sosyal gönderi</td></tr>` : ""}
+        </table>
+      </td>
+    </tr>`;
+}
 
-  return blocks.join("\n\n");
+export function renderMediaDigestSectionsHtml(digest, options = {}) {
+  const requestedMaxNews = Number.isFinite(Number(options.maxPerSection))
+    ? Number(options.maxPerSection)
+    : MAX_DIGEST_NEWS;
+  const maxNews = Math.min(MAX_DIGEST_NEWS, requestedMaxNews);
+  const maxSocial = Number.isFinite(Number(options.maxSocial))
+    ? Number(options.maxSocial)
+    : MAX_DIGEST_SOCIAL;
+
+  const allItems = digest?.items || [];
+  const newsItems = allItems.filter((item) => !isSocialPlatform(item));
+  const socialItems = allItems.filter((item) => isSocialPlatform(item));
+
+  if (newsItems.length === 0 && socialItems.length === 0) return "";
+
+  const blocks = [];
+  if (newsItems.length > 0) {
+    const visible = newsItems.slice(0, maxNews);
+    blocks.push(renderNewsBlockHtml(visible, newsItems.length - visible.length));
+  }
+
+  const visibleSocial = socialItems.filter((item) => !isBareSocialItem(item));
+  if (visibleSocial.length > 0) {
+    const visible = visibleSocial.slice(0, maxSocial);
+    blocks.push(
+      renderSocialBlockHtml(visible, visibleSocial.length - visible.length)
+    );
+  }
+
+  return blocks.join("");
+}
+
+function renderNewsTextItem(item) {
+  const headline = displayTitleText(item);
+  const summaryRaw = sanitizeDigestText(item.summary, { max: 220 });
+  const summary = summarySuppressed(headline, summaryRaw, item) ? "" : summaryRaw;
+  const lines = ["• " + headline];
+  if (summary) lines.push(summary);
+  lines.push(itemMetaText(item));
+
+  const entries = renderSourceEntries(item);
+  if ((item.sourceCount || 1) > 1 && entries.length > 0) {
+    const visible = entries.slice(0, 3);
+    const extra = Math.max(0, entries.length - visible.length);
+    lines.push(
+      `↳ ${item.sourceCount} benzer kaynak: ${visible
+        .map((entry) => entry.label)
+        .join(" · ")}${extra > 0 ? ` +${extra} daha` : ""}`
+    );
+  }
+  return lines.join("\n");
+}
+
+function renderSocialTextItem(item) {
+  const title = sanitizeDigestText(item.title, { max: 260 });
+  const platformLabel = String(item.platform || "").toLowerCase() === "bluesky" ? "Bluesky" : "Mastodon";
+  const author = String(item.source || item.sources?.[0]?.source || "").trim() || "Sosyal Medya";
+  const date = formatItemTime(itemPublishedAt(item));
+  return `• ${title}\n  ${[platformLabel, author, date].filter(Boolean).join(" · ")}`;
+}
+
+export function renderMediaDigestSectionsText(digest, options = {}) {
+  const requestedMaxNews = Number.isFinite(Number(options.maxPerSection))
+    ? Number(options.maxPerSection)
+    : MAX_DIGEST_NEWS;
+  const maxNews = Math.min(MAX_DIGEST_NEWS, requestedMaxNews);
+  const maxSocial = Number.isFinite(Number(options.maxSocial))
+    ? Number(options.maxSocial)
+    : MAX_DIGEST_SOCIAL;
+
+  const allItems = digest?.items || [];
+  const newsItems = allItems.filter((item) => !isSocialPlatform(item));
+  const socialItems = allItems
+    .filter((item) => isSocialPlatform(item))
+    .filter((item) => !isBareSocialItem(item));
+
+  if (newsItems.length === 0 && socialItems.length === 0) {
+    return "Bu dönem için gösterilebilir medya kaydı bulunmuyor.";
+  }
+
+  const parts = [];
+  if (newsItems.length > 0) {
+    parts.push(newsItems.slice(0, maxNews).map(renderNewsTextItem).join("\n\n"));
+    const remaining = newsItems.length - Math.min(newsItems.length, maxNews);
+    if (remaining > 0) parts.push(`... ve ${remaining} daha haber`);
+  }
+  if (socialItems.length > 0) {
+    parts.push("Sosyal Medya");
+    parts.push(socialItems.slice(0, maxSocial).map(renderSocialTextItem).join("\n\n"));
+    const remaining = socialItems.length - Math.min(socialItems.length, maxSocial);
+    if (remaining > 0) parts.push(`... ve ${remaining} daha sosyal gönderi`);
+  }
+  return parts.join("\n\n");
 }
 
 /** E-posta HTML sürümü — Google Alerts / Talkwalker Alerts tarzı düz akış (beyaz zemin, mavi başlık linkleri). */
 export function renderMediaDigestHtml(digest, options = {}) {
   const now = options.now instanceof Date ? options.now : new Date(digest?.generatedAt || Date.now());
-  const siteUrl = safeLink(options.siteUrl) || "https://muglamonitor.vercel.app";
+  const siteUrl = (safeLink(options.siteUrl) || "https://muglamonitor.vercel.app").replace(/\/+$/, "");
   const dateLabel = escapeHtml(formatDigestDate(now));
   const feedHtml = renderMediaDigestSectionsHtml(digest, options);
   const unsubscribeUrl = safeLink(options.unsubscribeUrl) || `${siteUrl}/?newsletter_manage=1`;
@@ -1329,7 +1792,12 @@ export function buildMediaDigestEmail(inputsOrDigest, options = {}) {
   const siteUrl = safeLink(options.siteUrl) || "https://muglamonitor.vercel.app";
   const unsubscribeUrl = options.unsubscribeUrl || `${siteUrl}/?newsletter_manage=1`;
   const html = renderMediaDigestHtml(digest, { ...options, now, siteUrl });
-  const text = renderMediaDigestText(digest, { ...options, now, siteUrl });
+  const text = renderMediaDigestText(digest, {
+    ...options,
+    now,
+    siteUrl,
+    unsubscribeUrl: options.unsubscribeUrl || `${siteUrl.replace(/\/+$/, "")}/?newsletter_manage=1`,
+  });
   return {
     subject: "Muğla Monitör — Günlük Şehir Bülteni",
     html,
@@ -1493,6 +1961,4 @@ export {
   isEmergencyText,
   matchesAny,
   normalizeMediaText,
-  renderMediaDigestSectionsHtml,
-  renderMediaDigestSectionsText,
 };
