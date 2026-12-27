@@ -39,6 +39,23 @@ export const EconomySection = () => {
   );
 };
 
+const HPI_SHORT_MONTHS_TR = ["Oca", "Şub", "Mar", "Nis", "May", "Haz", "Tem", "Ağu", "Eyl", "Eki", "Kas", "Ara"];
+
+/** TCMB serisi "YYYY-MM" veya ISO tarih gelebilir; etiketlerin kırpılmasını/yanlış bölünmesini engeller. */
+function formatHpiMonth(raw: string): string {
+  const value = String(raw ?? "").trim();
+  const iso = value.match(/^(\d{4})-(\d{1,2})(?:-(\d{1,2}))?$/);
+  if (iso) {
+    const month = Number(iso[2]);
+    return HPI_SHORT_MONTHS_TR[month - 1] ?? value.slice(5);
+  }
+  if (/^\d{4}-\d{1,2}/.test(value)) {
+    const parsed = new Date(`${value}T00:00:00Z`);
+    if (!Number.isNaN(parsed.getTime())) return HPI_SHORT_MONTHS_TR[parsed.getUTCMonth()] ?? value;
+  }
+  return value;
+}
+
 export const EconomyOverviewPanel = () => {
   const { lang, t, translate } = useTranslation();
   const isEn = lang === "en";
@@ -421,7 +438,7 @@ export const RealEstatePanel = () => {
             </div>
             <MiniChart
               data={reData.tcmb_hpi_series.map((it: { month: string; index: number }) => ({
-                name: it.month.slice(5),
+                name: formatHpiMonth(it.month),
                 value: it.index,
               }))}
               color="hsl(38, 92%, 50%)"

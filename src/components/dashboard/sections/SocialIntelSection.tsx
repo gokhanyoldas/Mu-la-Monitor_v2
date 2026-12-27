@@ -26,7 +26,7 @@ export const SocialIntelSection = () => {
   const { lang } = useTranslation();
   const isEn = lang === "en";
   const { data: trendsData, isLoading: liveLoading } = useLiveData<any>("trends", { refetchInterval: 15 * 60 * 1000 });
-  const { lexicon, arbitratedEvents } = useUnifiedIntelligence();
+  const { lexicon } = useUnifiedIntelligence();
   const socialFeed = useMonitorStore(selectSocialFeed);
   const activeDistrict = useMonitorStore(selectActiveDistrict);
   const monitorTabs = useMonitorStore(selectMonitorTabs);
@@ -61,12 +61,6 @@ export const SocialIntelSection = () => {
     : [];
 
   const hasLiveFeed = rawLive.length > 0;
-  const isLive =
-    hasLiveFeed ||
-    effectiveSocial.isLiveDb ||
-    socialFeed.totalMentions > 0 ||
-    socialFeed.items.length > 0 ||
-    arbitratedEvents.length > 0;
 
   const baseMentions =
     effectiveSocial.totalMentions > 0
@@ -76,7 +70,7 @@ export const SocialIntelSection = () => {
       : hasLiveFeed
       ? rawLive.reduce((a: number, t: any) => a + (t.mentions || t.count || 0), 0)
       : 0;
-  const totalMentions = baseMentions + arbitratedEvents.length;
+  const totalMentions = baseMentions;
 
   // Step 1: Cumulative append-only LivingLexicon replaces fixed 8 fallback
   const activeKeywords = lexicon.length;
@@ -105,6 +99,19 @@ export const SocialIntelSection = () => {
       ? [{ label: "Yerel Basın & Sosyal Akış", value: `${totalMentions} içerik`, status: "ok" as const }]
       : [];
 
+  // Canlı sosyal akışı yoksa "AKTİF" veya lexicon büyüklüğüne dayalı "138+ konu"
+  // gibi göstergeler veri yokluğu gizlememeli; nötr "veri yok" / "—" kullanılır.
+  const socialLive =
+    hasLiveFeed ||
+    effectiveSocial.isLiveDb ||
+    socialFeed.totalMentions > 0 ||
+    socialFeed.items.length > 0;
+  const hasSocialData =
+    socialLive ||
+    baseMentions > 0 ||
+    mentionTrend.length > 0 ||
+    platformBreakdown.length > 0;
+
   const summaryText =
     monitorTabs?.sosyal?.summary ||
     (effectiveSocial.recentHeadlines.length > 0
@@ -119,8 +126,8 @@ export const SocialIntelSection = () => {
       <DashboardPanel
         title="Sosyal Medya Gündemi"
         icon={<Radio size={14} />}
-        badge={isLive ? "CANLI" : "AKTİF"}
-        badgeVariant={isLive ? "live" : "active"}
+        badge={liveLoading && !hasSocialData ? "YÜKLENİYOR" : socialLive ? "CANLI" : "VERİ YOK"}
+        badgeVariant={socialLive ? "live" : liveLoading && !hasSocialData ? "warning" : "info"}
       >
         {liveLoading && <Loader2 size={10} className="animate-spin text-muted-foreground mb-1" />}
         <div className="grid grid-cols-2 gap-2 mb-3">
@@ -131,14 +138,20 @@ export const SocialIntelSection = () => {
             variant="primary"
             icon={<MessageCircle size={12} />}
           />
-          <StatCard
-            label="İzlenen Konular"
-            value={`${activeKeywords}+`}
-            unit="konu"
-            variant="accent"
-            icon={<Hash size={12} />}
-            info="13 ilçe ve yerel gündem başlıklarını kapsayan aktif takip kapsamı"
-          />
+          <div data-testid="social-tracked-topics-card">
+            <StatCard
+              label="İzlenen Konular"
+              value={hasSocialData ? `${activeKeywords}+` : "—"}
+              unit={hasSocialData ? "konu" : undefined}
+              variant="accent"
+              icon={<Hash size={12} />}
+              info={
+                hasSocialData
+                  ? "13 ilçe ve yerel gündem başlıklarını kapsayan aktif takip kapsamı"
+                  : "Güncel sosyal veri olmadan takip konusu sayısı gösterilmez"
+              }
+            />
+          </div>
         </div>
 
         {summaryText && (
