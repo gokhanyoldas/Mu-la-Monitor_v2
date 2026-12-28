@@ -698,7 +698,7 @@ export const CRISIS_PROTOCOL_CHAINS: Record<string, NodeCrisisInfo> = {
     ],
     contingencyRoutes: [
       "D-550 Çine - Aydın İstikameti",
-      "D-550 Menteşe - Muğla Merkez Aksı",
+      "D-550 Menteşe - Menteşe Aksı",
       "Yatağan - Milas Sanayi Geçiş Yolu"
     ],
     contacts: [

@@ -4,6 +4,7 @@ import { useTranslation } from "@/hooks/useTranslation";
 import { DashboardHeader, resolveTelegramChannelUrl, type DashboardTab } from "@/components/dashboard/DashboardHeader";
 import { useMonitorUrlState } from "@/hooks/useMonitorUrlState";
 import { useAuth } from "@/hooks/useAuth";
+import { inMuglaBBox } from "@/lib/muglaRelevance";
 // Static string literals only: Vite/Rollup cannot bundle dynamic-import
 // calls built from variables/template literals, so each lazy module below
 // must be written as a plain literal (see tabContent.tsx).
@@ -423,9 +424,13 @@ const Index = () => {
   const avgDamVal      = damIntel.avgOccupancy ?? tabDamAvg ?? OFFICIAL_DAM_REFERENCE_AVG;
   const avgDam         = formatPercent(avgDamVal, lang);
 
-  // Tek tekil kaynak: store'daki deprem kayıtları (EarthquakeAlertBanner ve
-  // useSecurityIntelligence ikisi de useMonitorStore.setEarthquakes ile aynı state'e yazar).
-  const topQuake = storeQuakes.items[0];
+  // Tek tekil kaynak: store'daki deprem kayıtları. Sadece M4+ ve Muğla harıcı
+  // bölge dışındaki kayıtlar filtrelenir; "veri yok" yerine en son qualifying
+  // deprem gösterilir.
+  const muglaQuakes = storeQuakes.items.filter(
+    (q) => Number.isFinite(q.magnitude) && q.magnitude >= 4.0 && inMuglaBBox(q.lat, q.lng)
+  );
+  const topQuake = muglaQuakes[0];
   const topStoreMag = Number(topQuake?.magnitude);
 
   // Güncel doğrulanmış güvenlik verisi yoksa "Normal" değil nötr "veri yok" gösterilir.

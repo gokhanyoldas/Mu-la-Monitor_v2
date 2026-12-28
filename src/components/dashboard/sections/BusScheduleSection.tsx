@@ -30,7 +30,7 @@ export const BusScheduleSection = () => {
     refetch,
   } = useBusScheduleQuery();
 
-  const routes = busData?.routes ?? REFERENCE_BUS_ROUTES;
+  const routes = busData?.routes?.length ? busData.routes : REFERENCE_BUS_ROUTES;
   const dataMode = busData?.dataMode ?? "reference";
   const lastFetchedAt = busData?.lastFetchedAt ?? null;
   const fetchLiveData = () => {
