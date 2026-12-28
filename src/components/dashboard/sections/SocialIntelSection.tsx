@@ -65,8 +65,8 @@ export const SocialIntelSection = () => {
   const baseMentions =
     effectiveSocial.totalMentions > 0
       ? effectiveSocial.totalMentions
-      : socialFeed.totalMentions > 0
-      ? socialFeed.totalMentions
+      : socialFeed.items.length > 0
+      ? socialFeed.items.length
       : hasLiveFeed
       ? rawLive.reduce((a: number, t: any) => a + (t.mentions || t.count || 0), 0)
       : 0;

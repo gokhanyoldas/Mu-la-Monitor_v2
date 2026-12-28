@@ -436,6 +436,9 @@ class SocialIntelService {
         }
       }
 
+      // Sosyal spam filtresi: known spam hesapları ve "GÜNCEL HABER | ..." başlıkları.
+      posts = posts.filter((p) => isSocialPostSpamFree(p));
+
       if (posts.length === 0) {
         return defaultData;
       }
@@ -606,6 +609,28 @@ export interface ComputedSocialTrends {
   isLiveDb: boolean;
 }
 
+/** Sosyal spam filtresi: known spam hesapları ve "GÜNCEL HABER | ..." gibi
+ *  düzeltme gerektiren başlık kalıplarını dışarıda bırakır. */
+function isSocialPostSpamFree(p: {
+  content?: string | null;
+  author?: string | null;
+  platform?: string | null;
+}): boolean {
+  if (!p || (typeof p.content !== "string" && p.content != null)) return false;
+  const content = String(p.content ?? "").trim();
+  if (!content) return false;
+
+  // Spam hesapları: @yaardigitallabs.bsky.social vb.
+  const author = String(p.author ?? "").toLowerCase();
+  if (author.includes("yaardigitallabs")) return false;
+
+  // "GÜNCEL HABER | ..." gibi otomatik başlık ön ekleri (haber kaynağı etiketi
+  // beklenmeyen bir şekilde içerikle birleştirilen başlıkları filtrele).
+  if (/^GÜNCEL HABER\s*\|\s*/i.test(content)) return false;
+
+  return true;
+}
+
 export function computeSocialTrendsFromPosts(
   posts: Array<{
     content?: string | null;
@@ -617,10 +642,11 @@ export function computeSocialTrendsFromPosts(
     region?: string | null;
     districtName?: string | null;
     platform?: string | null;
+    author?: string | null;
   }>
 ): ComputedSocialTrends {
   const effectivePosts = Array.isArray(posts)
-    ? posts.filter((p) => p && typeof p.content === "string" && p.content.trim().length > 0)
+    ? posts.filter((p) => isSocialPostSpamFree(p))
     : [];
 
   if (effectivePosts.length === 0) {

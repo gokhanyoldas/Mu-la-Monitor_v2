@@ -2,7 +2,7 @@
  * MM-05-3: 13 ilçe için doğrudan /ilce/:slug URL'leri.
  * Her sayfa: başlık (h1), üst breadcrumb ve temiz render doğrulaması.
  * Not: "Menteşe" /ilce/mentese ile /ilce/Menteşe'e çözülür ve
- * DistrictPage "Muğla Merkez" adını gösterir (bilinen veri eşleşmesi).
+ * DistrictPage "Menteşe" adını gösterir (bilinen veri eşleşmesi).
  */
 import { test, expect } from '@playwright/test';
 import { mockSupabaseRequests, DISTRICTS } from './lib';

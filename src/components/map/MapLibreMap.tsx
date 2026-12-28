@@ -225,6 +225,15 @@ export const MapLibreMap = forwardRef<MapLibreMapRef, MapLibreMapProps>(
       unavailable: false,
     });
     const [localHoverId, setLocalHoverId] = useState<string | null>(null);
+    const [containerSize, setContainerSize] = useState<{ w: number; h: number } | null>(null);
+    const initTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+    const clearInitTimeout = useCallback(() => {
+      if (initTimeoutRef.current) {
+        clearTimeout(initTimeoutRef.current);
+        initTimeoutRef.current = null;
+      }
+    }, []);
 
     const onDistrictSelectCb = useLatestCallback(onDistrictSelect);
     const onDistrictHoverCb = useLatestCallback(onDistrictHover);
@@ -253,123 +262,185 @@ export const MapLibreMap = forwardRef<MapLibreMapRef, MapLibreMapProps>(
       }
     }, []);
 
-    // ─────────────────────────────────────────────────────────────────────────
-    // Map init / teardown
-    // ─────────────────────────────────────────────────────────────────────────
+    // Fallback timeout: if OpenFreeMap / WebGL never reaches "style.load" (e.g.
+    // style URL blocked, WebGL context lost, container never sized), stop showing
+    // the infinite spinner and surface a clear Turkish fallback instead.
     useEffect(() => {
-      const container = containerRef.current;
-      if (!container || mapRef.current) return;
-
-      if (!isWebGLSupported()) {
-        setState({ map: null, initialized: false, unavailable: true });
-        onUnavailableCb();
+      if (state.initialized || state.unavailable) {
+        clearInitTimeout();
         return;
       }
+      initTimeoutRef.current = setTimeout(() => {
+        if (!state.initialized && !state.unavailable) {
+          setState({ map: null, initialized: false, unavailable: true });
+          onUnavailableCb();
+        }
+      }, 15000);
+      return clearInitTimeout;
+    }, [state.initialized, state.unavailable, clearInitTimeout, onUnavailableCb]);
 
-      try {
-        const map = new maplibregl.Map({
-          container,
-          center: initialCenter,
-          zoom: initialZoom,
-          minZoom: minZoom ?? 5,
-          maxZoom: maxZoom ?? 18,
-          style: DARK_STYLE_URL,
-          attributionControl: showAttribution ? ({} as any) : false,
-          touchZoomRotate: true,
-          scrollZoom: true,
-        });
+    // ─────────────────────────────────────────────────────────────────────────
+    // Map container sizing + init (mount + hidden-tab / resize recovery)
+    // ─────────────────────────────────────────────────────────────────────────
+    // Mount-once effect that drives map creation through a ResizeObserver so the
+    // map is only created once the container has a non-zero size (covers hidden
+    // tab mounting and SSR/jsdom where the container starts at 0×0), and so
+    // `map.resize()` is invoked whenever the container size changes afterwards.
+    useEffect(() => {
+      const el = containerRef.current;
+      if (!el) return undefined;
 
-        map.on("style.load", () => {
-          if (showAttribution) {
-            const att = map.getContainer().querySelector(".maplibregl-ctrl-attrib");
-            if (att) {
-              att.className = cn(
-                "maplibregl-ctrl-attrib",
-                "text-[9px] font-mono text-zinc-400/70 bg-zinc-900/60 backdrop-blur border border-white/10 rounded-md px-1.5 py-0.5",
-              );
-            }
-          }
+      const measure = () => {
+        const r = el.getBoundingClientRect();
+        const w = Math.round(r.width);
+        const h = Math.round(r.height);
+        setContainerSize({ w, h });
+        if (w <= 0 || h <= 0) return; // wait until the container is visible/sized
 
-          drawDistricts(map, districts ?? [], selectedDistrictId, localHoverId);
-          drawMarkers(map, markers, onMarkerClickCb, markersRef.current);
-          drawRoute(map, routeLine);
+        // Map already exists → just resize (window resize / hidden→visible tab).
+        const existing = mapRef.current;
+        if (existing) {
+          try { existing.resize(); } catch {}
+          return;
+        }
 
-          setState((prev) => ({ ...prev, map, initialized: true }));
-          onLoadCb(map);
+        if (!isWebGLSupported()) {
+          setState({ map: null, initialized: false, unavailable: true });
+          clearInitTimeout();
+          onUnavailableCb();
+          return;
+        }
 
-          if (fitBoundsOnLoad) {
-            try {
-              map.fitBounds(fitBoundsOnLoad, { padding: 40, duration: 800 });
-            } catch {
-              // ignore fitBounds errors
-            }
-          }
-        });
+        try {
+          const map = new maplibregl.Map({
+            container: el,
+            center: initialCenter,
+            zoom: initialZoom,
+            minZoom: minZoom ?? 5,
+            maxZoom: maxZoom ?? 18,
+            style: DARK_STYLE_URL,
+            attributionControl: showAttribution ? ({} as any) : false,
+            touchZoomRotate: true,
+            scrollZoom: true,
+          });
 
-        map.on("error", (e) => {
-          console.error("[MapLibreMap] map error:", e);
-        });
-
-        // Hover district detection (mousemove + queryRenderedFeatures), throttled.
-        let hoverFrame = 0;
-        const onDistrictMove = (ev: maplibregl.MapMouseEvent) => {
-          const map = mapRef.current;
-          if (!map) return;
-          cancelAnimationFrame(hoverFrame);
-          hoverFrame = requestAnimationFrame(() => {
-            try {
-              const features = map.queryRenderedFeatures(ev.point, {
-                layers: [DISTRICT_BASE_LAYER_ID],
-              });
-              const feat = features?.[0];
-              const id = (feat?.properties as { id?: string })?.id;
-              const name = (feat?.properties as { name?: string })?.name;
-              if (id && id !== localHoverId) {
-                setLocalHoverId(id);
-                onDistrictHoverCb(id, name ?? "");
-                drawDistricts(map, districts ?? [], selectedDistrictId, id);
-              } else if (!id && localHoverId !== null) {
-                setLocalHoverId(null);
-                drawDistricts(map, districts ?? [], selectedDistrictId, null);
+          map.on("style.load", () => {
+            if (showAttribution) {
+              const att = map.getContainer().querySelector(".maplibregl-ctrl-attrib");
+              if (att) {
+                att.className = cn(
+                  "maplibregl-ctrl-attrib",
+                  "text-[9px] font-mono text-zinc-400/70 bg-zinc-900/60 backdrop-blur border border-white/10 rounded-md px-1.5 py-0.5",
+                );
               }
-            } catch {
-              // ignore hover errors
+            }
+
+            drawDistricts(map, districts ?? [], selectedDistrictId, localHoverId);
+            drawMarkers(map, markers, onMarkerClickCb, markersRef.current);
+            drawRoute(map, routeLine);
+
+            setState((prev) => ({ ...prev, map, initialized: true }));
+            clearInitTimeout();
+            onLoadCb(map);
+
+            if (fitBoundsOnLoad) {
+              try {
+                map.fitBounds(fitBoundsOnLoad, { padding: 40, duration: 800 });
+              } catch {
+                // ignore fitBounds errors
+              }
             }
           });
-        };
 
-        map.getCanvas().addEventListener("mousemove", onDistrictMove as unknown as EventListener);
-        map.getCanvas().style.cursor = "default";
-
-        map.on("click", onMapClickCb);
-
-        mapRef.current = map;
-
-        return () => {
-          try {
-            map.getCanvas().removeEventListener("mousemove", onDistrictMove as unknown as EventListener);
-            map.off("click", onMapClickCb);
-          } catch {
-            // ignore
-          }
-          try {
-            map.remove();
-          } catch {
-            // ignore teardown
-          }
-          mapRef.current = null;
-          markersRef.current.forEach((m) => {
-            try { m.remove(); } catch {}
+          map.on("error", (e) => {
+            console.error("[MapLibreMap] map error:", e);
           });
-          markersRef.current = new Map();
-          setState({ map: null, initialized: false, unavailable: false });
-          setLocalHoverId(null);
-        };
-      } catch {
-        setState({ map: null, initialized: false, unavailable: true });
-        onUnavailableCb();
-      }
-    }, []); // mount-once; map is long-lived
+
+          // Hover district detection (mousemove + queryRenderedFeatures), throttled.
+          let hoverFrame = 0;
+          const onDistrictMove = (ev: maplibregl.MapMouseEvent) => {
+            const map = mapRef.current;
+            if (!map) return;
+            cancelAnimationFrame(hoverFrame);
+            hoverFrame = requestAnimationFrame(() => {
+              try {
+                const features = map.queryRenderedFeatures(ev.point, {
+                  layers: [DISTRICT_BASE_LAYER_ID],
+                });
+                const feat = features?.[0];
+                const id = (feat?.properties as { id?: string })?.id;
+                const name = (feat?.properties as { name?: string })?.name;
+                if (id && id !== localHoverId) {
+                  setLocalHoverId(id);
+                  onDistrictHoverCb(id, name ?? "");
+                  drawDistricts(map, districts ?? [], selectedDistrictId, id);
+                } else if (!id && localHoverId !== null) {
+                  setLocalHoverId(null);
+                  drawDistricts(map, districts ?? [], selectedDistrictId, null);
+                }
+              } catch {
+                // ignore hover errors
+              }
+            });
+          };
+
+          map.getCanvas().addEventListener("mousemove", onDistrictMove as unknown as EventListener);
+          map.getCanvas().style.cursor = "default";
+
+          map.on("click", onMapClickCb);
+
+          mapRef.current = map;
+
+          return () => {
+            try {
+              map.getCanvas().removeEventListener("mousemove", onDistrictMove as unknown as EventListener);
+              map.off("click", onMapClickCb);
+            } catch {
+              // ignore
+            }
+            try {
+              map.remove();
+            } catch {
+              // ignore teardown
+            }
+            mapRef.current = null;
+            markersRef.current.forEach((m) => {
+              try { m.remove(); } catch {}
+            });
+            markersRef.current = new Map();
+            setState({ map: null, initialized: false, unavailable: false });
+            setLocalHoverId(null);
+          };
+        } catch {
+          setState({ map: null, initialized: false, unavailable: true });
+          clearInitTimeout();
+          onUnavailableCb();
+        }
+      };
+
+      measure();
+      const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(measure) : null;
+      if (ro) ro.observe(el);
+      window.addEventListener("resize", measure);
+      return () => {
+        ro?.disconnect();
+        window.removeEventListener("resize", measure);
+        clearInitTimeout();
+        // Tear down the map instance on unmount (tab switch / panel unmount) so
+        // WebGL resources and DOM listeners are released instead of lingering.
+        const map = mapRef.current;
+        if (map) {
+          try { map.remove(); } catch {}
+          mapRef.current = null;
+        }
+        markersRef.current.forEach((m) => {
+          try { m.remove(); } catch {}
+        });
+        markersRef.current = new Map();
+        setLocalHoverId(null);
+      };
+      // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, []); // mount-once; containerRef + callback refs are stable
 
     // ─────────────────────────────────────────────────────────────────────────
     // Reactive district outlines (selected / hover highlight)
@@ -402,7 +473,7 @@ export const MapLibreMap = forwardRef<MapLibreMapRef, MapLibreMapProps>(
       const map = mapRef.current;
       if (!map || !state.initialized) return;
       drawMarkers(map, markers, onMarkerClickCb, markersRef.current);
-    }, [markers, state.initialized]);
+    }, [markers, state.initialized, onMarkerClickCb]);
 
     // ─────────────────────────────────────────────────────────────────────────
     // Reactive route corridor

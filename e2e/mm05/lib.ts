@@ -24,7 +24,7 @@ export const DISTRICTS: Array<{ slug: string; name: string }> = [
   { slug: 'marmaris', name: 'Marmaris' },
   { slug: 'fethiye', name: 'Fethiye' },
   { slug: 'milas', name: 'Milas' },
-  { slug: 'mentese', name: 'Muğla Merkez' },
+  { slug: 'mentese', name: 'Menteşe' },
   { slug: 'datca', name: 'Datça' },
   { slug: 'koycegiz', name: 'Köyceğiz' },
   { slug: 'ortaca', name: 'Ortaca' },

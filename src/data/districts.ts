@@ -59,7 +59,7 @@ export const DISTRICTS: District[] = [
   },
   {
     slug: "merkez",
-    name: "Muğla Merkez",
+    name: "Menteşe",
     lat: 37.215, lng: 28.364, type: "inland", emoji: "🏢",
     aliases: ["muğla", "mugla", "merkez", "menteşe", "mentese", "kötekli", "yeniköy", "bayır"],
     population: 110000, area_km2: 3197,
