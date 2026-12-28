@@ -3,6 +3,18 @@
 > Bu dosya yeni konuşmalarda otomatik yüklenir. Önceki konuşma geçmişi silinse bile
 > proje bağlamı burada korunur.
 
+## Ürün Kompası
+
+**Hedef:** "Muğla'da bugün seni etkileyen şeyi, kaynağıyla ve zamanında haber verir."
+
+**Kurallar:**
+- `canlı` (live) etiketi kaynağı ve zamanı olmadan kullanılmaz.
+- Bir PR tek bir görevi içerir.
+- Ücretsiz katmanlarda (free tier, 0 USD) kalınır.
+- Sahip onayı olmadan birleştirme, veri silme veya üretim veritabanı değişikliği yapılmaz.
+
+**Sıralama:** güvenilirlik (trust) → basitlik (simplicity) → uyarılar (alerts) → pilot (10–20 kullanıcı).
+
 ## 🎯 Proje
 **Muğla Monitor v2** — 5 modüllü "yaşayan şehir istihbarat platformu" (Vite + React + TS + Supabase)
 
