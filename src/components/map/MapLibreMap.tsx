@@ -350,8 +350,21 @@ export const MapLibreMap = forwardRef<MapLibreMapRef, MapLibreMapProps>(
 
           map.on("style.load", () => {
             if (showAttribution) {
-              const att = map.getContainer().querySelector(".maplibregl-ctrl-attrib");
+              const att = map.getContainer().querySelector(".maplibregl-ctrl-attrib") as HTMLElement | null;
               if (att) {
+                // Reposition default attribution to bottom-left so it does not
+                // peek behind the custom bottom-right zoom/refresh buttons.
+                const container = att.parentElement;
+                att.style.position = "absolute";
+                att.style.left = "8px";
+                att.style.bottom = "8px";
+                att.style.right = "auto";
+                att.style.top = "auto";
+                att.style.margin = "0";
+                if (container) {
+                  container.style.right = "auto";
+                  container.style.left = "0";
+                }
                 att.className = cn(
                   "maplibregl-ctrl-attrib",
                   "text-[9px] font-mono text-zinc-400/70 bg-zinc-900/60 backdrop-blur border border-white/10 rounded-md px-1.5 py-0.5",
@@ -703,20 +716,77 @@ function drawDistricts(
 // Helpers — severity-scaled HTML markers + route stops
 // ─────────────────────────────────────────────────────────────────────────────
 
-function markerHtml(m: MapMarker): string {
+function markerHtml(m: MapMarker): HTMLElement {
   const style = styleFor(m);
   const pinned = m.pinned || Boolean(m.kind);
   const size = pinned ? 30 : 24;
   const ring = pinned ? 3 : 2;
-  const pulse = m.kind ? ' class="mugla-pulse-ring"' : "";
 
-  const dot = `<div style="position:relative;width:${size}px;height:${size}px;border-radius:50%;background:${style.bg};border:${ring}px solid ${style.ring};box-shadow:0 0 14px ${style.glow}80,0 0 24px ${style.glow}40;display:flex;align-items:center;justify-content:center;z-index:2">${m.severity || m.kind ? `<span style="font:700 9px/1 system-ui;color:${style.text};letter-spacing:0.2px">●</span>` : ""}</div>`;
+  // Container (positioned relative so the label can sit absolutely above the dot).
+  const container = document.createElement("div");
+  container.style.position = "relative";
 
-  const label = m.label
-    ? `<div style="position:absolute;top:calc(-${size}px - 6px);left:50%;transform:translateX(-50%);white-space:nowrap;font:600 10px/1.2 var(--font-mono,'JetBrains Mono',monospace);color:#e2e8f0;text-shadow:0 0 7px #000,0 0 4px #000;padding:1px 5px;border-radius:4px;background:rgba(15,23,42,0.75);backdrop-blur:4px;border:1px solid rgba(255,255,255,0.12);pointer-events:none">${m.label}</div>`
-    : "";
+  // Pulse ring (route stops only). Built as a real element — never raw HTML — so
+  // no dangling `class="mugla-pulse-ring"` text leaks above the pin.
+  if (m.kind) {
+    const pulse = document.createElement("div");
+    pulse.className = "mugla-pulse-ring";
+    pulse.style.width = `${size + 14}px`;
+    pulse.style.height = `${size + 14}px`;
+    pulse.style.background = "transparent";
+    pulse.style.borderColor = style.glow;
+    pulse.style.opacity = "0.45";
+    container.appendChild(pulse);
+  }
 
-  return `<div style="position:relative">${pulse}<div class="mugla-pulse-ring" style="width:${size + 14}px;height:${size + 14}px;background:transparent;border-color:${style.glow};opacity:${m.kind ? 0.45 : 0}"></div>${dot}${label}</div>`;
+  // Severity / route dot.
+  const dot = document.createElement("div");
+  dot.style.position = "relative";
+  dot.style.width = `${size}px`;
+  dot.style.height = `${size}px`;
+  dot.style.borderRadius = "50%";
+  dot.style.background = style.bg;
+  dot.style.border = `${ring}px solid ${style.ring}`;
+  dot.style.boxShadow = `0 0 14px ${style.glow}80, 0 0 24px ${style.glow}40`;
+  dot.style.display = "flex";
+  dot.style.alignItems = "center";
+  dot.style.justifyContent = "center";
+  dot.style.zIndex = "2";
+
+  if (m.severity || m.kind) {
+    const mark = document.createElement("span");
+    mark.style.font = "700 9px/1 system-ui";
+    mark.style.color = style.text;
+    mark.style.letterSpacing = "0.2px";
+    mark.textContent = "●";
+    dot.appendChild(mark);
+  }
+  container.appendChild(dot);
+
+  // Label (district name + value). Wrapped instead of nowrap so labels do not
+  // overflow / overlap on narrow mobile maps; key district value is preserved.
+  if (m.label) {
+    const label = document.createElement("div");
+    label.style.position = "absolute";
+    label.style.top = `calc(-${size}px - 6px)`;
+    label.style.left = "50%";
+    label.style.transform = "translateX(-50%)";
+    label.style.whiteSpace = "normal";
+    label.style.maxWidth = "90px";
+    label.style.font = "600 10px/1.2 var(--font-mono,'JetBrains Mono',monospace)";
+    label.style.color = "#e2e8f0";
+    label.style.textShadow = "0 0 7px #000, 0 0 4px #000";
+    label.style.padding = "1px 5px";
+    label.style.borderRadius = "4px";
+    label.style.background = "rgba(15,23,42,0.75)";
+    label.style.backdropFilter = "blur(4px)";
+    label.style.border = "1px solid rgba(255,255,255,0.12)";
+    label.style.pointerEvents = "none";
+    label.textContent = m.label;
+    container.appendChild(label);
+  }
+
+  return container;
 }
 
 function drawMarkers(
@@ -734,7 +804,9 @@ function drawMarkers(
 
     if (!marker) {
       const el = document.createElement("div");
-      el.innerHTML = html;
+      // markerHtml returns a real HTMLElement (never raw HTML), so append it
+      // directly instead of stringifying via innerHTML.
+      el.appendChild(html);
       const root = el.firstElementChild as HTMLElement;
       root.style.position = "relative";
       root.style.display = "flex";
@@ -754,7 +826,8 @@ function drawMarkers(
     } else {
       marker.setLngLat([m.lon, m.lat]);
       const el = marker.getElement();
-      el.innerHTML = html;
+      el.textContent = "";
+      el.appendChild(html);
       const root = el.firstElementChild as HTMLElement;
       root.style.cursor = "pointer";
       root.onclick = (ev) => {
