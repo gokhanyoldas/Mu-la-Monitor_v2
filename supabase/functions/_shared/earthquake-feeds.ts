@@ -19,8 +19,37 @@ export const MUGLA_BBOX = {
 
 const denoEnv = (globalThis as { Deno?: { env?: { get(name: string): string | undefined } } }).Deno?.env;
 
-export const AFAD_EVENTS_URL =
-  denoEnv?.get("AFAD_EARTHQUAKE_URL") ?? "https://afad.gov.tr/apiv2/event/getevents";
+export const AFAD_EVENTS_BASE_URL =
+  denoEnv?.get("AFAD_EARTHQUAKE_URL") ??
+  "https://servisnet.afad.gov.tr/apigateway/deprem/apiv2/event/filter";
+
+// AFAD filtre parametreleri (Muğla merkezi dar kutu). Tam URL istek anında
+// oluşturulur; başlangıç/bitiş UTC olarak son 7 günü kapsar.
+const AFAD_MIN_LAT = "36.2";
+const AFAD_MAX_LAT = "37.7";
+const AFAD_MIN_LON = "27.0";
+const AFAD_MAX_LON = "29.7";
+
+function pad2(n: number): string {
+  return String(n).padStart(2, "0");
+}
+
+/** YYYY-MM-DDTHH:mm:ss (UTC, zonasız) */
+function formatUtcSeconds(d: Date): string {
+  return `${d.getUTCFullYear()}-${pad2(d.getUTCMonth() + 1)}-${pad2(d.getUTCDate())}T${pad2(d.getUTCHours())}:${pad2(d.getUTCMinutes())}:${pad2(d.getUTCSeconds())}`;
+}
+
+/** AFAD event/filter isteği için son-7-günlük URL (istek anında oluşturulur). */
+function afadFilterUrl(base: string): string {
+  const now = new Date();
+  const end = formatUtcSeconds(now);
+  const start = formatUtcSeconds(new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000));
+  const sep = base.includes("?") ? "&" : "?";
+  return (
+    `${base}${sep}start=${encodeURIComponent(start)}&end=${encodeURIComponent(end)}` +
+    `&minlat=${AFAD_MIN_LAT}&maxlat=${AFAD_MAX_LAT}&minlon=${AFAD_MIN_LON}&maxlon=${AFAD_MAX_LON}&orderby=timedesc`
+  );
+}
 export const KANDILLI_EVENTS_URL =
   denoEnv?.get("KANDILLI_EARTHQUAKE_URL") ??
   "http://www.kandilli.org/kdeprem/english/kandilli_earthquake_data.php";
@@ -48,9 +77,14 @@ function num(value: unknown): number | null {
 
 function isoFromAfad(value: unknown): string | null {
   if (!value) return null;
-  // AFAD: "2026-12-26 12:34:56" veya ISO
+  // AFAD: "2026-12-26 12:34:56" veya ISO. Zonasız değerler UTC olarak kabul edilir.
   const raw = String(value).trim().replace(" ", "T");
-  const ms = Date.parse(raw);
+  let candidate = raw;
+  if (!/[Zz]$/.test(candidate) && !/[+-]\d{2}:?\d{2}$/.test(candidate)) {
+    // Zaman dilimi bilgisi yoksa UTC olarak ele al.
+    candidate += "Z";
+  }
+  const ms = Date.parse(candidate);
   return Number.isFinite(ms) ? new Date(ms).toISOString() : null;
 }
 
@@ -85,6 +119,7 @@ export function normalizeEarthquakeEvent(raw: any, source: "AFAD" | "Kandilli" |
   );
   const time = isoFromAfad(
     raw.time ??
+      raw.date ??
       raw.DateTime ??
       raw.datetime ??
       raw.dateTime ??
@@ -98,7 +133,7 @@ export function normalizeEarthquakeEvent(raw: any, source: "AFAD" | "Kandilli" |
   // M1.3 altı kayıtlara girmez; 3.0 üstü de dahil (büyük sarsıntılar daha önemli).
   if (magnitude !== null && magnitude < 1.3) return null;
   const id = String(
-    raw.id ?? raw.EventID ?? raw.event_id ?? raw.hash ?? `${source}-${time}-${lat}-${lon}`,
+    raw.id ?? raw.eventID ?? raw.EventID ?? raw.event_id ?? raw.hash ?? `${source}-${time}-${lat}-${lon}`,
   ).slice(0, 120);
   return {
     id,
@@ -234,7 +269,7 @@ export async function fetchTurkishEarthquakes(
   const fetchedAt = new Date().toISOString();
   const errors: string[] = [];
 
-  const afadPayload = await fetchJson(AFAD_EVENTS_URL, fetchImpl, timeoutMs);
+  const afadPayload = await fetchJson(afadFilterUrl(AFAD_EVENTS_BASE_URL), fetchImpl, timeoutMs);
   if (afadPayload !== null) {
     const events = parseAfadJson(afadPayload);
     if (events.length > 0) {
