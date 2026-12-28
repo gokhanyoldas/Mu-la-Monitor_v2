@@ -226,7 +226,12 @@ export const MapLibreMap = forwardRef<MapLibreMapRef, MapLibreMapProps>(
     });
     const [localHoverId, setLocalHoverId] = useState<string | null>(null);
     const [containerSize, setContainerSize] = useState<{ w: number; h: number } | null>(null);
+    const [mapErrorReason, setMapErrorReason] = useState<"webgl" | "csp/network" | "style-error" | "timeout" | null>(null);
     const initTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+    // Memoized WebGL probe: iOS Safari caps concurrent WebGL contexts, so we must
+    // not create+discard a throwaway canvas+context on every ResizeObserver tick.
+    // The result never changes at runtime, so compute it once and reuse.
+    const webGLSupportedRef = useRef<boolean | null>(null);
 
     const clearInitTimeout = useCallback(() => {
       if (initTimeoutRef.current) {
@@ -253,12 +258,29 @@ export const MapLibreMap = forwardRef<MapLibreMapRef, MapLibreMapProps>(
     const onUnavailableCb = useLatestCallback(onUnavailable);
 
     const isWebGLSupported = useCallback((): boolean => {
+      if (webGLSupportedRef.current !== null) {
+        return webGLSupportedRef.current;
+      }
+      let gl: WebGLRenderingContext | null = null;
       try {
         const canvas = document.createElement("canvas");
-        const gl = canvas.getContext("webgl") || canvas.getContext("experimental-webgl");
-        return Boolean(gl);
+        gl = (canvas.getContext("webgl") || canvas.getContext("experimental-webgl")) as WebGLRenderingContext | null;
+        webGLSupportedRef.current = Boolean(gl);
+        return webGLSupportedRef.current;
       } catch {
+        webGLSupportedRef.current = false;
         return false;
+      } finally {
+        // Explicitly release the throwaway WebGL context so iOS Safari's limited
+        // WebGL context pool is not exhausted by repeated probes (e.g. on resize
+        // / hidden-tab remount ticks).
+        if (gl) {
+          try {
+            gl.getExtension("WEBGL_lose_context")?.loseContext?.();
+          } catch {
+            // ignore
+          }
+        }
       }
     }, []);
 
@@ -272,6 +294,7 @@ export const MapLibreMap = forwardRef<MapLibreMapRef, MapLibreMapProps>(
       }
       initTimeoutRef.current = setTimeout(() => {
         if (!state.initialized && !state.unavailable) {
+          setMapErrorReason("timeout");
           setState({ map: null, initialized: false, unavailable: true });
           onUnavailableCb();
         }
@@ -305,6 +328,7 @@ export const MapLibreMap = forwardRef<MapLibreMapRef, MapLibreMapProps>(
         }
 
         if (!isWebGLSupported()) {
+          setMapErrorReason("webgl");
           setState({ map: null, initialized: false, unavailable: true });
           clearInitTimeout();
           onUnavailableCb();
@@ -340,6 +364,7 @@ export const MapLibreMap = forwardRef<MapLibreMapRef, MapLibreMapProps>(
             drawRoute(map, routeLine);
 
             setState((prev) => ({ ...prev, map, initialized: true }));
+            setMapErrorReason(null);
             clearInitTimeout();
             onLoadCb(map);
 
@@ -354,6 +379,12 @@ export const MapLibreMap = forwardRef<MapLibreMapRef, MapLibreMapProps>(
 
           map.on("error", (e) => {
             console.error("[MapLibreMap] map error:", e);
+            if (!state.initialized && !state.unavailable) {
+              setMapErrorReason("style-error");
+              setState({ map: null, initialized: false, unavailable: true });
+              clearInitTimeout();
+              onUnavailableCb();
+            }
           });
 
           // Hover district detection (mousemove + queryRenderedFeatures), throttled.
@@ -409,9 +440,11 @@ export const MapLibreMap = forwardRef<MapLibreMapRef, MapLibreMapProps>(
             });
             markersRef.current = new Map();
             setState({ map: null, initialized: false, unavailable: false });
+            setMapErrorReason(null);
             setLocalHoverId(null);
           };
         } catch {
+          setMapErrorReason("csp/network");
           setState({ map: null, initialized: false, unavailable: true });
           clearInitTimeout();
           onUnavailableCb();
@@ -536,8 +569,14 @@ export const MapLibreMap = forwardRef<MapLibreMapRef, MapLibreMapProps>(
           )}
           style={containerStyle}
           data-testid="map-unavailable"
+          data-map-error={mapErrorReason ?? undefined}
         >
           <span className="text-[10px] font-mono text-muted-foreground">{t("map.unavailable")}</span>
+          {mapErrorReason && (
+            <span className="text-[9px] font-mono text-muted-foreground/50 ml-1">
+              [{mapErrorReason}]
+            </span>
+          )}
         </div>
       );
     }
