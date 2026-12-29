@@ -482,17 +482,14 @@ export function normalizeMediaItems(rawItems = [], options = {}) {
       const institutions = extractInstitutions(text);
       const eventRegions = extractEventRegions(text);
       const magnitudes = extractMagnitudes(text);
-      const hasDate = [raw.published_at, raw.publishedAt, raw.published_date, raw.pubDate, raw.occurred_at, raw.created_at, raw.collected_at, raw.updated_at].some((v) => v !== undefined && v !== null && String(v).trim() !== "");
+      const hasDate = [raw.published_at, raw.publishedAt, raw.pubDate, raw.occurred_at, raw?.metadata?.published_at].some((v) => v !== undefined && v !== null && String(v).trim() !== "");
        if (!hasDate) { drop("geo"); continue; }
        const publishedAt = parseDate(
         raw.published_at ||
           raw.publishedAt ||
-          raw.published_date ||
           raw.pubDate ||
           raw.occurred_at ||
-          raw.created_at ||
-          raw.collected_at ||
-          raw.updated_at,
+          raw?.metadata?.published_at,
         now
       );
       if (now.getTime() - publishedAt.getTime() > 36 * 60 * 60 * 1000) { drop("geo"); continue; }
