@@ -10,6 +10,18 @@ describe("Digest magnitude (content-only rows)", () => {
     expect(extractMagnitudes(text)).toEqual([]);
   });
 
+  it("Toplam 2,5 saat süren deprem -> []", () => {
+    expect(extractMagnitudes("Toplam 2,5 saat süren deprem")).toEqual([]);
+  });
+
+  it("Büyüklüğü 4,2 olarak ölçüldü -> [4.2]", () => {
+    expect(extractMagnitudes("Büyüklüğü 4,2 olarak ölçüldü")).toEqual([4.2]);
+  });
+
+  it("büyüklüğü 4.2 olan deprem -> [4.2]", () => {
+    expect(extractMagnitudes("büyüklüğü 4.2 olan deprem")).toEqual([4.2]);
+  });
+
   it("extracts magnitude only when explicitly tied", () => {
     const item = {
       content: "Datça açıklarında 4.2 büyüklüğünde deprem - Yerel Basın",
@@ -32,5 +44,25 @@ describe("Digest magnitude (content-only rows)", () => {
     };
     const digest = buildMediaDigest({ items: [item], now: NOW });
     expect(digest.items).toHaveLength(0);
+  });
+
+  it("metadata.published_at accepted; 36h filter applies", () => {
+    const fresh = {
+      content: "Meta taze haber - Yerel Basın",
+      author: "Yerel Basın",
+      url: "https://example.com/meta-fresh",
+      metadata: { published_at: NOW.toISOString() },
+    };
+    const digest = buildMediaDigest({ items: [fresh], now: NOW });
+    expect(digest.items).toHaveLength(1);
+
+    const old = {
+      content: "Meta eski haber - Yerel Basın",
+      author: "Yerel Basın",
+      url: "https://example.com/meta-old",
+      metadata: { published_at: new Date(NOW.getTime() - 40 * 60 * 60 * 1000).toISOString() },
+    };
+    const digest2 = buildMediaDigest({ items: [old], now: NOW });
+    expect(digest2.items).toHaveLength(0);
   });
 });

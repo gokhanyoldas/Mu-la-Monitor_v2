@@ -1190,7 +1190,7 @@ export function extractMagnitudes(text = "") {
   const raw = cleanMediaText(String(text || ""));
   if (!raw) return [];
   const normalized = raw.toLocaleLowerCase("tr-TR");
-  const isQuakeContext = /(deprem|earthquake|tsunami|sarsıntı|sarsinti|\bm\s*\d|\bmag\b|magnitude)/i.test(normalized);
+  const isQuakeContext = /(deprem|earthquake|tsunami|sarsıntı|sarsinti|büyüklük|büyüklüğü|buyukluk|buyuklugu|\bm\s*\d|\bmag\b|magnitude)/i.test(normalized);
   if (!isQuakeContext) return [];
   const parseRaw = stripQuakeCoordinateNoise(raw);
 
@@ -1206,7 +1206,7 @@ export function extractMagnitudes(text = "") {
   // "3,5 saat", "1 saat 25 dakika", "3 sarsıntı" gibi sayılar KABUL EDİLMEZ.
 
   // M 4.2 / mag 4,2 / magnitude 4.2 / 4.2'lik
-  const prefixed = parseRaw.match(/(?:m|mag|magnitude)\s*(\d+[.,]\d+)/gi);
+  const prefixed = parseRaw.match(/\b(?:m|mag|magnitude)\s*(\d+[.,]\d+)/gi);
   prefixed?.forEach((match) => {
     const value = match.match(/(\d+[.,]\d+)/i);
     if (value) add(value[1]);
@@ -1223,6 +1223,13 @@ export function extractMagnitudes(text = "") {
   const plain = parseRaw.match(/(\d+[.,]\d+|\b[3-9]\b)\s*(?:büyüklüğünde|büyüklük|magnitude|shaking|sarsıntısı|sarsintisi)/gi);
   plain?.forEach((match) => {
     const value = match.match(/(\d+[.,]\d+|\b[3-9]\b)/);
+    if (value) add(value[0]);
+  });
+
+  // "büyüklüğü 4,2 olarak ölçüldü" / "büyüklüğü 4.2 olan deprem"
+  const buyuklugu = parseRaw.match(/büyüklüğü\s*(\d+[.,]\d+)/gi);
+  buyuklugu?.forEach((match) => {
+    const value = match.match(/(\d+[.,]\d+)/);
     if (value) add(value[0]);
   });
 
