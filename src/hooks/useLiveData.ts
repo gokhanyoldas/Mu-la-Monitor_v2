@@ -284,18 +284,11 @@ export function mergeLivePayload<T>(
         : 5 * 60 * 1000;
 
   // Tazelik için last_checked_at (son başarılı poll) öncekidir; sütun henüz
-  // yoksa (migration henüz uygulanmamışsa) fetched_at'e düşülür.
-  const chosenCheckedAt = usePayloadFresh
-    ? payloadFetchedAt
-    : (cacheLastCheckedAt ?? cacheFetchedAt ?? payloadFetchedAt);
-  const checkedMs = parseTime(chosenCheckedAt);
-  // Payload taze ve expires_at içermiyorsa eski cache expires_at'ı kullanma;
-  // fetched_at + TTL ile türet (aynı hatada donmuş satır "live" görünmesin).
-  const chosenExpiresAt =
-    (usePayloadFresh && typeof payloadObj.expires_at === "string" ? payloadObj.expires_at : null) ??
-    (!usePayloadFresh ? cacheRow?.expires_at ?? null : null) ??
-    (Number.isFinite(checkedMs) ? new Date(checkedMs + ttlMs).toISOString() : null);
-  const expiresMs = parseTime(chosenExpiresAt);
+  // yoksa (migration henüz uygulanmamışsa) fetched_at'e düşülür. Son kullanma
+  // zamanı last_checked_at + TTL'dir; cacheRow.expires_at okunmaz.
+  const checkedMs = parseTime(cacheLastCheckedAt ?? (usePayloadFresh ? payloadFetchedAt : cacheFetchedAt ?? payloadFetchedAt));
+  const expiresMs = Number.isFinite(checkedMs) ? checkedMs + ttlMs : Number.NaN;
+  const chosenExpiresAt = Number.isFinite(expiresMs) ? new Date(expiresMs).toISOString() : null;
   const ageMs = Number.isFinite(checkedMs) ? Date.now() - checkedMs : Number.POSITIVE_INFINITY;
   // Hata / stale bayrağı cacheRow üzerinden de gelir (data içeriğinde değil).
   const cacheError = (cacheRow as { error?: string | null })?.error;
@@ -309,7 +302,7 @@ export function mergeLivePayload<T>(
     cacheError != null ||
     merged.error != null;
   const isRealTime =
-    !stale && merged.is_real_time !== false && merged.isReference !== true;
+    !stale && merged.is_real_time !== false && merged.isReference !== true && merged.is_reference !== true;
 
   // Kartlardaki ölçüm tarihi (fetched_at) değişmez: sadece tazelik hesaplaması
   // last_checked_at üzerinden yapılır.
@@ -335,19 +328,31 @@ async function readPersistentCache<T>(type: DataType): Promise<T | null> {
     return null;
   }
 
-  const fetchedMs = parseTime(cacheRow.fetched_at);
-  const expiresMs = parseTime((cacheRow as { expires_at?: string | null }).expires_at);
   // Tazelik: last_checked_at (son başarılı poll) öncekidir; yoksa fetched_at.
   const checkedMs = parseTime(cacheRow.last_checked_at ?? cacheRow.fetched_at);
+  const ttlMs = cacheTtlMs(type);
+  const expiresMs = Number.isFinite(checkedMs) ? checkedMs + ttlMs : Number.NaN;
+  const ageMs = Number.isFinite(checkedMs) ? Date.now() - checkedMs : Number.POSITIVE_INFINITY;
+  const cachedData = cacheRow.data as { error?: unknown; stale?: boolean; is_real_time?: boolean; isReference?: boolean; is_reference?: boolean } | null;
+  const dataError = cachedData?.error;
+  const dataStale = cachedData?.stale === true;
   const stale =
     !Number.isFinite(checkedMs) ||
-    Date.now() - checkedMs > cacheTtlMs(type) ||
+    ageMs > ttlMs ||
     (Number.isFinite(expiresMs) && Date.now() >= expiresMs) ||
-    (cacheRow as { error?: string | null }).error != null;
+    cacheRow.error != null ||
+    dataError != null ||
+    dataStale;
+  // Son kullanma zamanı last_checked_at + TTL; eski expires_at stale yapmaz.
+  const chosenExpiresAt = Number.isFinite(expiresMs) ? new Date(expiresMs).toISOString() : null;
+  const isReference = cachedData?.isReference === true || cachedData?.is_reference === true;
+  const isRealTime = !stale && !isReference && cachedData?.is_real_time !== false;
   return {
     ...(cacheRow.data as object),
     stale,
     fetched_at: cacheRow.fetched_at,
+    expires_at: chosenExpiresAt,
+    is_real_time: isRealTime,
   } as T;
 }
 
@@ -361,27 +366,40 @@ async function selectLiveCacheRow(type: DataType): Promise<{
   fetched_at?: string | null;
   expires_at?: string | null;
   last_checked_at?: string | null;
+  error?: string | null;
 } | null> {
   let error: { message: string } | null = null;
   const { data: firstData, error: firstError } = await supabase
     .from("live_data_cache")
-    .select("data, fetched_at, expires_at, last_checked_at")
+    .select("data, fetched_at, expires_at, last_checked_at, error")
     .eq("data_type", type)
     .maybeSingle();
 
   if (!firstError && firstData) {
-    return firstData as { data?: unknown; fetched_at?: string | null; expires_at?: string | null; last_checked_at?: string | null };
+    return firstData as {
+      data?: unknown;
+      fetched_at?: string | null;
+      expires_at?: string | null;
+      last_checked_at?: string | null;
+      error?: string | null;
+    };
   }
 
   error = firstError ?? null;
   if (error && String(error.message).includes("last_checked_at")) {
     const { data: secondData, error: secondError } = await supabase
       .from("live_data_cache")
-      .select("data, fetched_at, expires_at")
+      .select("data, fetched_at, expires_at, error")
       .eq("data_type", type)
       .maybeSingle();
     if (!secondError && secondData) {
-      return secondData as { data?: unknown; fetched_at?: string | null; expires_at?: string | null; last_checked_at?: string | null };
+      return secondData as {
+        data?: unknown;
+        fetched_at?: string | null;
+        expires_at?: string | null;
+        last_checked_at?: string | null;
+        error?: string | null;
+      };
     }
     error = secondError ?? error;
   }
