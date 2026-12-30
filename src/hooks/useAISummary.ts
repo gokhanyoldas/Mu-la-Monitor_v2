@@ -555,15 +555,18 @@ export function useAISummary(type: SummaryType = "daily") {
             avgOccupancy: OFFICIAL_DAM_REFERENCE_AVG,
             latestSourceSummary: "REFERANS VERİ · DSİ / MUSKİ (8 Baraj Ort.)",
           };
-    const resolvedTourism =
-      tourismIntel.hotelOccupancyPct !== null
-        ? tourismIntel
-        : {
-            ...tourismIntel,
-            hotelOccupancyPct: OFFICIAL_TOURISM_REFERENCE.hotelOccupancyPct,
-            annualTourists: tourismIntel.annualTourists ?? OFFICIAL_TOURISM_REFERENCE.annualTourists,
-            occupancySourceSummary: `REFERANS VERİ · ${OFFICIAL_TOURISM_REFERENCE.hotelOccupancySource}`,
-          };
+    const resolvedTourism = {
+      ...tourismIntel,
+      hotelOccupancyPct:
+        tourismIntel.hotelOccupancyPct !== null
+          ? tourismIntel.hotelOccupancyPct
+          : OFFICIAL_TOURISM_REFERENCE.hotelOccupancyPct,
+      annualTourists: OFFICIAL_TOURISM_REFERENCE.annualTourists,
+      occupancySourceSummary:
+        tourismIntel.hotelOccupancyPct !== null
+          ? tourismIntel.occupancySourceSummary
+          : `REFERANS VERİ · ${OFFICIAL_TOURISM_REFERENCE.hotelOccupancySource}`,
+    };
     const resolvedSecurity =
       securityIntel.latestQuake || !storeQuakes.items[0]
         ? securityIntel
@@ -590,23 +593,38 @@ export function useAISummary(type: SummaryType = "daily") {
       lang
     );
     // Referans (varsayılan) değer kullanıldıysa özet asla "canlı" gibi sunulmaz.
-    const usesReference =
+    const sensorReference =
       [resolvedWeather, resolvedAq, resolvedTraffic].some(
         (v) => (v as { isReference?: boolean }).isReference
-      ) ||
+      );
+    const extraReference =
       String(resolvedDams.latestSourceSummary || "").includes("REFERANS") ||
       String(resolvedTourism.occupancySourceSummary || "").includes("REFERANS");
-    if (!usesReference) return pulse;
-    const note =
-      lang === "en"
-        ? "Note: some live readings are unavailable; reference values are shown."
-        : "Not: Bazı canlı ölçümler alınamadı; referans değerler gösteriliyor.";
-    return {
-      ...pulse,
-      summary: `${note}\n${pulse.summary}`,
-      generated_at: "",
-      sourceLabel: "KISMEN CANLI",
-    };
+    if (sensorReference) {
+      const note =
+        lang === "en"
+          ? "Note: some live readings are unavailable; reference values are shown."
+          : "Not: Bazı canlı ölçümler alınamadı; referans değerler gösteriliyor.";
+      return {
+        ...pulse,
+        summary: `${note}\n${pulse.summary}`,
+        generated_at: "",
+        sourceLabel: lang === "en" ? "Reference Data" : "Referans Veri",
+      };
+    }
+    if (extraReference) {
+      const label =
+        lang === "en"
+          ? "PARTLY LIVE"
+          : lang === "de"
+            ? "TEILWEISE LIVE"
+            : "KISMEN CANLI";
+      return {
+        ...pulse,
+        sourceLabel: label,
+      };
+    }
+    return pulse;
   }, [isPulse, weatherData, aqData, trafficData, damIntel, tourismIntel, securityIntel, storeQuakes.items, lang]);
 
   const [data, setData] = useState<AISummary | null>(null);
