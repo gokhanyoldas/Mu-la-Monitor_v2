@@ -1,17 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 
-// --- Deno global stub (edge functions use Deno.serve / Deno.env at module load) ---
-vi.stubGlobal("Deno", {
-  serve: vi.fn(),
-  env: { get: () => "" },
-} as any);
-
-// --- esm.sh supabase-js mock (Deno edge function import in _shared/cache.ts) ---
-vi.mock("https://esm.sh/@supabase/supabase-js@2", () => ({
-  createClient: vi.fn(() => ({})),
-}));
-
-// --- log module mock ---
+// --- log module mock (cache-core.ts and tomtom.ts use logError) ---
 const logErrorSpy = vi.hoisted(() => vi.fn());
 vi.mock("../../supabase/functions/_shared/log.ts", () => ({
   logError: logErrorSpy,
@@ -20,7 +9,13 @@ vi.mock("../../supabase/functions/_shared/log.ts", () => ({
   logEvent: vi.fn(),
 }));
 
-import { writeLiveCache, type CacheWriteResult, __resetSupportsLastCheckedAt } from "../../supabase/functions/_shared/cache.ts";
+import {
+  writeLiveCacheCore,
+  type CacheClient,
+  type CacheQuery,
+  type CacheWriteResult,
+  __resetSupportsLastCheckedAt,
+} from "../../supabase/functions/_shared/cache-core.ts";
 import { fetchTomTomSegment } from "../../supabase/functions/_shared/tomtom.ts";
 
 // ---------- mock Supabase client ----------
@@ -40,7 +35,7 @@ function makeClient(rows: Record<string, unknown>[], updateShouldFail = false, u
   const chain: MockChain = {
     select: vi.fn(() => chain),
     eq: vi.fn(() => chain),
-    limit: vi.fn(async () => ({ error: null })),
+    limit: vi.fn(() => chain),
     maybeSingle: vi.fn(async () => ({ data: stored, error: null })),
     update: vi.fn(() => ({
       eq: vi.fn(async () => {
@@ -56,25 +51,34 @@ function makeClient(rows: Record<string, unknown>[], updateShouldFail = false, u
     }),
   };
 
-  const client = {
-    from: vi.fn((_table: string) => chain),
+  const client: CacheClient = {
+    from: ((_table: string) => chain) as unknown as (table: string) => CacheQuery,
   };
 
   return { client, getStored: () => stored };
 }
 
 /**
- * `last_checked_at` sütununun yok olduğu gibi davranan istemci: `supportsLastCheckedAt`
- * kontrolü hatalı döner, ardından sütunsuz select/update/upsert ile çalışır.
+ * `last_checked_at` sütununun yok olduğu gibi davranan istemci: ilk `.maybeSingle()`
+ * (supportsLastCheckedAt sütun kontrolü) hatalı döner, ardından sütunsuz
+ * select/update/upsert ile çalışır.
  */
 function makeClientWithoutLastCheckedAt(rows: Record<string, unknown>[]) {
   let stored: Record<string, unknown> | null = rows.length > 0 ? rows[0] : null;
+  let maybeSingleCalls = 0;
 
   const chain: MockChain = {
     select: vi.fn(() => chain),
     eq: vi.fn(() => chain),
-    limit: vi.fn(async () => ({ error: { message: 'column "last_checked_at" does not exist' } })),
-    maybeSingle: vi.fn(async () => ({ data: stored, error: null })),
+    limit: vi.fn(() => chain),
+    maybeSingle: vi.fn(async () => {
+      maybeSingleCalls += 1;
+      if (maybeSingleCalls === 1) {
+        // supportsLastCheckedAt check: column does not exist
+        return { data: null, error: { message: 'column "last_checked_at" does not exist' } };
+      }
+      return { data: stored, error: null };
+    }),
     update: vi.fn(() => ({
       eq: vi.fn(async () => {
         if (stored) Object.assign(stored, { last_checked_at: "2026-12-30T10:00:00.000Z" });
@@ -87,8 +91,8 @@ function makeClientWithoutLastCheckedAt(rows: Record<string, unknown>[]) {
     }),
   };
 
-  const client = {
-    from: vi.fn((_table: string) => chain),
+  const client: CacheClient = {
+    from: ((_table: string) => chain) as unknown as (table: string) => CacheQuery,
   };
 
   return { client, getStored: () => stored };
@@ -96,11 +100,10 @@ function makeClientWithoutLastCheckedAt(rows: Record<string, unknown>[]) {
 
 const basePayload = { hotspots: [{ name: "Bodrum", density: 40 }], source: "TomTom" };
 
-describe("writeLiveCache — last_checked_at", () => {
+describe("writeLiveCacheCore — last_checked_at", () => {
   beforeEach(() => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date("2026-12-30T10:00:00Z"));
-    logErrorSpy.mockClear();
     __resetSupportsLastCheckedAt();
   });
 
@@ -118,13 +121,13 @@ describe("writeLiveCache — last_checked_at", () => {
     };
     const { client, getStored } = makeClient([existing]);
 
-    const result = await writeLiveCache(
+    const result = await writeLiveCacheCore(
+      client,
       "traffic_density",
       basePayload,
       5 * 60 * 1000,
       "TomTom",
       false,
-      client as unknown,
     );
 
     expect(result.skipped).toBe(true);
@@ -146,13 +149,13 @@ describe("writeLiveCache — last_checked_at", () => {
     const { client, getStored } = makeClient([existing]);
     const newPayload = { hotspots: [{ name: "Bodrum", density: 40 }], source: "TomTom" };
 
-    const result = await writeLiveCache(
+    const result = await writeLiveCacheCore(
+      client,
       "traffic_density",
       newPayload,
       5 * 60 * 1000,
       "TomTom",
       false,
-      client as unknown,
     );
 
     expect(result.written).toBe(true);
@@ -170,13 +173,13 @@ describe("writeLiveCache — last_checked_at", () => {
     };
     const { client, getStored } = makeClient([existing], true);
 
-    const result = await writeLiveCache(
+    const result = await writeLiveCacheCore(
+      client,
       "traffic_density",
       basePayload,
       5 * 60 * 1000,
       "TomTom",
       false,
-      client as unknown,
     );
 
     expect(result.written).toBe(false);
@@ -187,13 +190,13 @@ describe("writeLiveCache — last_checked_at", () => {
   });
 
   it("istemci yoksa no-client döner ve yazılmaz", async () => {
-    const result = await writeLiveCache(
+    const result = await writeLiveCacheCore(
+      null,
       "traffic_density",
       basePayload,
       5 * 60 * 1000,
       undefined,
       false,
-      null,
     );
 
     expect(result.skipped).toBe(true);
@@ -209,13 +212,13 @@ describe("writeLiveCache — last_checked_at", () => {
     };
     const { client, getStored } = makeClientWithoutLastCheckedAt([existing]);
 
-    const result = await writeLiveCache(
+    const result = await writeLiveCacheCore(
+      client,
       "traffic_density",
       basePayload,
       5 * 60 * 1000,
       "TomTom",
       false,
-      client as unknown,
     );
 
     // Sütun yok: skip olur ancak lastCheckedAt null (touche yapılmadı)
@@ -228,7 +231,7 @@ describe("writeLiveCache — last_checked_at", () => {
   });
 });
 
-// ---------- TomTom HTTP status logging (reference-data) ----------
+// ---------- TomTom HTTP status logging (_shared/tomtom.ts) ----------
 
 describe("reference-data — TomTom hata günlüğü", () => {
   const originalFetch = globalThis.fetch;

@@ -7,9 +7,18 @@
 // timestamps excluded) with the stored payload and skips the upsert when the
 // content is unchanged. saveRowIfChanged does the same for row-level tables
 // (social_trends, ai_summaries, anomaly_alerts, protocol_scrape_status).
+//
+// The Deno-free write/fallback logic lives in ./cache-core.ts; this module only
+// supplies the real Supabase client obtained via getServiceClient().
 
 import { createClient, type SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { hashContent } from "./content-hash.ts";
+import {
+  writeLiveCacheCore,
+  type CacheClient,
+  type CacheWriteResult,
+  __resetSupportsLastCheckedAt,
+} from "./cache-core.ts";
 import { logError } from "./log.ts";
 
 let client: SupabaseClient | null = null;
@@ -41,6 +50,9 @@ export interface CacheWriteOptions {
    */
   force?: boolean;
 }
+
+export type { CacheWriteResult };
+export { __resetSupportsLastCheckedAt };
 
 export async function readLiveCache<T = unknown>(
   dataType: string,
@@ -74,40 +86,6 @@ export async function readLiveCache<T = unknown>(
   };
 }
 
-export interface CacheWriteResult {
-  written: boolean;
-  skipped: boolean;
-  hash: string;
-  lastCheckedAt?: string | null;
-  reason?: "no-client" | "unchanged" | "error";
-  error?: string;
-}
-
-/**
- * `last_checked_at` sütunu migration henüz uygulanmamışsa olmayabilir.
- * Bu bayrak ilk hatada tespit edilir ve sonraki çağrılar için yeniden kullanılır.
- */
-let supportsLastCheckedAtCache: boolean | null = null;
-
-/** Test yardımı: sütun-desteği önbelleğini sıfırlar. */
-export function __resetSupportsLastCheckedAt(): void {
-  supportsLastCheckedAtCache = null;
-}
-
-async function supportsLastCheckedAt(client: SupabaseClient): Promise<boolean> {
-  if (supportsLastCheckedAtCache !== null) return supportsLastCheckedAtCache;
-  try {
-    const { error } = await client
-      .from("live_data_cache")
-      .select("last_checked_at")
-      .limit(1);
-    supportsLastCheckedAtCache = !error;
-  } catch {
-    supportsLastCheckedAtCache = false;
-  }
-  return supportsLastCheckedAtCache;
-}
-
 /**
  * Write a live_data_cache row only when its content changed.
  * Volatile timestamps are ignored for the comparison, so a cron run that
@@ -126,55 +104,7 @@ export async function writeLiveCache(
 ): Promise<CacheWriteResult> {
   const client = sb ?? getServiceClient();
   if (!client) return { written: false, skipped: true, hash: "", reason: "no-client" };
-
-  const supportsLC = await supportsLastCheckedAt(client);
-
-  const hash = await safeHash(payload);
-  const selectCols = supportsLC ? "data, error, last_checked_at" : "data, error";
-  const { data: existing, error: selectError } = await client
-    .from("live_data_cache")
-    .select(selectCols)
-    .eq("data_type", dataType)
-    .maybeSingle();
-
-  if (selectError) {
-    // Fail open: a failed read must not prevent the refresh.
-    logError("live_data_cache", selectError, { dataType, phase: "hash-check" });
-  } else if (!forceWrites && existing?.data && !existing.error && hash) {
-    const existingHash = await safeHash(existing.data);
-    if (existingHash && existingHash === hash) {
-      // Veri değişmedi ancak çekim başarılı: yalnızca "son kontrol" zamanını tazele.
-      const now = new Date().toISOString();
-      if (supportsLC) {
-        const { error: touchError } = await client
-          .from("live_data_cache")
-          .update({ last_checked_at: now })
-          .eq("data_type", dataType);
-        if (touchError) {
-          logError("live_data_cache", touchError, { dataType, phase: "touch-last-checked" });
-          return { written: false, skipped: false, hash, reason: "error", error: touchError.message };
-        }
-      }
-      return { written: false, skipped: true, hash, lastCheckedAt: supportsLC ? now : null, reason: "unchanged" };
-    }
-  }
-
-  const now = new Date().toISOString();
-  const upsertPayload: Record<string, unknown> = {
-    data_type: dataType,
-    data: payload,
-    fetched_at: now,
-    expires_at: new Date(Date.now() + ttlMs).toISOString(),
-    source: source ?? null,
-    error: null,
-  };
-  if (supportsLC) upsertPayload.last_checked_at = now;
-  const { error } = await client.from("live_data_cache").upsert(upsertPayload, { onConflict: "data_type" });
-  if (error) {
-    logError("live_data_cache", error, { dataType, phase: "write" });
-    return { written: false, skipped: false, hash, reason: "error", error: error.message };
-  }
-  return { written: true, skipped: false, hash, lastCheckedAt: supportsLC ? now : null };
+  return writeLiveCacheCore(client as unknown as CacheClient, dataType, payload, ttlMs, source, forceWrites);
 }
 
 export async function writeCacheError(dataType: string, message: string): Promise<void> {
@@ -205,15 +135,6 @@ export async function writeCacheError(dataType: string, message: string): Promis
     { onConflict: "data_type" },
   );
   if (insertError) logError("live_data_cache", insertError, { dataType, phase: "error-insert" });
-}
-
-async function safeHash(value: unknown): Promise<string> {
-  try {
-    return await hashContent(value);
-  } catch (err) {
-    logError("_shared/content-hash", err, { phase: "hash" });
-    return "";
-  }
 }
 
 export interface SaveIfChangedOptions<T extends Record<string, unknown>> {
@@ -264,7 +185,7 @@ export async function saveRowIfChanged<T extends Record<string, unknown>>(
 
   const hashInput = opts.hashInput
     ?? ((row: T) => pick(row as Record<string, unknown>, opts.fields));
-  const hash = await safeHash(hashInput(opts.row));
+  const hash = await hashContent(hashInput(opts.row));
   const selectCols = opts.select ?? "*";
 
   let query = sb.from(opts.table).select(selectCols).match(opts.match);
@@ -278,8 +199,8 @@ export async function saveRowIfChanged<T extends Record<string, unknown>>(
   const existing = (Array.isArray(existingRows) ? existingRows[0] : existingRows) as Row | undefined;
   if (existing) {
     const existingHash = opts.hashInput
-      ? await safeHash(opts.hashInput(existing as T))
-      : await safeHash(pick(existing, opts.fields));
+      ? await hashContent(opts.hashInput(existing as T))
+      : await hashContent(pick(existing, opts.fields));
     if (hash && existingHash && existingHash === hash) {
       return { written: false, skipped: true, hash, reason: "unchanged" };
     }
