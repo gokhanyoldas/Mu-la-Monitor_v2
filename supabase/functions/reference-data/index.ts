@@ -5,6 +5,7 @@ import { authorizeRequest, buildRateLimitResponse, checkRateLimit } from '../_sh
 import { readLiveCache, writeLiveCache, writeCacheError, getServiceClient } from '../_shared/cache.ts';
 import { recordSourceHealth } from '../_shared/source-health.ts';
 import { logCron, logWarn, logError } from '../_shared/log.ts';
+import { fetchTomTomSegment } from '../_shared/tomtom.ts';
 import { mergeTrafficHotspots, type TrafficHotspot } from '../_shared/traffic.ts';
 import { mapWithConcurrency } from '../_shared/fetch.ts';
 
@@ -34,23 +35,6 @@ const TRAFFIC_POINTS: { name: string; lat: number; lon: number }[] = [
   { name: 'Seydikemer',   lat: 36.6900, lon: 29.3500 },
   { name: 'Kavaklıdere',  lat: 37.4800, lon: 28.3400 },
 ];
-
-// TomTom Traffic Flow "Segment Data": tek noktaya en yakın yol parçasının gerçek
-// anlık hızını döndürür. Tıkanıklık yüzdesi = 1 - current/freeflow.
-async function fetchTomTomSegment(apiKey: string, lat: number, lon: number): Promise<{ speed: number; freeFlow: number; density: number; frc?: string; confidence?: number }> {
-  const url = `https://api.tomtom.com/traffic/services/4/flowSegmentData/absolute/18/json?point=${lat},${lon}&unit=kmph&key=${apiKey}`;
-  const res = await fetch(url, { signal: AbortSignal.timeout(8000) });
-  if (!res.ok) throw new Error(`TomTom ${res.status}`);
-  const body = await res.json();
-  const seg = body?.flowSegmentData;
-  if (!seg) throw new Error('TomTom bos yanit');
-  const speed = Number(seg.currentSpeed ?? 0);
-  const freeFlow = Number(seg.freeFlowSpeed) || speed || 1;
-  // yol kapali ise anlik hiz 0 olur → tam tikali kabul et
-  let density = seg.roadClosure ? 100 : Math.round((1 - speed / freeFlow) * 100);
-  density = Math.min(100, Math.max(0, density));
-  return { speed: Math.round(speed), freeFlow: Math.round(freeFlow), density, frc: seg.frc, confidence: seg.confidence };
-}
 
 async function fetchTrafficDensity() {
   const apiKey = Deno.env.get('TOMTOM_API_KEY') ?? '';
@@ -461,7 +445,8 @@ async function fetchLifeQuality() {
   };
 }
 
-Deno.serve(async (req: Request) => {
+if (typeof Deno !== "undefined") {
+  Deno.serve(async (req: Request) => {
   const preflight = handleCorsPreflight(req, true);
   if (preflight) return preflight;
 
@@ -569,3 +554,4 @@ Deno.serve(async (req: Request) => {
     );
   }
 });
+}

@@ -58,6 +58,7 @@ export interface TrafficDensitySnapshot {
   isReference?: boolean;
   fetched_at?: string;
   updated_at?: string;
+  last_checked_at?: string;
 }
 
 // Map reference data types to their edge function
@@ -250,7 +251,14 @@ function parseTime(value: unknown): number {
  */
 export function mergeLivePayload<T>(
   payload: T | null,
-  cacheRow: { data?: unknown; fetched_at?: string | null; expires_at?: string | null } | null,
+  cacheRow: {
+    data?: unknown;
+    fetched_at?: string | null;
+    expires_at?: string | null;
+    last_checked_at?: string | null;
+    error?: string | null;
+    stale?: boolean | null;
+} | null,
   type: DataType,
 ): T | null {
   if (!payload) return null;
@@ -259,6 +267,7 @@ export function mergeLivePayload<T>(
   const payloadFetchedAt =
     typeof payloadObj.fetched_at === "string" ? payloadObj.fetched_at : null;
   const cacheFetchedAt = cacheRow?.fetched_at ?? null;
+  const cacheLastCheckedAt = cacheRow?.last_checked_at ?? null;
   const payloadMs = parseTime(payloadFetchedAt);
   const cacheMs = parseTime(cacheFetchedAt);
   const usePayloadFresh =
@@ -273,27 +282,42 @@ export function mergeLivePayload<T>(
       : REFERENCE_TYPES.has(type)
         ? 30 * 60 * 1000
         : 5 * 60 * 1000;
-  const fetchedMs = parseTime(chosenFetchedAt);
+
+  // Tazelik için last_checked_at (son başarılı poll) öncekidir; sütun henüz
+  // yoksa (migration henüz uygulanmamışsa) fetched_at'e düşülür.
+  const chosenCheckedAt = usePayloadFresh
+    ? payloadFetchedAt
+    : (cacheLastCheckedAt ?? cacheFetchedAt ?? payloadFetchedAt);
+  const checkedMs = parseTime(chosenCheckedAt);
   // Payload taze ve expires_at içermiyorsa eski cache expires_at'ı kullanma;
   // fetched_at + TTL ile türet (aynı hatada donmuş satır "live" görünmesin).
   const chosenExpiresAt =
     (usePayloadFresh && typeof payloadObj.expires_at === "string" ? payloadObj.expires_at : null) ??
     (!usePayloadFresh ? cacheRow?.expires_at ?? null : null) ??
-    (Number.isFinite(fetchedMs) ? new Date(fetchedMs + ttlMs).toISOString() : null);
+    (Number.isFinite(checkedMs) ? new Date(checkedMs + ttlMs).toISOString() : null);
   const expiresMs = parseTime(chosenExpiresAt);
-  const ageMs = Number.isFinite(fetchedMs) ? Date.now() - fetchedMs : Number.POSITIVE_INFINITY;
+  const ageMs = Number.isFinite(checkedMs) ? Date.now() - checkedMs : Number.POSITIVE_INFINITY;
+  // Hata / stale bayrağı cacheRow üzerinden de gelir (data içeriğinde değil).
+  const cacheError = (cacheRow as { error?: string | null })?.error;
+  const cacheStaleFlag = (cacheRow as { stale?: boolean })?.stale;
   const stale =
-    !Number.isFinite(fetchedMs) ||
+    !Number.isFinite(checkedMs) ||
     ageMs > ttlMs ||
-    (Number.isFinite(expiresMs) && Date.now() >= expiresMs);
+    (Number.isFinite(expiresMs) && Date.now() >= expiresMs) ||
+    cacheStaleFlag === true ||
+    merged.stale === true ||
+    cacheError != null ||
+    merged.error != null;
   const isRealTime =
     !stale && merged.is_real_time !== false && merged.isReference !== true;
 
+  // Kartlardaki ölçüm tarihi (fetched_at) değişmez: sadece tazelik hesaplaması
+  // last_checked_at üzerinden yapılır.
   return {
     ...merged,
     fetched_at: chosenFetchedAt ?? null,
     expires_at: chosenExpiresAt ?? null,
-    stale: stale || merged.stale === true,
+    stale: stale,
     is_real_time: isRealTime,
   } as T;
 }
@@ -304,23 +328,64 @@ function cacheTtlMs(type: DataType): number {
 
 async function readPersistentCache<T>(type: DataType): Promise<T | null> {
   if (!isSupabaseRuntimeAvailable(isSupabaseClientConfigured)) return null;
-  const { data, error } = await supabase
-    .from("live_data_cache")
-    .select("data, fetched_at, expires_at")
-    .eq("data_type", type)
-    .maybeSingle();
-  if (error) {
-    markSupabaseUnavailableIfFatal(error, `live_data_cache:${type}`);
+
+  const cacheRow = await selectLiveCacheRow(type);
+  if (cacheRow == null || !cacheRow.data) {
+    markSupabaseUnavailableIfFatal(null, `live_data_cache:${type}`);
     return null;
   }
-  if (!data?.data) return null;
-  const fetchedMs = parseTime(data.fetched_at);
-  const expiresMs = parseTime((data as { expires_at?: string | null }).expires_at);
+
+  const fetchedMs = parseTime(cacheRow.fetched_at);
+  const expiresMs = parseTime((cacheRow as { expires_at?: string | null }).expires_at);
+  // Tazelik: last_checked_at (son başarılı poll) öncekidir; yoksa fetched_at.
+  const checkedMs = parseTime(cacheRow.last_checked_at ?? cacheRow.fetched_at);
   const stale =
-    !Number.isFinite(fetchedMs) ||
-    Date.now() - fetchedMs > cacheTtlMs(type) ||
-    (Number.isFinite(expiresMs) && Date.now() >= expiresMs);
-  return { ...(data.data as object), stale, fetched_at: data.fetched_at } as T;
+    !Number.isFinite(checkedMs) ||
+    Date.now() - checkedMs > cacheTtlMs(type) ||
+    (Number.isFinite(expiresMs) && Date.now() >= expiresMs) ||
+    (cacheRow as { error?: string | null }).error != null;
+  return {
+    ...(cacheRow.data as object),
+    stale,
+    fetched_at: cacheRow.fetched_at,
+  } as T;
+}
+
+/**
+ * `live_data_cache` tek satırını okur. `last_checked_at` sütunu migration
+ * henüz uygulanmamışsa olmayabilir; bu durumda sütunsuz bir select'e düşülür
+ * (sorgu kırılmaz).
+ */
+async function selectLiveCacheRow(type: DataType): Promise<{
+  data?: unknown;
+  fetched_at?: string | null;
+  expires_at?: string | null;
+  last_checked_at?: string | null;
+} | null> {
+  let error: { message: string } | null = null;
+  const { data: firstData, error: firstError } = await supabase
+    .from("live_data_cache")
+    .select("data, fetched_at, expires_at, last_checked_at")
+    .eq("data_type", type)
+    .maybeSingle();
+
+  if (!firstError && firstData) {
+    return firstData as { data?: unknown; fetched_at?: string | null; expires_at?: string | null; last_checked_at?: string | null };
+  }
+
+  error = firstError ?? null;
+  if (error && String(error.message).includes("last_checked_at")) {
+    const { data: secondData, error: secondError } = await supabase
+      .from("live_data_cache")
+      .select("data, fetched_at, expires_at")
+      .eq("data_type", type)
+      .maybeSingle();
+    if (!secondError && secondData) {
+      return secondData as { data?: unknown; fetched_at?: string | null; expires_at?: string | null; last_checked_at?: string | null };
+    }
+    error = secondError ?? error;
+  }
+  return null;
 }
 
 export function liveDataQueryKey(type: DataType, extraBody?: Record<string, unknown>) {
@@ -369,11 +434,7 @@ export function liveDataQueryOptions<T = any>(
               // The old code spread cache data over the live payload and forced
               // the old cache fetched_at, so an unchanged-write (frozen) row was
               // displayed as current even though the handler returned fresh data.
-              const cacheRow = await supabase
-                .from("live_data_cache")
-                .select("data, fetched_at, expires_at")
-                .eq("data_type", type)
-                .maybeSingle();
+              const cacheRow = await selectLiveCacheRow(type);
               resolved = mergeLivePayload<T>(payload, cacheRow, type) ?? payload;
             } else {
               resolved = null;
@@ -426,12 +487,18 @@ export function useLiveData<T = any>(
     if (!isEnabled || !isSupabaseClientConfigured) return;
 
     return subscribeToRealtimeTable("live_data_cache", (payload) => {
-      const row = payload.new as { data_type?: string; data?: T; fetched_at?: string | null } | undefined;
+      const row = payload.new as {
+        data_type?: string;
+        data?: T;
+        fetched_at?: string | null;
+        last_checked_at?: string | null;
+      } | undefined;
       if (!row || row.data_type !== type || row.data == null) return;
       // Realtime satırı live_data_cache tablosunun gerçek kaydını taşır;
-      // fetched_at bilgisini payload'e merge ed (bayrak dökülmelerini önler).
+      // fetched_at (ölçüm tarihi) değişmez; last_checked_at tazelik bayrağı olarak kullanılır.
       const merged = { ...(row.data as object) } as Record<string, unknown>;
       if (row.fetched_at) merged.fetched_at = row.fetched_at;
+      if (row.last_checked_at) merged.last_checked_at = row.last_checked_at;
       queryClientRef.current.setQueryData(
         liveDataQueryKey(type, extraBodyRef.current),
         merged as T

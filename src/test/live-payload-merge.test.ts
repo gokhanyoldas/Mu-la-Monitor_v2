@@ -3,6 +3,8 @@ import { mergeLivePayload } from "@/hooks/useLiveData";
 
 const fresh = new Date().toISOString();
 const stale = new Date(Date.now() - 10 * 24 * 3600 * 1000).toISOString();
+const veryOld = new Date(Date.now() - 20 * 24 * 3600 * 1000).toISOString();
+const nowChecked = new Date().toISOString();
 
 describe("mergeLivePayload — donmuş cache", () => {
   it("canlı payload, eski cache fetched_at'ini ezer", () => {
@@ -49,5 +51,86 @@ describe("mergeLivePayload — donmuş cache", () => {
     expect(merged.fetched_at).toBe(fresh);
     expect(merged.source).toBe("payload");
     expect(merged.stale).toBe(false);
+  });
+});
+
+describe("mergeLivePayload — last_checked_at tazelik", () => {
+  const payload = {
+    hotspots: [{ name: "Bodrum", density: 40 }],
+    source: "TomTom",
+  };
+
+  it("payload çok eski, cache last_checked_at yakın → stale değil (ölçüm tarihi cache fetched_at kalır)", () => {
+    const merged = mergeLivePayload(
+      { ...payload, fetched_at: veryOld },
+      {
+        data: payload,
+        fetched_at: stale,
+        last_checked_at: nowChecked,
+      },
+      "traffic_density",
+    ) as any;
+
+    expect(merged.fetched_at).toBe(stale); // cache fetched_at (ölçüm tarihi değişmez)
+    expect(merged.stale).toBe(false);      // last_checked_at yakın → taze
+  });
+
+  it("payload ve cache fetched_at eşittir, last_checked_at eski → stale", () => {
+    const merged = mergeLivePayload(
+      { ...payload, fetched_at: stale },
+      {
+        data: payload,
+        fetched_at: stale,
+        last_checked_at: stale,
+      },
+      "traffic_density",
+    ) as any;
+
+    expect(merged.stale).toBe(true);
+  });
+
+  it("last_checked_at yoksa (migration yapılmamış) fetched_at'e düşülür → stale", () => {
+    const merged = mergeLivePayload(
+      { ...payload, fetched_at: stale },
+      {
+        data: payload,
+        fetched_at: stale,
+      },
+      "traffic_density",
+    ) as any;
+
+    expect(merged.stale).toBe(true);
+  });
+
+  it("error doluysa stale=true (taze görünmez)", () => {
+    const merged = mergeLivePayload(
+      { ...payload, fetched_at: nowChecked },
+      {
+        data: payload,
+        fetched_at: nowChecked,
+        last_checked_at: nowChecked,
+        error: "TomTom API hatası",
+      },
+      "traffic_density",
+    ) as any;
+
+    expect(merged.stale).toBe(true);
+    expect(merged.is_real_time).toBe(false);
+  });
+
+  it("payload daha yeniyse payload fetched_at kazanır ve taze sayılır", () => {
+    const merged = mergeLivePayload(
+      { ...payload, fetched_at: fresh },
+      {
+        data: payload,
+        fetched_at: stale,
+        last_checked_at: nowChecked,
+      },
+      "traffic_density",
+    ) as any;
+
+    expect(merged.fetched_at).toBe(fresh); // payload fetched_at kazanır
+    expect(merged.stale).toBe(false);
+    expect(merged.is_real_time).toBe(true);
   });
 });
