@@ -87,10 +87,11 @@ describe("Edge Functions quota hardening", () => {
   describe("reference-data — bounded TomTom burst + cache-first", () => {
     const src = readFnSource("reference-data");
 
-    it("TomTom segment fetch has an 8s timeout and res.ok check", () => {
-      expect(src).toContain("signal: AbortSignal.timeout(8000)");
-      expect(src).toContain("if (!res.ok)");
-      expect(src).toContain("throw new Error(`TomTom");
+    it("TomTom segment fetch has an 8s timeout and res.ok check (in _shared/tomtom.ts)", () => {
+      const tomtomSrc = fs.readFileSync(path.join(ROOT, "supabase/functions/_shared/tomtom.ts"), "utf8");
+      expect(tomtomSrc).toContain("signal: AbortSignal.timeout(8000)");
+      expect(tomtomSrc).toContain("if (!res.ok)");
+      expect(tomtomSrc).toContain("throw new Error(`TomTom");
     });
 
     it("TomTom district burst uses mapWithConcurrency with limit 3", () => {

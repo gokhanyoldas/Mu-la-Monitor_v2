@@ -256,7 +256,9 @@ export function mergeLivePayload<T>(
     fetched_at?: string | null;
     expires_at?: string | null;
     last_checked_at?: string | null;
-  } | null,
+    error?: string | null;
+    stale?: boolean | null;
+} | null,
   type: DataType,
 ): T | null {
   if (!payload) return null;

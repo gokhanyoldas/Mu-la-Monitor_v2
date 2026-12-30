@@ -84,9 +84,37 @@ export interface CacheWriteResult {
 }
 
 /**
+ * `last_checked_at` sütunu migration henüz uygulanmamışsa olmayabilir.
+ * Bu bayrak ilk hatada tespit edilir ve sonraki çağrılar için yeniden kullanılır.
+ */
+let supportsLastCheckedAtCache: boolean | null = null;
+
+/** Test yardımı: sütun-desteği önbelleğini sıfırlar. */
+export function __resetSupportsLastCheckedAt(): void {
+  supportsLastCheckedAtCache = null;
+}
+
+async function supportsLastCheckedAt(client: SupabaseClient): Promise<boolean> {
+  if (supportsLastCheckedAtCache !== null) return supportsLastCheckedAtCache;
+  try {
+    const { error } = await client
+      .from("live_data_cache")
+      .select("last_checked_at")
+      .limit(1);
+    supportsLastCheckedAtCache = !error;
+  } catch {
+    supportsLastCheckedAtCache = false;
+  }
+  return supportsLastCheckedAtCache;
+}
+
+/**
  * Write a live_data_cache row only when its content changed.
  * Volatile timestamps are ignored for the comparison, so a cron run that
  * returns identical data does not write (or Realtime-broadcast) the row.
+ *
+ * `last_checked_at` sütunu mevcut değilse (migration henüz uygulanmamışsa)
+ * eski select/update/upsert şeklinde çalışır; `lastCheckedAt` null döner.
  */
 export async function writeLiveCache(
   dataType: string,
@@ -99,10 +127,13 @@ export async function writeLiveCache(
   const client = sb ?? getServiceClient();
   if (!client) return { written: false, skipped: true, hash: "", reason: "no-client" };
 
+  const supportsLC = await supportsLastCheckedAt(client);
+
   const hash = await safeHash(payload);
+  const selectCols = supportsLC ? "data, error, last_checked_at" : "data, error";
   const { data: existing, error: selectError } = await client
     .from("live_data_cache")
-    .select("data, error, last_checked_at")
+    .select(selectCols)
     .eq("data_type", dataType)
     .maybeSingle();
 
@@ -114,36 +145,36 @@ export async function writeLiveCache(
     if (existingHash && existingHash === hash) {
       // Veri değişmedi ancak çekim başarılı: yalnızca "son kontrol" zamanını tazele.
       const now = new Date().toISOString();
-      const { error: touchError } = await client
-        .from("live_data_cache")
-        .update({ last_checked_at: now })
-        .eq("data_type", dataType);
-      if (touchError) {
-        logError("live_data_cache", touchError, { dataType, phase: "touch-last-checked" });
-        return { written: false, skipped: false, hash, reason: "error", error: touchError.message };
+      if (supportsLC) {
+        const { error: touchError } = await client
+          .from("live_data_cache")
+          .update({ last_checked_at: now })
+          .eq("data_type", dataType);
+        if (touchError) {
+          logError("live_data_cache", touchError, { dataType, phase: "touch-last-checked" });
+          return { written: false, skipped: false, hash, reason: "error", error: touchError.message };
+        }
       }
-      return { written: false, skipped: true, hash, lastCheckedAt: now, reason: "unchanged" };
+      return { written: false, skipped: true, hash, lastCheckedAt: supportsLC ? now : null, reason: "unchanged" };
     }
   }
 
   const now = new Date().toISOString();
-  const { error } = await client.from("live_data_cache").upsert(
-    {
-      data_type: dataType,
-      data: payload,
-      fetched_at: now,
-      expires_at: new Date(Date.now() + ttlMs).toISOString(),
-      source: source ?? null,
-      error: null,
-      last_checked_at: now,
-    },
-    { onConflict: "data_type" },
-  );
+  const upsertPayload: Record<string, unknown> = {
+    data_type: dataType,
+    data: payload,
+    fetched_at: now,
+    expires_at: new Date(Date.now() + ttlMs).toISOString(),
+    source: source ?? null,
+    error: null,
+  };
+  if (supportsLC) upsertPayload.last_checked_at = now;
+  const { error } = await client.from("live_data_cache").upsert(upsertPayload, { onConflict: "data_type" });
   if (error) {
     logError("live_data_cache", error, { dataType, phase: "write" });
     return { written: false, skipped: false, hash, reason: "error", error: error.message };
   }
-  return { written: true, skipped: false, hash, lastCheckedAt: now };
+  return { written: true, skipped: false, hash, lastCheckedAt: supportsLC ? now : null };
 }
 
 export async function writeCacheError(dataType: string, message: string): Promise<void> {

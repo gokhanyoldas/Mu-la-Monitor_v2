@@ -4,7 +4,6 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 vi.stubGlobal("Deno", {
   serve: vi.fn(),
   env: { get: () => "" },
-  env: { get: (_key: string) => "" },
 } as any);
 
 // --- esm.sh supabase-js mock (Deno edge function import in _shared/cache.ts) ---
@@ -21,14 +20,15 @@ vi.mock("../../supabase/functions/_shared/log.ts", () => ({
   logEvent: vi.fn(),
 }));
 
-import { writeLiveCache, type CacheWriteResult } from "../../supabase/functions/_shared/cache.ts";
-import { fetchTomTomSegment } from "../../supabase/functions/reference-data/index.ts";
+import { writeLiveCache, type CacheWriteResult, __resetSupportsLastCheckedAt } from "../../supabase/functions/_shared/cache.ts";
+import { fetchTomTomSegment } from "../../supabase/functions/_shared/tomtom.ts";
 
 // ---------- mock Supabase client ----------
 
 interface MockChain {
   select: ReturnType<typeof vi.fn>;
   eq: ReturnType<typeof vi.fn>;
+  limit: ReturnType<typeof vi.fn>;
   maybeSingle: ReturnType<typeof vi.fn>;
   update: ReturnType<typeof vi.fn>;
   upsert: ReturnType<typeof vi.fn>;
@@ -40,6 +40,7 @@ function makeClient(rows: Record<string, unknown>[], updateShouldFail = false, u
   const chain: MockChain = {
     select: vi.fn(() => chain),
     eq: vi.fn(() => chain),
+    limit: vi.fn(async () => ({ error: null })),
     maybeSingle: vi.fn(async () => ({ data: stored, error: null })),
     update: vi.fn(() => ({
       eq: vi.fn(async () => {
@@ -62,6 +63,37 @@ function makeClient(rows: Record<string, unknown>[], updateShouldFail = false, u
   return { client, getStored: () => stored };
 }
 
+/**
+ * `last_checked_at` sütununun yok olduğu gibi davranan istemci: `supportsLastCheckedAt`
+ * kontrolü hatalı döner, ardından sütunsuz select/update/upsert ile çalışır.
+ */
+function makeClientWithoutLastCheckedAt(rows: Record<string, unknown>[]) {
+  let stored: Record<string, unknown> | null = rows.length > 0 ? rows[0] : null;
+
+  const chain: MockChain = {
+    select: vi.fn(() => chain),
+    eq: vi.fn(() => chain),
+    limit: vi.fn(async () => ({ error: { message: 'column "last_checked_at" does not exist' } })),
+    maybeSingle: vi.fn(async () => ({ data: stored, error: null })),
+    update: vi.fn(() => ({
+      eq: vi.fn(async () => {
+        if (stored) Object.assign(stored, { last_checked_at: "2026-12-30T10:00:00.000Z" });
+        return { error: null };
+      }),
+    })),
+    upsert: vi.fn(async (payload: unknown) => {
+      stored = payload as Record<string, unknown>;
+      return { error: null };
+    }),
+  };
+
+  const client = {
+    from: vi.fn((_table: string) => chain),
+  };
+
+  return { client, getStored: () => stored };
+}
+
 const basePayload = { hotspots: [{ name: "Bodrum", density: 40 }], source: "TomTom" };
 
 describe("writeLiveCache — last_checked_at", () => {
@@ -69,6 +101,7 @@ describe("writeLiveCache — last_checked_at", () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date("2026-12-30T10:00:00Z"));
     logErrorSpy.mockClear();
+    __resetSupportsLastCheckedAt();
   });
 
   afterEach(() => {
@@ -166,6 +199,32 @@ describe("writeLiveCache — last_checked_at", () => {
     expect(result.skipped).toBe(true);
     expect(result.reason).toBe("no-client");
     expect(result.written).toBe(false);
+  });
+
+  it("last_checked_at sütunu yoksa eski select/upsert'e düşer, lastCheckedAt null döner", async () => {
+    const now = "2026-12-30T10:00:00.000Z";
+    const existing = {
+      data: basePayload,
+      error: null,
+    };
+    const { client, getStored } = makeClientWithoutLastCheckedAt([existing]);
+
+    const result = await writeLiveCache(
+      "traffic_density",
+      basePayload,
+      5 * 60 * 1000,
+      "TomTom",
+      false,
+      client as unknown,
+    );
+
+    // Sütun yok: skip olur ancak lastCheckedAt null (touche yapılmadı)
+    expect(result.skipped).toBe(true);
+    expect(result.reason).toBe("unchanged");
+    expect(result.lastCheckedAt).toBeNull();
+    const stored = getStored();
+    // upsert'ta last_checked_at yazılmamış
+    expect(stored!.last_checked_at).toBeUndefined();
   });
 });
 
