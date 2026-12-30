@@ -162,8 +162,8 @@ function getAqiLabelEn(aqi: number, _fallbackLabel?: string): string {
 }
 
 export interface DynamicCityPulseInput {
-  weather?: { temperature?: number | string | null; condition?: string | null } | null;
-  airQuality?: { aqi?: number | string | null; aqi_label?: string | null } | null;
+  weather?: { temperature?: number | string | null; condition?: string | null; fetched_at?: string | null } | null;
+  airQuality?: { aqi?: number | string | null; aqi_label?: string | null; fetched_at?: string | null } | null;
   traffic?: {
     hotspots?: TrafficHotspotLike[];
     zones?: TrafficHotspotLike[];
@@ -327,9 +327,13 @@ export function buildDynamicCityPulse(
           ? ` (${security.latestQuake.depthKm} km depth)`
           : ` (${security.latestQuake.depthKm} km derinlik)`
         : "";
+    const quakeDate = security.latestQuake.occurredAt
+      ? new Date(security.latestQuake.occurredAt).toLocaleString(lang === "en" ? "en-GB" : "tr-TR", { dateStyle: "short", timeStyle: "short" })
+      : null;
+    const datePart = quakeDate ? (isEn ? ` on ${quakeDate}` : ` (${quakeDate})`) : "";
     securityPart = isEn
-      ? `Latest earthquake record: ${loc} — M${security.latestQuake.magnitude.toFixed(1)}${depthPart}.`
-      : `Son deprem kaydı: ${loc} — M${security.latestQuake.magnitude.toFixed(1)}${depthPart}.`;
+      ? `Latest earthquake record: ${loc} — M${security.latestQuake.magnitude.toFixed(1)}${depthPart}${datePart}.`
+      : `Son deprem kaydı: ${loc} — M${security.latestQuake.magnitude.toFixed(1)}${depthPart}${datePart}.`;
   } else if (security.publicOrderEvents.length > 0) {
     securityPart = isEn
       ? `${security.publicOrderEvents.length} recent public order updates are being monitored.`
@@ -342,9 +346,12 @@ export function buildDynamicCityPulse(
   const p4 = `4. ${tourismPart} ${securityPart}`;
 
   const timestamps = [
+    weather?.fetched_at ?? null,
+    airQuality?.fetched_at ?? null,
     dams.latestMeasuredAt,
     tourism.latestMeasuredAt,
     security.latestMeasuredAt,
+    security.latestQuake?.occurredAt ?? null,
   ]
     .filter((ts): ts is string => Boolean(ts && !Number.isNaN(new Date(ts).getTime())))
     .sort((a, b) => new Date(b).getTime() - new Date(a).getTime());

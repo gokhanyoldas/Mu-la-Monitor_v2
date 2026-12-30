@@ -205,3 +205,55 @@ describe("refresh-traffic-live migration", () => {
     expect(sql).not.toMatch(/jobname = '(?!refresh-traffic-live)[^']+'/);
   });
 });
+
+describe("Dynamic City Pulse card timestamp & quake date", () => {
+  const NOW = Date.parse("2026-12-27T12:00:00.000Z");
+
+  const baseInput = (overrides: Partial<DynamicCityPulseInput> = {}): DynamicCityPulseInput => ({
+    weather: { temperature: 21, condition: "Güneşli", fetched_at: null },
+    airQuality: { aqi: 26, fetched_at: null },
+    traffic: null,
+    dams: { avgOccupancy: 80, verifiedCount: 1, latestSourceSummary: "test", latestMeasuredAt: null },
+    tourism: { hotelOccupancyPct: 68, annualTourists: null, occupancySourceSummary: "test", latestMeasuredAt: null },
+    security: { latestQuake: null, publicOrderEvents: [], latestSourceSummary: "test", latestMeasuredAt: null },
+    ...overrides,
+  });
+
+  it("uses weather.fetched_at as the card timestamp when it is the newest", () => {
+    const weatherFetchedAt = new Date(NOW - 5 * 60_000).toISOString();
+    const pulse = buildDynamicCityPulse(
+      baseInput({
+        weather: { temperature: 21, condition: "Güneşli", fetched_at: weatherFetchedAt },
+        airQuality: { aqi: 26, fetched_at: new Date(NOW - 120 * 60_000).toISOString() },
+      }),
+      "tr",
+      NOW
+    );
+    expect(pulse.generated_at).toBe(weatherFetchedAt);
+  });
+
+  it("shows the earthquake date in the Turkish 'Son deprem' row", () => {
+    const occurredAt = new Date(NOW - 90 * 60_000).toISOString();
+    const pulse = buildDynamicCityPulse(
+      baseInput({
+        security: {
+          latestQuake: {
+            id: "q1",
+            magnitude: 4.2,
+            location: "Fethiye",
+            depthKm: 10,
+            occurredAt,
+            sourceName: "USGS",
+          },
+          publicOrderEvents: [],
+          latestSourceSummary: "test",
+          latestMeasuredAt: null,
+        },
+      }),
+      "tr",
+      NOW
+    );
+    expect(pulse.summary).toContain("Son deprem kaydı");
+    expect(pulse.summary).toContain("2026");
+  });
+});
