@@ -253,7 +253,7 @@ describe("Dynamic City Pulse card timestamp & quake date", () => {
       "tr",
       NOW
     );
-    expect(pulse.summary).toContain("Son deprem kaydı");
+    expect(pulse.summary).toContain("Muğla ve çevresinde son deprem");
     expect(pulse.summary).toContain("2026");
   });
 });

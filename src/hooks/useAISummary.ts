@@ -24,6 +24,7 @@ import {
   OFFICIAL_TOURISM_REFERENCE,
   eaqiToTurkishLabel,
 } from "@/data/officialReferenceData";
+import { formatCompact, formatTemperature } from "@/lib/format";
 import { useMonitorStore, selectEarthquakes } from "@/store/useMonitorStore";
 import {
   getTrafficFreshness,
@@ -218,9 +219,9 @@ export function buildDynamicCityPulse(
     const cond = weather?.condition ? ` (${translateText(weather.condition, "en")})` : "";
     if (hasTemp && hasAqi) {
       const label = getAqiLabelEn(aqiNum, airQuality?.aqi_label ?? undefined);
-      p1 = `1. Temperature across Muğla is ${weather!.temperature}°C${cond}, with air quality at EAQI ${aqiNum} (${label}).`;
+      p1 = `1. Temperature across Muğla is ${formatTemperature(tempNum, "en")}${cond}, with air quality at EAQI ${aqiNum} (${label}).`;
     } else if (hasTemp) {
-      p1 = `1. Temperature across Muğla is ${weather!.temperature}°C${cond}; live air quality reading is pending.`;
+      p1 = `1. Temperature across Muğla is ${formatTemperature(tempNum, "en")}${cond}; live air quality reading is pending.`;
     } else if (hasAqi) {
       const label = getAqiLabelEn(aqiNum, airQuality?.aqi_label ?? undefined);
       p1 = `1. Air quality across Muğla is at EAQI ${aqiNum} (${label}); live temperature reading is pending.`;
@@ -231,12 +232,12 @@ export function buildDynamicCityPulse(
     const cond = weather?.condition ? ` (${translateText(weather.condition, "tr")})` : "";
     if (hasTemp && hasAqi) {
       const label = getAqiLabelTr(aqiNum, airQuality?.aqi_label ?? undefined);
-      p1 = `1. Muğla genelinde sıcaklık ${weather!.temperature}°C${cond}, hava kalitesi EAQI ${aqiNum} (${label}) seviyesindedir.`;
+      p1 = `1. Muğla genelinde sıcaklık ${formatTemperature(tempNum, "tr")}${cond}, hava kalitesi EAQI ${aqiNum} (${label}) seviyesindedir.`;
     } else if (hasTemp) {
-      p1 = `1. Muğla genelinde sıcaklık ${weather!.temperature}°C${cond}; hava kalitesi için güncel ölçüm bekleniyor.`;
+      p1 = `1. Muğla genelinde sıcaklık ${formatTemperature(tempNum, "tr")}${cond}; hava kalitesi için ölçüm bekleniyor.`;
     } else if (hasAqi) {
       const label = getAqiLabelTr(aqiNum, airQuality?.aqi_label ?? undefined);
-      p1 = `1. Muğla hava kalitesi EAQI ${aqiNum} (${label}) seviyesindedir; güncel sıcaklık ölçümü bekleniyor.`;
+      p1 = `1. Muğla hava kalitesi EAQI ${aqiNum} (${label}) seviyesindedir; sıcaklık ölçümü bekleniyor.`;
     } else {
       p1 = "1. Muğla genelinde hava durumu ve hava kalitesi için canlı meteoroloji ölçümü bekleniyor.";
     }
@@ -250,7 +251,7 @@ export function buildDynamicCityPulse(
       : `2. Latest dam occupancy reading is pending (${damSource}).`
     : dams.avgOccupancy !== null
       ? `2. Doğrulanmış kaynaklara göre Muğla barajlarında ortalama doluluk %${dams.avgOccupancy} seviyesindedir (${dams.latestSourceSummary}).`
-      : `2. Barajlar için güncel ölçüm bekleniyor (${dams.latestSourceSummary}).`;
+      : `2. Barajlar için ölçüm bekleniyor (${dams.latestSourceSummary}).`;
 
   // 3. Canlı Trafik (TomTom hotspots — sabit Menteşe %32 yok)
   //    Tazelik yalnızca hotspot fetched_at'inden gelir; 60 dakikadan eski
@@ -297,24 +298,24 @@ export function buildDynamicCityPulse(
   if (isEn) {
     if (tourism.hotelOccupancyPct !== null) {
       const annualPart = tourism.annualTourists
-        ? `, with ${tourism.annualTourists} annual visitors`
+        ? `, with ${formatCompact(tourism.annualTourists, "en")} annual visitors`
         : "";
       tourismPart = `Current hotel occupancy is ${tourism.hotelOccupancyPct}%${annualPart} (${tourSource}).`;
     } else if (tourism.annualTourists) {
-      tourismPart = `Current hotel occupancy reading is pending; annual visitor figure stands at ${tourism.annualTourists}.`;
+      tourismPart = `Current hotel occupancy reading is pending; annual visitor figure stands at ${formatCompact(tourism.annualTourists, "en")}.`;
     } else {
       tourismPart = "Current hotel occupancy data is pending.";
     }
   } else {
     if (tourism.hotelOccupancyPct !== null) {
       const annualPart = tourism.annualTourists
-        ? `, yıllık ${tourism.annualTourists} ziyaretçi`
+        ? `, yıllık ${formatCompact(tourism.annualTourists, "tr")} ziyaretçi`
         : "";
-      tourismPart = `Turizmde güncel otel doluluğu %${tourism.hotelOccupancyPct}${annualPart} (${tourism.occupancySourceSummary}).`;
+      tourismPart = `Turizmde otel doluluğu %${tourism.hotelOccupancyPct}${annualPart} (${tourism.occupancySourceSummary}).`;
     } else if (tourism.annualTourists) {
-      tourismPart = `Turizmde otel doluluğu için güncel ölçüm bekleniyor; yıllık ziyaretçi verisi ${tourism.annualTourists}.`;
+      tourismPart = `Turizmde otel doluluğu için ölçüm bekleniyor; yıllık ziyaretçi verisi ${formatCompact(tourism.annualTourists, "tr")}.`;
     } else {
-      tourismPart = "Turizmde güncel otel doluluğu verisi bekleniyor.";
+      tourismPart = "Turizmde otel doluluğu verisi bekleniyor.";
     }
   }
 
@@ -333,7 +334,7 @@ export function buildDynamicCityPulse(
     const datePart = quakeDate ? (isEn ? ` on ${quakeDate}` : ` (${quakeDate})`) : "";
     securityPart = isEn
       ? `Latest earthquake record: ${loc} — M${security.latestQuake.magnitude.toFixed(1)}${depthPart}${datePart}.`
-      : `Son deprem kaydı: ${loc} — M${security.latestQuake.magnitude.toFixed(1)}${depthPart}${datePart}.`;
+      : `Muğla ve çevresinde son deprem: ${loc} — M${security.latestQuake.magnitude.toFixed(1)}${depthPart}${datePart}.`;
   } else if (security.publicOrderEvents.length > 0) {
     securityPart = isEn
       ? `${security.publicOrderEvents.length} recent public order updates are being monitored.`
@@ -343,7 +344,8 @@ export function buildDynamicCityPulse(
       ? "No critical earthquake records detected in Muğla and surrounding areas."
       : "Muğla ve çevresinde güncel kritik deprem kaydı bulunmuyor.";
   }
-  const p4 = `4. ${tourismPart} ${securityPart}`;
+  const p4 = `4. ${tourismPart}`;
+  const p5 = securityPart;
 
   const timestamps = [
     weather?.fetched_at ?? null,
@@ -358,7 +360,7 @@ export function buildDynamicCityPulse(
 
   return {
     type: "pulse",
-    summary: sanitizeSummary(`${p1}\n${p2}\n${p3}\n${p4}`),
+    summary: sanitizeSummary(`${p1}\n${p2}\n${p3}\n${p4}\n${p5}`),
     generated_at: timestamps[0] || new Date().toISOString(),
     sourceLabel: "Canlı Göstergeler & Doğrulanmış Kaynaklar",
   };
@@ -591,7 +593,9 @@ export function useAISummary(type: SummaryType = "daily") {
     const usesReference =
       [resolvedWeather, resolvedAq, resolvedTraffic].some(
         (v) => (v as { isReference?: boolean }).isReference
-      );
+      ) ||
+      String(resolvedDams.latestSourceSummary || "").includes("REFERANS") ||
+      String(resolvedTourism.occupancySourceSummary || "").includes("REFERANS");
     if (!usesReference) return pulse;
     const note =
       lang === "en"
@@ -601,7 +605,7 @@ export function useAISummary(type: SummaryType = "daily") {
       ...pulse,
       summary: `${note}\n${pulse.summary}`,
       generated_at: "",
-      sourceLabel: lang === "en" ? "Reference Data" : "Referans Veri",
+      sourceLabel: "KISMEN CANLI",
     };
   }, [isPulse, weatherData, aqData, trafficData, damIntel, tourismIntel, securityIntel, storeQuakes.items, lang]);
 
