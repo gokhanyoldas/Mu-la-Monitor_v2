@@ -5,7 +5,7 @@ import { authorizeRequest, buildRateLimitResponse, checkRateLimit } from '../_sh
 import { readLiveCache, writeLiveCache, writeCacheError, getServiceClient } from '../_shared/cache.ts';
 import { recordSourceHealth } from '../_shared/source-health.ts';
 import { logCron, logWarn, logError } from '../_shared/log.ts';
-import { fetchTomTomSegment } from './_shared/tomtom.ts';
+import { fetchTomTomSegment } from '../_shared/tomtom.ts';
 import { mergeTrafficHotspots, type TrafficHotspot } from '../_shared/traffic.ts';
 import { mapWithConcurrency } from '../_shared/fetch.ts';
 
