@@ -89,7 +89,8 @@ describe("Edge Functions quota hardening", () => {
 
     it("TomTom segment fetch has an 8s timeout and res.ok check", () => {
       expect(src).toContain("signal: AbortSignal.timeout(8000)");
-      expect(src).toContain("if (!res.ok) throw new Error(`TomTom");
+      expect(src).toContain("if (!res.ok)");
+      expect(src).toContain("throw new Error(`TomTom");
     });
 
     it("TomTom district burst uses mapWithConcurrency with limit 3", () => {

@@ -37,10 +37,25 @@ const TRAFFIC_POINTS: { name: string; lat: number; lon: number }[] = [
 
 // TomTom Traffic Flow "Segment Data": tek noktaya en yakın yol parçasının gerçek
 // anlık hızını döndürür. Tıkanıklık yüzdesi = 1 - current/freeflow.
-async function fetchTomTomSegment(apiKey: string, lat: number, lon: number): Promise<{ speed: number; freeFlow: number; density: number; frc?: string; confidence?: number }> {
+export async function fetchTomTomSegment(apiKey: string, lat: number, lon: number): Promise<{ speed: number; freeFlow: number; density: number; frc?: string; confidence?: number }> {
   const url = `https://api.tomtom.com/traffic/services/4/flowSegmentData/absolute/18/json?point=${lat},${lon}&unit=kmph&key=${apiKey}`;
   const res = await fetch(url, { signal: AbortSignal.timeout(8000) });
-  if (!res.ok) throw new Error(`TomTom ${res.status}`);
+  if (!res.ok) {
+    const status = res.status;
+    let bodyPreview = "";
+    try {
+      bodyPreview = await res.text();
+    } catch {
+      // body okunamazsa boş bırak
+    }
+    logError("reference-data", new Error(`TomTom HTTP ${status}`), {
+      phase: "traffic",
+      status,
+      body: bodyPreview.slice(0, 200),
+      // API anahtarı URL içinde olduğundan URL asla loglanmaz.
+    });
+    throw new Error(`TomTom ${status}`);
+  }
   const body = await res.json();
   const seg = body?.flowSegmentData;
   if (!seg) throw new Error('TomTom bos yanit');
@@ -461,7 +476,8 @@ async function fetchLifeQuality() {
   };
 }
 
-Deno.serve(async (req: Request) => {
+if (typeof Deno !== "undefined") {
+  Deno.serve(async (req: Request) => {
   const preflight = handleCorsPreflight(req, true);
   if (preflight) return preflight;
 
@@ -569,3 +585,4 @@ Deno.serve(async (req: Request) => {
     );
   }
 });
+}

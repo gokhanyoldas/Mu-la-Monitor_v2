@@ -27,6 +27,7 @@ export interface CacheRead<T> {
   data: T;
   fetched_at: string;
   expires_at: string | null;
+  last_checked_at: string | null;
   fresh: boolean;
   ageMs: number;
 }
@@ -49,7 +50,7 @@ export async function readLiveCache<T = unknown>(
   if (!sb) return null;
   const { data, error } = await sb
     .from("live_data_cache")
-    .select("data, fetched_at, expires_at")
+    .select("data, fetched_at, expires_at, last_checked_at")
     .eq("data_type", dataType)
     .maybeSingle();
   if (error || !data) return null;
@@ -67,6 +68,7 @@ export async function readLiveCache<T = unknown>(
     data: data.data as T,
     fetched_at: data.fetched_at,
     expires_at: data.expires_at ?? null,
+    last_checked_at: data.last_checked_at ?? null,
     fresh,
     ageMs,
   };
@@ -76,6 +78,7 @@ export interface CacheWriteResult {
   written: boolean;
   skipped: boolean;
   hash: string;
+  lastCheckedAt?: string | null;
   reason?: "no-client" | "unchanged" | "error";
   error?: string;
 }
@@ -91,14 +94,15 @@ export async function writeLiveCache(
   ttlMs: number,
   source?: string,
   forceWrites = false,
+  sb?: SupabaseClient,
 ): Promise<CacheWriteResult> {
-  const sb = getServiceClient();
-  if (!sb) return { written: false, skipped: true, hash: "", reason: "no-client" };
+  const client = sb ?? getServiceClient();
+  if (!client) return { written: false, skipped: true, hash: "", reason: "no-client" };
 
   const hash = await safeHash(payload);
-  const { data: existing, error: selectError } = await sb
+  const { data: existing, error: selectError } = await client
     .from("live_data_cache")
-    .select("data, error")
+    .select("data, error, last_checked_at")
     .eq("data_type", dataType)
     .maybeSingle();
 
@@ -108,12 +112,22 @@ export async function writeLiveCache(
   } else if (!forceWrites && existing?.data && !existing.error && hash) {
     const existingHash = await safeHash(existing.data);
     if (existingHash && existingHash === hash) {
-      return { written: false, skipped: true, hash, reason: "unchanged" };
+      // Veri değişmedi ancak çekim başarılı: yalnızca "son kontrol" zamanını tazele.
+      const now = new Date().toISOString();
+      const { error: touchError } = await client
+        .from("live_data_cache")
+        .update({ last_checked_at: now })
+        .eq("data_type", dataType);
+      if (touchError) {
+        logError("live_data_cache", touchError, { dataType, phase: "touch-last-checked" });
+        return { written: false, skipped: false, hash, reason: "error", error: touchError.message };
+      }
+      return { written: false, skipped: true, hash, lastCheckedAt: now, reason: "unchanged" };
     }
   }
 
   const now = new Date().toISOString();
-  const { error } = await sb.from("live_data_cache").upsert(
+  const { error } = await client.from("live_data_cache").upsert(
     {
       data_type: dataType,
       data: payload,
@@ -121,6 +135,7 @@ export async function writeLiveCache(
       expires_at: new Date(Date.now() + ttlMs).toISOString(),
       source: source ?? null,
       error: null,
+      last_checked_at: now,
     },
     { onConflict: "data_type" },
   );
@@ -128,7 +143,7 @@ export async function writeLiveCache(
     logError("live_data_cache", error, { dataType, phase: "write" });
     return { written: false, skipped: false, hash, reason: "error", error: error.message };
   }
-  return { written: true, skipped: false, hash };
+  return { written: true, skipped: false, hash, lastCheckedAt: now };
 }
 
 export async function writeCacheError(dataType: string, message: string): Promise<void> {
