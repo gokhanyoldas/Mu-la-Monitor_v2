@@ -91,6 +91,10 @@ vi.mock("@/components/dashboard/sections/ProtocolSection", () => ({
   ProtocolSection: () => <div data-testid="protocol-source-note">Protocol Section</div>,
 }));
 
+vi.mock("@/components/dashboard/sections/SocialIntelSection", () => ({
+  SocialIntelSection: () => <div data-testid="social-intel-test-panel" />,
+}));
+
 const renderIndex = async (route: string) => {
   // Dynamic import after vi.resetModules() so mocked modules (incl. React.lazy
   // dynamic imports such as ProtocolSection) resolve through vi.mock.
@@ -168,9 +172,9 @@ describe("Public Citizen Tab Gating — Mutfak/Salon Separation", () => {
 
       await waitForAuthSettled();
 
-      // Citizen tabs are visible
-      expect(screen.getByRole("button", { name: "Genel Bakış" })).toBeInTheDocument();
+      // The merged Social tab is the sole public landing tab.
       expect(screen.getByRole("button", { name: "Sosyal" })).toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "Genel Bakış" })).not.toBeInTheDocument();
 
       // Internal tabs are hidden from guests
       expect(screen.queryByText("Diyagram")).not.toBeInTheDocument();

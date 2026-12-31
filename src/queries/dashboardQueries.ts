@@ -353,6 +353,7 @@ export interface RawSocialPostRow {
   platform?: string | null;
   content?: string | null;
   sentiment?: string | null;
+  district?: string | null;
   region?: string | null;
   author?: string | null;
   url?: string | null;
@@ -366,7 +367,7 @@ export function socialPostsQueryOptions(limit = 120) {
     queryFn: () =>
       safeOrderedSelect<RawSocialPostRow>(
         "social_posts",
-        "id, platform, content, sentiment, region, author, url, published_at, keywords_matched",
+        "id, platform, content, sentiment, district, region, author, url, published_at, keywords_matched",
         "published_at",
         false,
         limit,
