@@ -1,10 +1,11 @@
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import { MessageCircle, MapPin } from "lucide-react";
 import { useTranslation } from "@/hooks/useTranslation";
 import { DISTRICTS } from "@/data/districts";
 import { useMonitorStore, selectActiveDistrict, selectSocialFeed } from "@/store/useMonitorStore";
 import type { MonitorSocialItem } from "@/store/useMonitorStore";
 import { DashboardPanel } from "../DashboardPanel";
+import { decodeHtmlEntities } from "@/lib/muglaRelevance";
 
 const normalizeDistrict = (value: string) =>
   value
@@ -44,6 +45,25 @@ function redactPersonalIdentifiers(value: string, author?: string): string {
     .trim();
 }
 
+const NEWS_PLATFORMS = ["news", "google_news", "local_rss"];
+
+/** RSS kayıtlarındaki HTML kalıntılarını ve tekrar eden başlığı temizler. */
+export function cleanFeedText(value: string): string {
+  const text = decodeHtmlEntities(value.replace(/&nbsp;/g, " "))
+    .replace(/<[^>]*>/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  const repeatAt = text.length > 50 ? text.indexOf(text.slice(0, 25), 25) : -1;
+  return repeatAt > 0 ? text.slice(0, repeatAt).trim() : text;
+}
+
+/** İlçesi ve Muğla ile ilgisi olmayan acil durum kayıtları (ör. yurt dışı depremleri). */
+function isForeignEmergency(item: MonitorSocialItem): boolean {
+  return item.platform.toLowerCase() === "emergency_feed"
+    && !resolveSocialPostDistrict(item)
+    && !/muğla/i.test(item.content);
+}
+
 function formatPublishedAt(value: string, locale: string): string | null {
   const date = new Date(value);
   if (!Number.isFinite(date.getTime())) return null;
@@ -54,6 +74,7 @@ export function SocialPostFeed() {
   const { lang } = useTranslation();
   const feed = useMonitorStore(selectSocialFeed);
   const activeDistrict = useMonitorStore(selectActiveDistrict);
+  const [showAll, setShowAll] = useState(false);
   const locale = lang === "en" ? "en-US" : lang === "de" ? "de-DE" : "tr-TR";
 
   const posts = useMemo(() => {
@@ -62,10 +83,15 @@ export function SocialPostFeed() {
     );
     return recentFirst
       .filter((item) => !activeDistrict || resolveSocialPostDistrict(item)?.slug === activeDistrict)
+      .filter((item) => !isForeignEmergency(item))
       .map((item) => ({
         item,
         district: resolveSocialPostDistrict(item),
-        content: redactPersonalIdentifiers(item.content, item.author).slice(0, 320),
+        content: redactPersonalIdentifiers(
+          cleanFeedText(item.content),
+          // Haberde "author" yayın kuruluşudur; kişi adı gibi gizlenmez.
+          NEWS_PLATFORMS.includes(item.platform.toLowerCase()) ? undefined : item.author,
+        ).slice(0, 320),
         publishedAt: formatPublishedAt(item.publishedAt, locale),
       }))
       .filter(({ content }) => content.length > 0);
@@ -74,18 +100,18 @@ export function SocialPostFeed() {
   return (
     <div data-testid="social-post-feed">
       <DashboardPanel
-        title={lang === "en" ? "Social stream" : "Sosyal akış"}
+        title={lang === "en" ? "Highlights" : "Öne çıkanlar"}
         icon={<MessageCircle size={14} aria-hidden="true" />}
         badge={String(posts.length)}
         badgeVariant="info"
       >
         {posts.length ? (
-          <ol className="space-y-3" aria-label={lang === "en" ? "Social posts" : "Sosyal içerik kartları"}>
-            {posts.map(({ item, district, content, publishedAt }, index) => (
+          <ol className="divide-y divide-border/50" aria-label={lang === "en" ? "Social posts" : "Sosyal içerik kartları"}>
+            {(showAll ? posts : posts.slice(0, 6)).map(({ item, district, content, publishedAt }, index) => (
               <li
                 key={item.id || `${item.platform}-${item.publishedAt}-${index}`}
                 data-testid="social-post-card"
-                className="rounded-lg border border-border/60 bg-card/70 p-3 sm:p-4"
+                className="py-4 first:pt-1"
               >
                 <div className="mb-2 flex flex-wrap items-center gap-2 text-[10px] font-mono text-muted-foreground">
                   <span className="rounded-full border border-border/60 px-2 py-0.5">
@@ -105,7 +131,7 @@ export function SocialPostFeed() {
                         : lang === "en" ? "Neutral sentiment" : "Nötr"}
                   </span>
                 </div>
-                <p className="break-words text-sm leading-relaxed text-foreground/90">{content}</p>
+                <p className="break-words text-base font-medium leading-snug text-foreground">{content}</p>
               </li>
             ))}
           </ol>
@@ -113,6 +139,18 @@ export function SocialPostFeed() {
           <p data-testid="social-feed-empty" className="rounded-lg border border-dashed border-border/60 px-4 py-6 text-center text-sm text-muted-foreground">
             {lang === "en" ? "No social posts to show for this filter." : "Bu filtrede gösterilecek sosyal içerik yok."}
           </p>
+        )}
+        {posts.length > 6 && (
+          <button
+            type="button"
+            aria-expanded={showAll}
+            onClick={() => setShowAll((v) => !v)}
+            className="mt-2 min-h-[44px] text-sm text-primary hover:underline"
+          >
+            {showAll
+              ? lang === "en" ? "Show less" : "Daha az göster"
+              : lang === "en" ? `Show all ${posts.length}` : `Tümünü göster (${posts.length})`}
+          </button>
         )}
       </DashboardPanel>
     </div>

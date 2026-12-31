@@ -1,4 +1,4 @@
-import React, { Suspense, useEffect } from "react";
+import React, { Suspense, useEffect, useState } from "react";
 import { Send } from "lucide-react";
 import { useTranslation } from "@/hooks/useTranslation";
 import { DashboardHeader, resolveTelegramChannelUrl, type DashboardTab } from "@/components/dashboard/DashboardHeader";
@@ -73,6 +73,7 @@ const Index = () => {
     : activeTab;
   const isSosyal = effectiveTab === "sosyal" || effectiveTab === "genel";
   const metricOrder = DEFAULT_METRIC_ORDER;
+  const [showCityData, setShowCityData] = useState(false);
 
   const { data: weatherData } = useLiveData<any>("weather", { refetchInterval: 15 * 60 * 1000 });
   const { data: aqData } = useLiveData<any>("air_quality", { refetchInterval: 30 * 60 * 1000 });
@@ -279,6 +280,29 @@ const Index = () => {
     },
   };
 
+  const latestQuake = storeQuakes.items
+    .filter((q) => Number.isFinite(q.magnitude) && inMuglaBBox(q.lat, q.lng))
+    .sort((a, b) => new Date(b.occurredAt ?? 0).getTime() - new Date(a.occurredAt ?? 0).getTime())[0];
+  const nowTiles = [
+    {
+      key: "quake",
+      label: lang === "en" ? "Latest earthquake" : "Son deprem",
+      value: latestQuake ? formatMagnitude(latestQuake.magnitude, lang) : "—",
+      note: latestQuake?.location ?? (lang === "en" ? "No data" : "Veri yok"),
+      tab: "guvenlik" as DashboardTab,
+    },
+    ...(["Hava", "AQI", "Baraj", "Otel Doluluk"] as const).map((key) => {
+      const item = allMetricsMap[key];
+      return {
+        key,
+        label: t(item.label),
+        value: translate(item.value),
+        note: item.isReference ? (lang === "en" ? "Reference data" : "Referans veri") : translate(item.sourceNote ?? ""),
+        tab: item.targetTab,
+      };
+    }),
+  ];
+
   return (
     <div className="min-h-screen w-full max-w-full min-w-0 overflow-x-clip bg-background scanline">
       <DashboardHeader
@@ -341,17 +365,17 @@ const Index = () => {
           {/* Birleşik Sosyal ana sayfa: Şehir Nabzı'nın ardından gerçek sosyal içerik akışı. */}
           {isSosyal && (
             <div className="space-y-4">
-              <h2 className="text-xs font-mono font-semibold text-muted-foreground uppercase tracking-wider">{t("Sosyal")}</h2>
-              <AISummaryCard type="pulse" />
+              <h2 className="font-sans text-2xl sm:text-3xl font-semibold tracking-tight text-foreground">
+                {lang === "en" ? "Muğla right now" : "Muğla'da şu an"}
+              </h2>
               <section aria-label={t("İlçe filtreleri")} data-testid="social-district-filters" className="space-y-2">
-                <h3 className="text-[10px] font-mono font-semibold uppercase tracking-wider text-muted-foreground">{t("İlçe filtreleri")}</h3>
-                <div className="flex gap-2 overflow-x-auto overscroll-x-contain pb-1 -mx-1 px-1" role="group" aria-label={t("İlçe filtreleri")}>
+                <div className="flex gap-2 overflow-x-auto overscroll-x-contain pb-1 -mx-1 px-1 sm:flex-wrap" role="group" aria-label={t("İlçe filtreleri")}>
                   <button
                     type="button"
                     data-testid="district-filter-all"
                     aria-pressed={!activeDistrict}
                     onClick={() => setActiveDistrict(null)}
-                    className={`shrink-0 rounded-full border px-3 py-1.5 text-xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary ${!activeDistrict ? "border-primary bg-primary/15 text-primary" : "border-border/60 bg-muted/20 text-muted-foreground"}`}
+                    className={`shrink-0 min-h-[40px] rounded-full border px-4 text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary ${!activeDistrict ? "border-primary bg-primary/15 text-primary" : "border-border/60 bg-muted/20 text-muted-foreground"}`}
                   >
                     {t("Tüm Muğla")}
                   </button>
@@ -362,13 +386,27 @@ const Index = () => {
                       data-testid={`district-filter-${district.slug}`}
                       aria-pressed={activeDistrict === district.slug}
                       onClick={() => setActiveDistrict(district.slug)}
-                      className={`shrink-0 rounded-full border px-3 py-1.5 text-xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary ${activeDistrict === district.slug ? "border-primary bg-primary/15 text-primary" : "border-border/60 bg-muted/20 text-muted-foreground"}`}
+                      className={`shrink-0 min-h-[40px] rounded-full border px-4 text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary ${activeDistrict === district.slug ? "border-primary bg-primary/15 text-primary" : "border-border/60 bg-muted/20 text-muted-foreground"}`}
                     >
                       {district.name}
                     </button>
                   ))}
                 </div>
               </section>
+              <div data-testid="social-now-tiles" className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-3">
+                {nowTiles.map((tile) => (
+                  <button
+                    key={tile.key}
+                    type="button"
+                    onClick={() => setActiveTab(tile.tab)}
+                    className="min-w-0 last:col-span-2 md:last:col-span-1 rounded-xl border border-border/50 bg-card p-4 text-left transition-colors hover:border-primary/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                  >
+                    <span className="block text-sm text-muted-foreground">{tile.label}</span>
+                    <span className="block text-3xl font-semibold tabular-nums text-foreground">{tile.value}</span>
+                    <span className="block truncate text-xs text-muted-foreground" title={tile.note}>{tile.note}</span>
+                  </button>
+                ))}
+              </div>
             </div>
           )}
 
@@ -398,8 +436,31 @@ const Index = () => {
             const allNodes = [...content.col1, ...content.col2];
             if (contentTab === "sosyal") {
               return (
-                <div data-testid="social-main-content" className="flex flex-col space-y-4">
-                  {allNodes.map((node, i) => <div key={i}>{node}</div>)}
+                <div data-testid="social-main-content" className="flex flex-col gap-5">
+                  <div className="grid grid-cols-1 lg:grid-cols-3 gap-5 items-start">
+                    <div className="min-w-0 space-y-4 lg:col-span-2">
+                      {content.col1.map((node, i) => <div key={i}>{node}</div>)}
+                    </div>
+                    <aside className="min-w-0 space-y-4">
+                      {content.col2.map((node, i) => <div key={i}>{node}</div>)}
+                    </aside>
+                  </div>
+                  <button
+                    type="button"
+                    aria-expanded={showCityData}
+                    onClick={() => setShowCityData((v) => !v)}
+                    className="min-h-[44px] w-full rounded-xl border border-border/60 text-sm text-foreground hover:border-primary/60"
+                  >
+                    {showCityData
+                      ? (lang === "en" ? "Hide city data" : "Şehir verilerini gizle")
+                      : (lang === "en" ? "City summary, population, education, health and events" : "Şehir özeti, nüfus, eğitim, sağlık ve etkinlikler")}
+                  </button>
+                  {showCityData && (
+                    <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 items-start">
+                      <AISummaryCard type="pulse" />
+                      {content.more?.map((node, i) => <div key={i}>{node}</div>)}
+                    </div>
+                  )}
                 </div>
               );
             }

@@ -5,6 +5,7 @@ import { StatusList } from "../StatusList";
 import { MiniChart } from "../MiniChart";
 import { Gauge } from "../Gauge";
 import { Radio, MessageCircle, Hash, Loader2, BarChart3 } from "lucide-react";
+import { cleanFeedText } from "./SocialPostFeed";
 import { Link } from "react-router-dom";
 import { useLiveData } from "@/hooks/useLiveData";
 import {
@@ -117,7 +118,7 @@ export const SocialIntelSection = () => {
     (effectiveSocial.recentHeadlines.length > 0
       ? `Son ${totalMentions} içerikte öne çıkan başlıklar: ${effectiveSocial.recentHeadlines
           .slice(0, 2)
-          .map((h) => h.title)
+          .map((h) => cleanFeedText(h.title))
           .join(" • ")}`
       : null);
 
