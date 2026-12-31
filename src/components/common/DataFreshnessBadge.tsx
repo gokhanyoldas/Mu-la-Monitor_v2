@@ -3,14 +3,14 @@ import { formatRelativeTime } from "@/lib/time-utils";
 import { useTranslation } from "@/hooks/useTranslation";
 import { Clock, Database, Zap } from "lucide-react";
 
-type DataFreshnessMode = "Canlı" | "Önbellek" | "Tahmini";
+type DataFreshnessMode = "Canlı" | "Önbellek" | "Tahmini" | "PartlyLive";
 
 interface DataFreshnessBadgeProps {
   /** Citizen-facing source label (e.g. "AFAD", "Meteoroloji", "TomTom", "ADM / MUSKİ", "Muğla Monitör") */
   source: string;
   /** Last update timestamp. Missing/invalid values render a safe fallback — never "Invalid Date" or "NaN". */
   lastUpdated: Date | string | number | null | undefined;
-  /** Data mode: "Canlı" | "Önbellek" | "Tahmini" */
+  /** Data mode: "Canlı" | "Önbellek" | "Tahmini" | "PartlyLive" */
   mode: DataFreshnessMode;
   className?: string;
 }
@@ -45,6 +45,11 @@ const modeStyles: Record<DataFreshnessMode, { label: string; className: string; 
     className: "border-amber-500/40 bg-amber-500/10 text-amber-300",
     Icon: Database,
   },
+  PartlyLive: {
+    label: "KISMEN CANLI",
+    className: "border-emerald-500/40 bg-emerald-500/10 text-emerald-300",
+    Icon: Zap,
+  },
 };
 
 export function DataFreshnessBadge({
@@ -78,9 +83,13 @@ export function DataFreshnessBadge({
     >
       <Icon size={9} aria-hidden="true" />
       <span>{t(style.label)}</span>
-      <span className="mx-1 opacity-40">·</span>
-      <span className="opacity-90 font-normal not-italic">{source}</span>
-      <span className="mx-1 opacity-40">·</span>
+      {mode !== "PartlyLive" && (
+        <>
+          <span className="mx-1 opacity-40">·</span>
+          <span className="opacity-90 font-normal not-italic">{source}</span>
+          <span className="mx-1 opacity-40">·</span>
+        </>
+      )}
       <span className="opacity-90 font-normal not-italic">{relative}</span>
     </span>
   );
