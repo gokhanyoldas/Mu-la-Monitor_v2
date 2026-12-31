@@ -118,6 +118,43 @@ describe("mergeLivePayload — last_checked_at tazelik", () => {
     expect(merged.is_real_time).toBe(false);
   });
 
+  it("fetched_at ve expires_at 3 gün eski, last_checked_at 1 dakika önce -> stale=false", () => {
+    const threeDaysAgo = new Date(Date.now() - 3 * 24 * 3600 * 1000).toISOString();
+    const oneMinuteAgo = new Date(Date.now() - 60_000).toISOString();
+    const merged = mergeLivePayload(
+      { ...payload, fetched_at: threeDaysAgo },
+      {
+        data: payload,
+        fetched_at: threeDaysAgo,
+        expires_at: threeDaysAgo,
+        last_checked_at: oneMinuteAgo,
+      },
+      "traffic_density",
+    ) as any;
+
+    expect(merged.stale).toBe(false);
+    expect(merged.is_real_time).toBe(true);
+  });
+
+  it("fetched_at ve expires_at 3 gün eski, last_checked_at 1 dakika önce ama error varsa -> stale=true", () => {
+    const threeDaysAgo = new Date(Date.now() - 3 * 24 * 3600 * 1000).toISOString();
+    const oneMinuteAgo = new Date(Date.now() - 60_000).toISOString();
+    const merged = mergeLivePayload(
+      { ...payload, fetched_at: threeDaysAgo },
+      {
+        data: payload,
+        fetched_at: threeDaysAgo,
+        expires_at: threeDaysAgo,
+        last_checked_at: oneMinuteAgo,
+        error: "TomTom API hatası",
+      },
+      "traffic_density",
+    ) as any;
+
+    expect(merged.stale).toBe(true);
+    expect(merged.is_real_time).toBe(false);
+  });
+
   it("payload daha yeniyse payload fetched_at kazanır ve taze sayılır", () => {
     const merged = mergeLivePayload(
       { ...payload, fetched_at: fresh },
