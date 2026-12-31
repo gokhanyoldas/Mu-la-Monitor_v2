@@ -134,3 +134,59 @@ describe("mergeLivePayload — last_checked_at tazelik", () => {
     expect(merged.is_real_time).toBe(true);
   });
 });
+
+describe("mergeLivePayload — air_quality TTL (cron 10 dk, TTL 30 dk)", () => {
+  const aqPayload = { aqi: 60, aqi_label: "Orta", source: "Open-Meteo Canlı" };
+
+  it("last_checked_at 35 dakika önce (TTL 30dk'ı geçti) → stale=true (gerçekten eski, REFERANS)", () => {
+    const thirtyFiveMinutesAgo = new Date(Date.now() - 35 * 60_000).toISOString();
+    const merged = mergeLivePayload(
+      { ...aqPayload, fetched_at: thirtyFiveMinutesAgo },
+      {
+        data: aqPayload,
+        fetched_at: thirtyFiveMinutesAgo,
+        expires_at: thirtyFiveMinutesAgo,
+        last_checked_at: thirtyFiveMinutesAgo,
+      },
+      "air_quality",
+    ) as any;
+
+    expect(merged.stale).toBe(true);
+    expect(merged.is_real_time).toBe(false);
+  });
+
+  it("last_checked_at 5 dakika önce → stale=false (taze)", () => {
+    const fiveMinutesAgo = new Date(Date.now() - 5 * 60_000).toISOString();
+    const merged = mergeLivePayload(
+      { ...aqPayload, fetched_at: fiveMinutesAgo },
+      {
+        data: aqPayload,
+        fetched_at: fiveMinutesAgo,
+        expires_at: fiveMinutesAgo,
+        last_checked_at: fiveMinutesAgo,
+      },
+      "air_quality",
+    ) as any;
+
+    expect(merged.stale).toBe(false);
+    expect(merged.is_real_time).toBe(true);
+  });
+
+  it("air_quality error varsa son kullanma zamanı yakın olsa bile stale=true", () => {
+    const oneMinuteAgo = new Date(Date.now() - 60_000).toISOString();
+    const merged = mergeLivePayload(
+      { ...aqPayload, fetched_at: oneMinuteAgo },
+      {
+        data: aqPayload,
+        fetched_at: oneMinuteAgo,
+        expires_at: oneMinuteAgo,
+        last_checked_at: oneMinuteAgo,
+        error: "Open-Meteo API hatası",
+      },
+      "air_quality",
+    ) as any;
+
+    expect(merged.stale).toBe(true);
+    expect(merged.is_real_time).toBe(false);
+  });
+});
