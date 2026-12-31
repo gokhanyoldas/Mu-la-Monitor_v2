@@ -349,7 +349,7 @@ class SocialIntelService {
 
   // ─── Live Trends & Frequency from real social_posts ───
   async getLiveTrends(): Promise<{
-    trends: Array<{ keyword: string; mentions: number; change: number; sentiment: "positive" | "negative" | "neutral" }>;
+    trends: Array<{ keyword: string; mentions: number; sentiment: "positive" | "negative" | "neutral" }>;
     chartData: Array<{ name: string; value: number }>;
     totalMentions: number;
     positiveRatio: number;
@@ -597,7 +597,6 @@ export interface ComputedSocialTrends {
   trends: Array<{
     keyword: string;
     mentions: number;
-    change: number;
     sentiment: "positive" | "negative" | "neutral";
   }>;
   chartData: Array<{ name: string; value: number }>;
@@ -712,11 +711,9 @@ export function computeSocialTrendsFromPosts(
   const trends = sorted.map(([kw, stats]) => {
     const sentiment: "positive" | "negative" | "neutral" =
       stats.pos > stats.neg ? "positive" : stats.neg > stats.pos ? "negative" : "neutral";
-    const change = Math.round((stats.count / Math.max(1, totalMentions)) * 100);
     return {
       keyword: kw,
       mentions: stats.count,
-      change: Math.max(5, change),
       sentiment,
     };
   });
@@ -771,10 +768,7 @@ export function computeSocialTrendsFromPosts(
   }));
 
   return {
-    trends:
-      trends.length > 0
-        ? trends
-        : [{ keyword: "#Muğla", mentions: totalMentions, change: 10, sentiment: "neutral" }],
+    trends,
     chartData,
     platformBreakdown,
     recentHeadlines,
