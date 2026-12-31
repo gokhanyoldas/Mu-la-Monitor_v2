@@ -71,39 +71,12 @@ export type ColumnLayout = {
 };
 
 export const DEFAULT_COLUMNS: ColumnLayout = {
-  col1: ["traffic_summary", "metric_freshness"],
-  col2: ["economy"],
-  col3: ["tourism_general"],
+  col1: ["metric_freshness"],
+  col2: [],
+  col3: [],
 };
 
 const PANEL_REGISTRY: Record<string, { title: string; category: string; component: React.ReactNode }> = {
-  traffic_summary: {
-    title: "Trafik Özeti",
-    category: "transport",
-    component: (
-      <Suspense fallback={<div className="h-32 animate-pulse bg-muted/40 rounded-lg" />}>
-        <TrafficSummaryPanel />
-      </Suspense>
-    ),
-  },
-  economy: {
-    title: "Ekonomi Özeti",
-    category: "economy",
-    component: (
-      <Suspense fallback={<div className="h-32 animate-pulse bg-muted/40 rounded-lg" />}>
-        <EconomyOverviewPanel />
-      </Suspense>
-    ),
-  },
-  tourism_general: {
-    title: "Turizm Özeti",
-    category: "tourism",
-    component: (
-      <Suspense fallback={<div className="h-32 animate-pulse bg-muted/40 rounded-lg" />}>
-        <TourismMovementPanel />
-      </Suspense>
-    ),
-  },
   metric_freshness: {
     title: "Metrik Tazeliği",
     category: "system",
@@ -558,7 +531,7 @@ const Index = () => {
     },
   };
 
-  const isGenel = activeTab === "genel" || (activeTab === "diyagram" && !isAuthorized);
+  const isSosyal = activeTab === "sosyal" || activeTab === "genel" || (activeTab === "diyagram" && !isAuthorized);
 
   // Bağımsız Gösterge Kutucuğu Render Fonksiyonu
   const renderWidget = (
@@ -689,7 +662,7 @@ const Index = () => {
           Genel Bakış'ta tam 8 kolonlu şerit; diğer sekmelerde mobil/horizontal kompakt. */}
         <div
           className={
-            isGenel
+            isSosyal
               ? "grid grid-cols-4 sm:grid-cols-4 lg:grid-cols-8 gap-2.5 mb-5"
               : "flex gap-2 overflow-x-auto overscroll-x-contain snap-x snap-mandatory mb-5 pb-1 -mx-4 px-4"
           }
@@ -709,7 +682,7 @@ const Index = () => {
                 onDrop={(e) => handleMetricDrop(e, index)}
                 className={[
                   isEditMode ? "cursor-grab active:cursor-grabbing transition-transform hover:-translate-y-0.5" : "",
-                  isGenel ? "" : "min-w-[104px] shrink-0 snap-start",
+                  isSosyal ? "" : "min-w-[104px] shrink-0 snap-start",
                 ].filter(Boolean).join(" ")}
               >
                 <SmartCard category={item.category as any}>
@@ -755,7 +728,7 @@ const Index = () => {
 
         <div className="space-y-5">
           {/* Genel Bakış: Sade Şehir Özeti + 3 Sütunlu Ferah Özet Kartları */}
-          {isGenel && (
+          {isSosyal && (
             <div className="space-y-4">
               <div className="flex items-center justify-between gap-2">
                 <h2 className="text-xs font-mono font-semibold text-muted-foreground uppercase tracking-wider">
@@ -785,13 +758,10 @@ const Index = () => {
                 </div>
               </div>
               <AISummaryCard type="pulse" />
-              <div className="max-w-2xl">
-                <NewsletterSignupWidget />
-              </div>
             </div>
           )}
 
-          {isGenel ? (
+          {isSosyal ? (
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5 items-start">
               {/* SÜTUN 1 */}
               <div
@@ -886,6 +856,11 @@ const Index = () => {
               );
             })()
           )}
+        </div>
+
+        {/* Bülten bantı — footer üstünde yatay */}
+        <div className="mt-8 mb-4 border border-border/40 rounded-lg p-4 bg-secondary/20">
+          <NewsletterSignupWidget />
         </div>
 
         {/* Sade Footer + Telegram Bülteni + Sistem Durumu */}
