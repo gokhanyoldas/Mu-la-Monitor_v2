@@ -761,101 +761,42 @@ const Index = () => {
             </div>
           )}
 
-          {isSosyal ? (
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5 items-start">
-              {/* SÜTUN 1 */}
-              <div
-                className="flex flex-col space-y-5 min-h-[240px]"
-                onDragOver={(e) => {
-                  e.preventDefault();
-                  e.dataTransfer.dropEffect = "move";
-                }}
-                onDrop={(e) => handleWidgetDrop(e, "col1", columns.col1.length)}
-              >
-                {columns.col1.map((widgetId, idx) =>
-                  renderWidget("col1", widgetId, idx, columns.col1.length)
-                )}
-
-                {columns.col1.length === 0 && (
-                  <div className="flex-1 flex items-center justify-center p-6 border border-dashed border-border/40 rounded-lg text-xs text-muted-foreground">
-                    {t("Göstergeyi buraya sürükleyin")}
-                  </div>
-                )}
+          {(() => {
+            if (activeTab === "diyagram" && isAuthorized) {
+              return (
+                <div className="space-y-5">
+                  <Suspense fallback={<div className="h-64 animate-pulse bg-muted/40 rounded-lg" />}>
+                    <InvestigationHub />
+                  </Suspense>
+                </div>
+              );
+            }
+            if (effectiveTab === "protokol" && isAuthorized) {
+              return (
+                <div className="space-y-5">
+                  <Suspense fallback={<div className="h-64 animate-pulse bg-muted/40 rounded-lg" />}>
+                    <SmartCard category="protocol">
+                      <ProtocolSection />
+                    </SmartCard>
+                  </Suspense>
+                </div>
+              );
+            }
+            const content = getTwoColumnTabContent(activeTab as Exclude<DashboardTab, "genel" | "protokol" | "diyagram">);
+            const allNodes = [...content.col1, ...content.col2];
+            return (
+              <div className="flex flex-col space-y-5">
+                {allNodes.map((node, i) => (
+                  <div key={i}>{node}</div>
+                ))}
               </div>
-
-              {/* SÜTUN 2 */}
-              <div
-                className="flex flex-col space-y-5 min-h-[240px]"
-                onDragOver={(e) => {
-                  e.preventDefault();
-                  e.dataTransfer.dropEffect = "move";
-                }}
-                onDrop={(e) => handleWidgetDrop(e, "col2", columns.col2.length)}
-              >
-                {columns.col2.map((widgetId, idx) =>
-                  renderWidget("col2", widgetId, idx, columns.col2.length)
-                )}
-
-                {columns.col2.length === 0 && (
-                  <div className="flex-1 flex items-center justify-center p-6 border border-dashed border-border/40 rounded-lg text-xs text-muted-foreground">
-                    {t("Göstergeyi buraya sürükleyin")}
-                  </div>
-                )}
-              </div>
-
-              {/* SÜTUN 3 */}
-              <div
-                className="flex flex-col space-y-5 min-h-[240px]"
-                onDragOver={(e) => {
-                  e.preventDefault();
-                  e.dataTransfer.dropEffect = "move";
-                }}
-                onDrop={(e) => handleWidgetDrop(e, "col3", columns.col3.length)}
-              >
-                {columns.col3.map((widgetId, idx) =>
-                  renderWidget("col3", widgetId, idx, columns.col3.length)
-                )}
-
-                {columns.col3.length === 0 && (
-                  <div className="flex-1 flex items-center justify-center p-6 border border-dashed border-border/40 rounded-lg text-xs text-muted-foreground">
-                    {t("Göstergeyi buraya sürükleyin")}
-                  </div>
-                )}
-              </div>
-            </div>
-          ) : (activeTab === "diyagram" && isAuthorized) ? (
+            );
+          })()}
             <div className="space-y-5">
               <Suspense fallback={<div className="h-64 animate-pulse bg-muted/40 rounded-lg" />}>
                 <InvestigationHub />
               </Suspense>
             </div>
-          ) : (effectiveTab === "protokol" && isAuthorized) ? (
-            <div className="space-y-5">
-              <Suspense fallback={<div className="h-64 animate-pulse bg-muted/40 rounded-lg" />}>
-                <SmartCard category="protocol">
-                  <ProtocolSection />
-                </SmartCard>
-              </Suspense>
-            </div>
-          ) : (
-            (() => {
-              const content = getTwoColumnTabContent(activeTab as Exclude<DashboardTab, "genel" | "protokol" | "diyagram">);
-              return (
-                <div className="grid grid-cols-1 lg:grid-cols-2 gap-5 items-start">
-                  <div className="flex flex-col space-y-5">
-                    {content.col1.map((node, i) => (
-                      <div key={i}>{node}</div>
-                    ))}
-                  </div>
-                  <div className="flex flex-col space-y-5">
-                    {content.col2.map((node, i) => (
-                      <div key={i}>{node}</div>
-                    ))}
-                  </div>
-                </div>
-              );
-            })()
-          )}
         </div>
 
         {/* Bülten bantı — footer üstünde yatay */}
