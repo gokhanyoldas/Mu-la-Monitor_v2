@@ -84,7 +84,7 @@ describe("URL Query State Sync (?tab=...&district=...)", () => {
       </MemoryRouter>
     );
 
-    expect(screen.getByTestId("active-tab").textContent).toBe("genel");
+    expect(screen.getByTestId("active-tab").textContent).toBe("sosyal");
     expect(screen.getByTestId("active-district").textContent).toBe("all");
 
     fireEvent.click(screen.getByText("Tab Cevre"));

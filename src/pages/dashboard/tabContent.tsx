@@ -98,6 +98,9 @@ const SocialIntelSection = lazyPanel(() =>
 const TrendTopicsSection = lazyPanel(() =>
   import("../../components/dashboard/sections/TrendTopicsSection").then((m) => ({ default: m.TrendTopicsSection }))
 );
+const SocialPostFeed = lazyPanel(() =>
+  import("../../components/dashboard/sections/SocialPostFeed").then((m) => ({ default: m.SocialPostFeed }))
+);
 const DemographicsPanel = lazyPanel(() =>
   import("../../components/dashboard/sections/SocialSection").then((m) => ({ default: m.DemographicsPanel }))
 );
@@ -275,14 +278,19 @@ export function getTwoColumnTabContent(tab: TwoColumnDashboardTab): TwoColumnTab
     case "sosyal":
       return {
         col1: [
+          <React.Fragment key="soc-agenda">
+            <SmartCard category="social">
+              <TrendTopicsSection maxTopics={3} title="Gündem" />
+            </SmartCard>
+          </React.Fragment>,
+          <React.Fragment key="soc-feed">
+            <SmartCard category="social">
+              <SocialPostFeed />
+            </SmartCard>
+          </React.Fragment>,
           <React.Fragment key="soc-intel">
             <SmartCard category="social">
               <SocialIntelSection />
-            </SmartCard>
-          </React.Fragment>,
-          <React.Fragment key="soc-trend">
-            <SmartCard category="social">
-              <TrendTopicsSection />
             </SmartCard>
           </React.Fragment>,
           <React.Fragment key="soc-demo">

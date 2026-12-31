@@ -39,13 +39,12 @@ interface DashboardHeaderProps {
 }
 
 const allTabs: { label: string; value: DashboardTab }[] = [
-  { label: "Genel Bakış", value: "genel" },
+  { label: "Sosyal", value: "sosyal" },
   { label: "Diyagram", value: "diyagram" },
   { label: "Ekonomi", value: "ekonomi" },
   { label: "Çevre", value: "cevre" },
   { label: "Turizm", value: "turizm" },
   { label: "Ulaşım", value: "ulasim" },
-  { label: "Sosyal", value: "sosyal" },
   { label: "Güvenlik", value: "guvenlik" },
   { label: "Enerji", value: "enerji" },
   { label: "Muğla Protokol", value: "protokol" },

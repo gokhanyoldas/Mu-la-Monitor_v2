@@ -5,9 +5,9 @@
  * yoksa test otomatik olarak skip edilir ve raporlanır.
  *
  * Beklenen davranış (useAuth / DashboardHeader gating):
- * - citizen (rol "user"): Diyagram ve Muğla Protokol gizli, 8 public sekme.
- * - analyst: 10 sekme (Diyagram + Muğla Protokol görünür).
- * - admin: 10 sekme + "Yönetim Paneli" linki.
+ * - citizen (rol "user"): 7 public sekme görünür; Diyagram ve Muğla Protokol gizli.
+ * - analyst: 9 sekme (Diyagram + Muğla Protokol görünür).
+ * - admin: 9 sekme + "Yönetim Paneli" linki.
  */
 import { test, expect } from '@playwright/test';
 
@@ -17,18 +17,22 @@ const ROLE_ENV: Record<'citizen' | 'analyst' | 'admin', { email: string; passwor
   admin: { email: 'MM05_TEST_ADMIN_EMAIL', password: 'MM05_TEST_ADMIN_PASSWORD' },
 };
 
-const ALL_TAB_LABELS = [
-  'Genel Bakış',
-  'Diyagram',
+const PUBLIC_TAB_LABELS = [
+  'Sosyal',
   'Ekonomi',
   'Çevre',
   'Turizm',
   'Ulaşım',
-  'Sosyal',
   'Güvenlik',
   'Enerji',
+] as const;
+
+const GATED_TAB_LABELS = [
+  'Diyagram',
   'Muğla Protokol',
-];
+] as const;
+
+const ALL_TAB_LABELS = [...PUBLIC_TAB_LABELS, ...GATED_TAB_LABELS];
 
 test('Rol sınırlandırmaları: izole test kimlikleri env değişkenleriyle sağlanıyorsa çalışır, aksi halde skip', async ({ page }) => {
   const missing: string[] = [];
@@ -56,12 +60,16 @@ test('Rol sınırlandırmaları: izole test kimlikleri env değişkenleriyle sa�
 
       // Sekme butonlarının rol bazlı görünürlüğü
       await expect(page.locator('nav[aria-label="Panel sekmeleri"]')).toBeVisible({ timeout: 20_000 });
-      for (const label of ALL_TAB_LABELS) {
-        const btn = page.locator('nav[aria-label="Panel sekmeleri"] button', { hasText: label }).first();
-        if (role === 'citizen') {
-          await expect(btn).toHaveCount(0);
-        } else {
-          await expect(btn).toBeVisible({ timeout: 10_000 });
+      if (role === 'citizen') {
+        for (const label of PUBLIC_TAB_LABELS) {
+          await expect(page.getByRole('button', { name: label, exact: true })).toBeVisible({ timeout: 10_000 });
+        }
+        for (const label of GATED_TAB_LABELS) {
+          await expect(page.getByRole('button', { name: label, exact: true })).toHaveCount(0);
+        }
+      } else {
+        for (const label of ALL_TAB_LABELS) {
+          await expect(page.getByRole('button', { name: label, exact: true })).toBeVisible({ timeout: 10_000 });
         }
       }
       if (role === 'admin') {
