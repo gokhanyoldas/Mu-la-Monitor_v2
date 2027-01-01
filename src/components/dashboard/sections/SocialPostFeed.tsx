@@ -155,7 +155,21 @@ export function SocialPostFeed() {
                         : lang === "en" ? "Neutral sentiment" : "Nötr"}
                   </span>
                 </div>
-                <p className="break-words text-base font-medium leading-snug text-foreground">{content}</p>
+                <p className="break-words text-base font-medium leading-snug text-foreground">
+                  {/* Yalnız haber kaynakları bağlanır; kişisel paylaşımlarda yazar gizliliği korunur. */}
+                  {NEWS_PLATFORMS.includes(item.platform.toLowerCase()) && /^https?:\/\//i.test(item.url ?? "") ? (
+                    <a
+                      href={item.url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="block text-inherit no-underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                    >
+                      {content}
+                    </a>
+                  ) : (
+                    content
+                  )}
+                </p>
               </li>
             ))}
           </ol>
