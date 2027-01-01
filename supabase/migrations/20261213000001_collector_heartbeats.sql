@@ -11,7 +11,7 @@
 -- Tüm yazımlar servis rolü + `record_source_health` RPC'i üzerinden
 -- yapılır (mevcut desen). Yeni sütun `last_attempt_at` — mevcut
 -- `last_success_at`/`last_failure_at` zaten var; sadece "her iştirim"
-bilincini ekliyoruz.
+-- bilincini ekliyoruz.
 -- ═══════════════════════════════════════════════════════════════════════════
 
 -- 1) source_health'e last_attempt_at sütunu ekle (idempotent).
