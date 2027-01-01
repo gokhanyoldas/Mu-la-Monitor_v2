@@ -20,7 +20,7 @@ interface HealthCheck {
 // (/api/tomtom-proxy). The TOMTOM_API_KEY stays server-side and
 // api.tomtom.com is never called directly from the browser.
 // ─────────────────────────────────────────────────────────────
-const TOMTOM_PROXY_URL = "/api/tomtom-proxy?layer=traffic-flow&z=10&x=0&y=0";
+const TOMTOM_PROXY_URL = "/api/tomtom-proxy?layer=traffic-flow&z=10&x=592&y=397";
 
 async function checkTomTomStatus(): Promise<{ status: HealthStatus; details: string; latency: number }> {
   const start = Date.now();
