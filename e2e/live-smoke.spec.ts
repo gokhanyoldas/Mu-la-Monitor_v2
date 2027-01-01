@@ -331,9 +331,10 @@ test.describe('Live Smoke Tests', () => {
     await page.goto('/', { waitUntil: 'networkidle' });
 
 
-    // Click the district selector trigger button
+    // Click the district selector trigger button (ensure scrolled into view on mobile tab bar)
     const districtTrigger = page.locator('[data-testid="district-selector-trigger"]').first();
     await expect(districtTrigger).toBeVisible({ timeout: 10_000 });
+    await districtTrigger.scrollIntoViewIfNeeded();
     await districtTrigger.click();
 
     // Wait for dropdown to appear

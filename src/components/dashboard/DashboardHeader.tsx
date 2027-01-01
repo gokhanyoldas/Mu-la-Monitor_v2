@@ -91,16 +91,31 @@ export const DashboardHeader = ({
     const handleKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") setDistrictOpen(false);
     };
-    const closeOnScroll = () => setDistrictOpen(false);
+    const closeOnScroll = (e: Event) => {
+      const target = e.target;
+      if (target instanceof Node && dropdownRef.current?.contains(target)) {
+        return;
+      }
+      if (
+        target !== window &&
+        target !== document &&
+        target !== document.documentElement &&
+        target !== document.body
+      ) {
+        return;
+      }
+      setDistrictOpen(false);
+    };
+    const closeOnResize = () => setDistrictOpen(false);
     document.addEventListener("mousedown", handleClick);
     document.addEventListener("keydown", handleKey);
     window.addEventListener("scroll", closeOnScroll, true);
-    window.addEventListener("resize", closeOnScroll);
+    window.addEventListener("resize", closeOnResize);
     return () => {
       document.removeEventListener("mousedown", handleClick);
       document.removeEventListener("keydown", handleKey);
       window.removeEventListener("scroll", closeOnScroll, true);
-      window.removeEventListener("resize", closeOnScroll);
+      window.removeEventListener("resize", closeOnResize);
     };
   }, []);
 
