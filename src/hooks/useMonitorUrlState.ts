@@ -28,11 +28,16 @@ export function parseTabFromParams(params: URLSearchParams): {
     return { tab: "diyagram" };
   }
 
+  // Eski "genel bakış" linkleri Sosyal sekmesine yönlenir (birleştirme)
+  if (rawTab === "genel") {
+    return { tab: "sosyal" };
+  }
+
   if ((VALID_DASHBOARD_TABS as readonly string[]).includes(rawTab)) {
     return { tab: rawTab as DashboardTab };
   }
 
-  return { tab: "genel" };
+  return { tab: "sosyal" };
 }
 
 export function parseDistrictFromParams(params: URLSearchParams): string | null {
@@ -82,7 +87,7 @@ export function useMonitorUrlState() {
       const next = new URLSearchParams(searchParams);
       next.delete("view");
 
-      if (nextTab === "genel") {
+      if (nextTab === "genel" || nextTab === "sosyal") {
         next.delete("tab");
       } else {
         next.set("tab", nextTab);

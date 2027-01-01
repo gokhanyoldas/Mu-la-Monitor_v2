@@ -20,6 +20,7 @@ export const MiniChart = ({ data, color = "hsl(160, 60%, 45%)", height = 60, sho
         {showAxis && (
           <XAxis
             dataKey="name"
+            padding={{ left: 24, right: 24 }}
             interval="preserveStartEnd"
             minTickGap={28}
             tickMargin={4}

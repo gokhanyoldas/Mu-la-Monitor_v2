@@ -225,6 +225,20 @@ export const MapLibreMap = forwardRef<MapLibreMapRef, MapLibreMapProps>(
       unavailable: false,
     });
     const [localHoverId, setLocalHoverId] = useState<string | null>(null);
+    const [containerSize, setContainerSize] = useState<{ w: number; h: number } | null>(null);
+    const [mapErrorReason, setMapErrorReason] = useState<"webgl" | "csp/network" | "style-error" | "timeout" | null>(null);
+    const initTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+    // Memoized WebGL probe: iOS Safari caps concurrent WebGL contexts, so we must
+    // not create+discard a throwaway canvas+context on every ResizeObserver tick.
+    // The result never changes at runtime, so compute it once and reuse.
+    const webGLSupportedRef = useRef<boolean | null>(null);
+
+    const clearInitTimeout = useCallback(() => {
+      if (initTimeoutRef.current) {
+        clearTimeout(initTimeoutRef.current);
+        initTimeoutRef.current = null;
+      }
+    }, []);
 
     const onDistrictSelectCb = useLatestCallback(onDistrictSelect);
     const onDistrictHoverCb = useLatestCallback(onDistrictHover);
@@ -244,132 +258,235 @@ export const MapLibreMap = forwardRef<MapLibreMapRef, MapLibreMapProps>(
     const onUnavailableCb = useLatestCallback(onUnavailable);
 
     const isWebGLSupported = useCallback((): boolean => {
+      if (webGLSupportedRef.current !== null) {
+        return webGLSupportedRef.current;
+      }
+      let gl: WebGLRenderingContext | null = null;
       try {
         const canvas = document.createElement("canvas");
-        const gl = canvas.getContext("webgl") || canvas.getContext("experimental-webgl");
-        return Boolean(gl);
+        gl = (canvas.getContext("webgl") || canvas.getContext("experimental-webgl")) as WebGLRenderingContext | null;
+        webGLSupportedRef.current = Boolean(gl);
+        return webGLSupportedRef.current;
       } catch {
+        webGLSupportedRef.current = false;
         return false;
-      }
-    }, []);
-
-    // ─────────────────────────────────────────────────────────────────────────
-    // Map init / teardown
-    // ─────────────────────────────────────────────────────────────────────────
-    useEffect(() => {
-      const container = containerRef.current;
-      if (!container || mapRef.current) return;
-
-      if (!isWebGLSupported()) {
-        setState({ map: null, initialized: false, unavailable: true });
-        onUnavailableCb();
-        return;
-      }
-
-      try {
-        const map = new maplibregl.Map({
-          container,
-          center: initialCenter,
-          zoom: initialZoom,
-          minZoom: minZoom ?? 5,
-          maxZoom: maxZoom ?? 18,
-          style: DARK_STYLE_URL,
-          attributionControl: showAttribution ? ({} as any) : false,
-          touchZoomRotate: true,
-          scrollZoom: true,
-        });
-
-        map.on("style.load", () => {
-          if (showAttribution) {
-            const att = map.getContainer().querySelector(".maplibregl-ctrl-attrib");
-            if (att) {
-              att.className = cn(
-                "maplibregl-ctrl-attrib",
-                "text-[9px] font-mono text-zinc-400/70 bg-zinc-900/60 backdrop-blur border border-white/10 rounded-md px-1.5 py-0.5",
-              );
-            }
-          }
-
-          drawDistricts(map, districts ?? [], selectedDistrictId, localHoverId);
-          drawMarkers(map, markers, onMarkerClickCb, markersRef.current);
-          drawRoute(map, routeLine);
-
-          setState((prev) => ({ ...prev, map, initialized: true }));
-          onLoadCb(map);
-
-          if (fitBoundsOnLoad) {
-            try {
-              map.fitBounds(fitBoundsOnLoad, { padding: 40, duration: 800 });
-            } catch {
-              // ignore fitBounds errors
-            }
-          }
-        });
-
-        map.on("error", (e) => {
-          console.error("[MapLibreMap] map error:", e);
-        });
-
-        // Hover district detection (mousemove + queryRenderedFeatures), throttled.
-        let hoverFrame = 0;
-        const onDistrictMove = (ev: maplibregl.MapMouseEvent) => {
-          const map = mapRef.current;
-          if (!map) return;
-          cancelAnimationFrame(hoverFrame);
-          hoverFrame = requestAnimationFrame(() => {
-            try {
-              const features = map.queryRenderedFeatures(ev.point, {
-                layers: [DISTRICT_BASE_LAYER_ID],
-              });
-              const feat = features?.[0];
-              const id = (feat?.properties as { id?: string })?.id;
-              const name = (feat?.properties as { name?: string })?.name;
-              if (id && id !== localHoverId) {
-                setLocalHoverId(id);
-                onDistrictHoverCb(id, name ?? "");
-                drawDistricts(map, districts ?? [], selectedDistrictId, id);
-              } else if (!id && localHoverId !== null) {
-                setLocalHoverId(null);
-                drawDistricts(map, districts ?? [], selectedDistrictId, null);
-              }
-            } catch {
-              // ignore hover errors
-            }
-          });
-        };
-
-        map.getCanvas().addEventListener("mousemove", onDistrictMove as unknown as EventListener);
-        map.getCanvas().style.cursor = "default";
-
-        map.on("click", onMapClickCb);
-
-        mapRef.current = map;
-
-        return () => {
+      } finally {
+        // Explicitly release the throwaway WebGL context so iOS Safari's limited
+        // WebGL context pool is not exhausted by repeated probes (e.g. on resize
+        // / hidden-tab remount ticks).
+        if (gl) {
           try {
-            map.getCanvas().removeEventListener("mousemove", onDistrictMove as unknown as EventListener);
-            map.off("click", onMapClickCb);
+            gl.getExtension("WEBGL_lose_context")?.loseContext?.();
           } catch {
             // ignore
           }
-          try {
-            map.remove();
-          } catch {
-            // ignore teardown
-          }
-          mapRef.current = null;
-          markersRef.current.forEach((m) => {
-            try { m.remove(); } catch {}
-          });
-          markersRef.current = new Map();
-          setState({ map: null, initialized: false, unavailable: false });
-          setLocalHoverId(null);
-        };
-      } catch {
-        setState({ map: null, initialized: false, unavailable: true });
-        onUnavailableCb();
+        }
       }
-    }, []); // mount-once; map is long-lived
+    }, []);
+
+    // Fallback timeout: if OpenFreeMap / WebGL never reaches "style.load" (e.g.
+    // style URL blocked, WebGL context lost, container never sized), stop showing
+    // the infinite spinner and surface a clear Turkish fallback instead.
+    useEffect(() => {
+      if (state.initialized || state.unavailable) {
+        clearInitTimeout();
+        return;
+      }
+      initTimeoutRef.current = setTimeout(() => {
+        if (!state.initialized && !state.unavailable) {
+          setMapErrorReason("timeout");
+          setState({ map: null, initialized: false, unavailable: true });
+          onUnavailableCb();
+        }
+      }, 15000);
+      return clearInitTimeout;
+    }, [state.initialized, state.unavailable, clearInitTimeout, onUnavailableCb]);
+
+    // ─────────────────────────────────────────────────────────────────────────
+    // Map container sizing + init (mount + hidden-tab / resize recovery)
+    // ─────────────────────────────────────────────────────────────────────────
+    // Mount-once effect that drives map creation through a ResizeObserver so the
+    // map is only created once the container has a non-zero size (covers hidden
+    // tab mounting and SSR/jsdom where the container starts at 0×0), and so
+    // `map.resize()` is invoked whenever the container size changes afterwards.
+    useEffect(() => {
+      const el = containerRef.current;
+      if (!el) return undefined;
+
+      const measure = () => {
+        const r = el.getBoundingClientRect();
+        const w = Math.round(r.width);
+        const h = Math.round(r.height);
+        setContainerSize({ w, h });
+        if (w <= 0 || h <= 0) return; // wait until the container is visible/sized
+
+        // Map already exists → just resize (window resize / hidden→visible tab).
+        const existing = mapRef.current;
+        if (existing) {
+          try { existing.resize(); } catch {}
+          return;
+        }
+
+        if (!isWebGLSupported()) {
+          setMapErrorReason("webgl");
+          setState({ map: null, initialized: false, unavailable: true });
+          clearInitTimeout();
+          onUnavailableCb();
+          return;
+        }
+
+        try {
+          const map = new maplibregl.Map({
+            container: el,
+            center: initialCenter,
+            zoom: initialZoom,
+            minZoom: minZoom ?? 5,
+            maxZoom: maxZoom ?? 18,
+            style: DARK_STYLE_URL,
+            attributionControl: showAttribution ? ({} as any) : false,
+            touchZoomRotate: true,
+            scrollZoom: true,
+          });
+
+          map.on("style.load", () => {
+            if (showAttribution) {
+              const att = map.getContainer().querySelector(".maplibregl-ctrl-attrib") as HTMLElement | null;
+              if (att) {
+                // Reposition default attribution to bottom-left so it does not
+                // peek behind the custom bottom-right zoom/refresh buttons.
+                const container = att.parentElement;
+                att.style.position = "absolute";
+                att.style.left = "8px";
+                att.style.bottom = "8px";
+                att.style.right = "auto";
+                att.style.top = "auto";
+                att.style.margin = "0";
+                if (container) {
+                  container.style.right = "auto";
+                  container.style.left = "0";
+                }
+                att.className = cn(
+                  "maplibregl-ctrl-attrib",
+                  "text-[9px] font-mono text-zinc-400/70 bg-zinc-900/60 backdrop-blur border border-white/10 rounded-md px-1.5 py-0.5",
+                );
+              }
+            }
+
+            drawDistricts(map, districts ?? [], selectedDistrictId, localHoverId);
+            drawMarkers(map, markers, onMarkerClickCb, markersRef.current);
+            drawRoute(map, routeLine);
+
+            setState((prev) => ({ ...prev, map, initialized: true }));
+            setMapErrorReason(null);
+            clearInitTimeout();
+            onLoadCb(map);
+
+            if (fitBoundsOnLoad) {
+              try {
+                map.fitBounds(fitBoundsOnLoad, { padding: 40, duration: 800 });
+              } catch {
+                // ignore fitBounds errors
+              }
+            }
+          });
+
+          map.on("error", (e) => {
+            console.error("[MapLibreMap] map error:", e);
+            if (!state.initialized && !state.unavailable) {
+              setMapErrorReason("style-error");
+              setState({ map: null, initialized: false, unavailable: true });
+              clearInitTimeout();
+              onUnavailableCb();
+            }
+          });
+
+          // Hover district detection (mousemove + queryRenderedFeatures), throttled.
+          let hoverFrame = 0;
+          const onDistrictMove = (ev: maplibregl.MapMouseEvent) => {
+            const map = mapRef.current;
+            if (!map) return;
+            cancelAnimationFrame(hoverFrame);
+            hoverFrame = requestAnimationFrame(() => {
+              try {
+                const features = map.queryRenderedFeatures(ev.point, {
+                  layers: [DISTRICT_BASE_LAYER_ID],
+                });
+                const feat = features?.[0];
+                const id = (feat?.properties as { id?: string })?.id;
+                const name = (feat?.properties as { name?: string })?.name;
+                if (id && id !== localHoverId) {
+                  setLocalHoverId(id);
+                  onDistrictHoverCb(id, name ?? "");
+                  drawDistricts(map, districts ?? [], selectedDistrictId, id);
+                } else if (!id && localHoverId !== null) {
+                  setLocalHoverId(null);
+                  drawDistricts(map, districts ?? [], selectedDistrictId, null);
+                }
+              } catch {
+                // ignore hover errors
+              }
+            });
+          };
+
+          map.getCanvas().addEventListener("mousemove", onDistrictMove as unknown as EventListener);
+          map.getCanvas().style.cursor = "default";
+
+          map.on("click", onMapClickCb);
+
+          mapRef.current = map;
+
+          return () => {
+            try {
+              map.getCanvas().removeEventListener("mousemove", onDistrictMove as unknown as EventListener);
+              map.off("click", onMapClickCb);
+            } catch {
+              // ignore
+            }
+            try {
+              map.remove();
+            } catch {
+              // ignore teardown
+            }
+            mapRef.current = null;
+            markersRef.current.forEach((m) => {
+              try { m.remove(); } catch {}
+            });
+            markersRef.current = new Map();
+            setState({ map: null, initialized: false, unavailable: false });
+            setMapErrorReason(null);
+            setLocalHoverId(null);
+          };
+        } catch {
+          setMapErrorReason("csp/network");
+          setState({ map: null, initialized: false, unavailable: true });
+          clearInitTimeout();
+          onUnavailableCb();
+        }
+      };
+
+      measure();
+      const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(measure) : null;
+      if (ro) ro.observe(el);
+      window.addEventListener("resize", measure);
+      return () => {
+        ro?.disconnect();
+        window.removeEventListener("resize", measure);
+        clearInitTimeout();
+        // Tear down the map instance on unmount (tab switch / panel unmount) so
+        // WebGL resources and DOM listeners are released instead of lingering.
+        const map = mapRef.current;
+        if (map) {
+          try { map.remove(); } catch {}
+          mapRef.current = null;
+        }
+        markersRef.current.forEach((m) => {
+          try { m.remove(); } catch {}
+        });
+        markersRef.current = new Map();
+        setLocalHoverId(null);
+      };
+      // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, []); // mount-once; containerRef + callback refs are stable
 
     // ─────────────────────────────────────────────────────────────────────────
     // Reactive district outlines (selected / hover highlight)
@@ -402,7 +519,7 @@ export const MapLibreMap = forwardRef<MapLibreMapRef, MapLibreMapProps>(
       const map = mapRef.current;
       if (!map || !state.initialized) return;
       drawMarkers(map, markers, onMarkerClickCb, markersRef.current);
-    }, [markers, state.initialized]);
+    }, [markers, state.initialized, onMarkerClickCb]);
 
     // ─────────────────────────────────────────────────────────────────────────
     // Reactive route corridor
@@ -465,8 +582,14 @@ export const MapLibreMap = forwardRef<MapLibreMapRef, MapLibreMapProps>(
           )}
           style={containerStyle}
           data-testid="map-unavailable"
+          data-map-error={mapErrorReason ?? undefined}
         >
           <span className="text-[10px] font-mono text-muted-foreground">{t("map.unavailable")}</span>
+          {mapErrorReason && (
+            <span className="text-[9px] font-mono text-muted-foreground/50 ml-1">
+              [{mapErrorReason}]
+            </span>
+          )}
         </div>
       );
     }
@@ -593,20 +716,77 @@ function drawDistricts(
 // Helpers — severity-scaled HTML markers + route stops
 // ─────────────────────────────────────────────────────────────────────────────
 
-function markerHtml(m: MapMarker): string {
+function markerHtml(m: MapMarker): HTMLElement {
   const style = styleFor(m);
   const pinned = m.pinned || Boolean(m.kind);
   const size = pinned ? 30 : 24;
   const ring = pinned ? 3 : 2;
-  const pulse = m.kind ? ' class="mugla-pulse-ring"' : "";
 
-  const dot = `<div style="position:relative;width:${size}px;height:${size}px;border-radius:50%;background:${style.bg};border:${ring}px solid ${style.ring};box-shadow:0 0 14px ${style.glow}80,0 0 24px ${style.glow}40;display:flex;align-items:center;justify-content:center;z-index:2">${m.severity || m.kind ? `<span style="font:700 9px/1 system-ui;color:${style.text};letter-spacing:0.2px">●</span>` : ""}</div>`;
+  // Container (positioned relative so the label can sit absolutely above the dot).
+  const container = document.createElement("div");
+  container.style.position = "relative";
 
-  const label = m.label
-    ? `<div style="position:absolute;top:calc(-${size}px - 6px);left:50%;transform:translateX(-50%);white-space:nowrap;font:600 10px/1.2 var(--font-mono,'JetBrains Mono',monospace);color:#e2e8f0;text-shadow:0 0 7px #000,0 0 4px #000;padding:1px 5px;border-radius:4px;background:rgba(15,23,42,0.75);backdrop-blur:4px;border:1px solid rgba(255,255,255,0.12);pointer-events:none">${m.label}</div>`
-    : "";
+  // Pulse ring (route stops only). Built as a real element — never raw HTML — so
+  // no dangling `class="mugla-pulse-ring"` text leaks above the pin.
+  if (m.kind) {
+    const pulse = document.createElement("div");
+    pulse.className = "mugla-pulse-ring";
+    pulse.style.width = `${size + 14}px`;
+    pulse.style.height = `${size + 14}px`;
+    pulse.style.background = "transparent";
+    pulse.style.borderColor = style.glow;
+    pulse.style.opacity = "0.45";
+    container.appendChild(pulse);
+  }
 
-  return `<div style="position:relative">${pulse}<div class="mugla-pulse-ring" style="width:${size + 14}px;height:${size + 14}px;background:transparent;border-color:${style.glow};opacity:${m.kind ? 0.45 : 0}"></div>${dot}${label}</div>`;
+  // Severity / route dot.
+  const dot = document.createElement("div");
+  dot.style.position = "relative";
+  dot.style.width = `${size}px`;
+  dot.style.height = `${size}px`;
+  dot.style.borderRadius = "50%";
+  dot.style.background = style.bg;
+  dot.style.border = `${ring}px solid ${style.ring}`;
+  dot.style.boxShadow = `0 0 14px ${style.glow}80, 0 0 24px ${style.glow}40`;
+  dot.style.display = "flex";
+  dot.style.alignItems = "center";
+  dot.style.justifyContent = "center";
+  dot.style.zIndex = "2";
+
+  if (m.severity || m.kind) {
+    const mark = document.createElement("span");
+    mark.style.font = "700 9px/1 system-ui";
+    mark.style.color = style.text;
+    mark.style.letterSpacing = "0.2px";
+    mark.textContent = "●";
+    dot.appendChild(mark);
+  }
+  container.appendChild(dot);
+
+  // Label (district name + value). Wrapped instead of nowrap so labels do not
+  // overflow / overlap on narrow mobile maps; key district value is preserved.
+  if (m.label) {
+    const label = document.createElement("div");
+    label.style.position = "absolute";
+    label.style.top = `calc(-${size}px - 6px)`;
+    label.style.left = "50%";
+    label.style.transform = "translateX(-50%)";
+    label.style.whiteSpace = "normal";
+    label.style.maxWidth = "90px";
+    label.style.font = "600 10px/1.2 var(--font-mono,'JetBrains Mono',monospace)";
+    label.style.color = "#e2e8f0";
+    label.style.textShadow = "0 0 7px #000, 0 0 4px #000";
+    label.style.padding = "1px 5px";
+    label.style.borderRadius = "4px";
+    label.style.background = "rgba(15,23,42,0.75)";
+    label.style.backdropFilter = "blur(4px)";
+    label.style.border = "1px solid rgba(255,255,255,0.12)";
+    label.style.pointerEvents = "none";
+    label.textContent = m.label;
+    container.appendChild(label);
+  }
+
+  return container;
 }
 
 function drawMarkers(
@@ -624,7 +804,9 @@ function drawMarkers(
 
     if (!marker) {
       const el = document.createElement("div");
-      el.innerHTML = html;
+      // markerHtml returns a real HTMLElement (never raw HTML), so append it
+      // directly instead of stringifying via innerHTML.
+      el.appendChild(html);
       const root = el.firstElementChild as HTMLElement;
       root.style.position = "relative";
       root.style.display = "flex";
@@ -644,7 +826,8 @@ function drawMarkers(
     } else {
       marker.setLngLat([m.lon, m.lat]);
       const el = marker.getElement();
-      el.innerHTML = html;
+      el.textContent = "";
+      el.appendChild(html);
       const root = el.firstElementChild as HTMLElement;
       root.style.cursor = "pointer";
       root.onclick = (ev) => {

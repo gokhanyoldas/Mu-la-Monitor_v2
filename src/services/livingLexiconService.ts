@@ -87,7 +87,7 @@ export const INITIAL_LIVING_LEXICON: LexiconEntry[] = [
   // (a) Çekirdek Sözlük (Asla silinmez)
   ...seedList(
     [
-      "Muğla", "Bodrum", "Marmaris", "Fethiye", "Milas", "Menteşe", "Muğla Merkez",
+      "Muğla", "Bodrum", "Marmaris", "Fethiye", "Milas", "Menteşe",
       "Datça", "Köyceğiz", "Ortaca", "Dalaman", "Seydikemer", "Ula", "Yatağan", "Kavaklıdere",
       "Muğla Büyükşehir Belediyesi", "Büyükşehir", "Muğla Valiliği", "Valilik", "Kaymakamlık",
       "MUSKİ", "Aydem", "MUTTAŞ", "KGM", "Karayolları", "AFAD", "DSİ", "ADM Elektrik",
@@ -109,10 +109,10 @@ export const INITIAL_LIVING_LEXICON: LexiconEntry[] = [
       { term: "Bozburun", district: "Marmaris" },
       { term: "Selimiye", district: "Marmaris" },
       { term: "Armutalan", district: "Marmaris" },
-      { term: "Kötekli", district: "Muğla Merkez" },
-      { term: "Yeniköy", district: "Muğla Merkez" },
-      { term: "Düğerek", district: "Muğla Merkez" },
-      { term: "Bayır", district: "Muğla Merkez" },
+      { term: "Kötekli", district: "Menteşe" },
+      { term: "Yeniköy", district: "Menteşe" },
+      { term: "Düğerek", district: "Menteşe" },
+      { term: "Bayır", district: "Menteşe" },
       { term: "Akbelen", district: "Milas" },
       { term: "İkizköy", district: "Milas" },
       { term: "Güllük", district: "Milas" },

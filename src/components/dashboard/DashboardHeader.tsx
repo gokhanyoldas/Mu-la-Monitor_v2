@@ -39,13 +39,12 @@ interface DashboardHeaderProps {
 }
 
 const allTabs: { label: string; value: DashboardTab }[] = [
-  { label: "Genel Bakış", value: "genel" },
+  { label: "Sosyal", value: "sosyal" },
   { label: "Diyagram", value: "diyagram" },
   { label: "Ekonomi", value: "ekonomi" },
   { label: "Çevre", value: "cevre" },
   { label: "Turizm", value: "turizm" },
   { label: "Ulaşım", value: "ulasim" },
-  { label: "Sosyal", value: "sosyal" },
   { label: "Güvenlik", value: "guvenlik" },
   { label: "Enerji", value: "enerji" },
   { label: "Muğla Protokol", value: "protokol" },
@@ -156,12 +155,10 @@ export const DashboardHeader = ({
             </div>
           </div>
           <div className="hidden xl:flex items-center gap-2 ml-3 shrink-0">
-            <span className="status-dot-live" />
-            <span className="text-[10px] font-mono text-destructive font-semibold">{t("CANLI")}</span>
             {lastSyncedAt && (
               <span
                 data-testid="header-last-update"
-                className="text-[9px] font-mono text-muted-foreground pl-2 border-l border-border/50 whitespace-nowrap"
+                className="text-[9px] font-mono text-muted-foreground whitespace-nowrap"
               >
                 {t("SON GÜNCELLEME")}: {formatRelativeTime(lastSyncedAt, lang)}
               </span>

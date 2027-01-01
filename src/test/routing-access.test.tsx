@@ -158,15 +158,15 @@ describe("Routing Access Control — Dual Layer Architecture", () => {
 
       renderWithProviders(
         React.createElement(DashboardHeader, {
-          activeTab: "genel",
+          activeTab: "sosyal",
           onTabChange: vi.fn(),
         })
       );
 
       await waitFor(() => {
-        expect(screen.getByText("Genel Bakış")).toBeInTheDocument();
+        expect(screen.getByRole("button", { name: "Sosyal" })).toBeInTheDocument();
+        expect(screen.queryByRole("button", { name: "Genel Bakış" })).not.toBeInTheDocument();
         expect(screen.getByText("Ekonomi")).toBeInTheDocument();
-        expect(screen.getByText("Sosyal")).toBeInTheDocument();
       });
 
       // Guest should NOT see management link

@@ -7,9 +7,18 @@
 // timestamps excluded) with the stored payload and skips the upsert when the
 // content is unchanged. saveRowIfChanged does the same for row-level tables
 // (social_trends, ai_summaries, anomaly_alerts, protocol_scrape_status).
+//
+// The Deno-free write/fallback logic lives in ./cache-core.ts; this module only
+// supplies the real Supabase client obtained via getServiceClient().
 
 import { createClient, type SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { hashContent } from "./content-hash.ts";
+import {
+  writeLiveCacheCore,
+  type CacheClient,
+  type CacheWriteResult,
+  __resetSupportsLastCheckedAt,
+} from "./cache-core.ts";
 import { logError } from "./log.ts";
 
 let client: SupabaseClient | null = null;
@@ -27,6 +36,7 @@ export interface CacheRead<T> {
   data: T;
   fetched_at: string;
   expires_at: string | null;
+  last_checked_at: string | null;
   fresh: boolean;
   ageMs: number;
 }
@@ -41,6 +51,9 @@ export interface CacheWriteOptions {
   force?: boolean;
 }
 
+export type { CacheWriteResult };
+export { __resetSupportsLastCheckedAt };
+
 export async function readLiveCache<T = unknown>(
   dataType: string,
   ttlMs: number,
@@ -49,7 +62,7 @@ export async function readLiveCache<T = unknown>(
   if (!sb) return null;
   const { data, error } = await sb
     .from("live_data_cache")
-    .select("data, fetched_at, expires_at")
+    .select("data, fetched_at, expires_at, last_checked_at")
     .eq("data_type", dataType)
     .maybeSingle();
   if (error || !data) return null;
@@ -67,23 +80,19 @@ export async function readLiveCache<T = unknown>(
     data: data.data as T,
     fetched_at: data.fetched_at,
     expires_at: data.expires_at ?? null,
+    last_checked_at: data.last_checked_at ?? null,
     fresh,
     ageMs,
   };
-}
-
-export interface CacheWriteResult {
-  written: boolean;
-  skipped: boolean;
-  hash: string;
-  reason?: "no-client" | "unchanged" | "error";
-  error?: string;
 }
 
 /**
  * Write a live_data_cache row only when its content changed.
  * Volatile timestamps are ignored for the comparison, so a cron run that
  * returns identical data does not write (or Realtime-broadcast) the row.
+ *
+ * `last_checked_at` sütunu mevcut değilse (migration henüz uygulanmamışsa)
+ * eski select/update/upsert şeklinde çalışır; `lastCheckedAt` null döner.
  */
 export async function writeLiveCache(
   dataType: string,
@@ -91,44 +100,11 @@ export async function writeLiveCache(
   ttlMs: number,
   source?: string,
   forceWrites = false,
+  sb?: SupabaseClient,
 ): Promise<CacheWriteResult> {
-  const sb = getServiceClient();
-  if (!sb) return { written: false, skipped: true, hash: "", reason: "no-client" };
-
-  const hash = await safeHash(payload);
-  const { data: existing, error: selectError } = await sb
-    .from("live_data_cache")
-    .select("data, error")
-    .eq("data_type", dataType)
-    .maybeSingle();
-
-  if (selectError) {
-    // Fail open: a failed read must not prevent the refresh.
-    logError("live_data_cache", selectError, { dataType, phase: "hash-check" });
-  } else if (!forceWrites && existing?.data && !existing.error && hash) {
-    const existingHash = await safeHash(existing.data);
-    if (existingHash && existingHash === hash) {
-      return { written: false, skipped: true, hash, reason: "unchanged" };
-    }
-  }
-
-  const now = new Date().toISOString();
-  const { error } = await sb.from("live_data_cache").upsert(
-    {
-      data_type: dataType,
-      data: payload,
-      fetched_at: now,
-      expires_at: new Date(Date.now() + ttlMs).toISOString(),
-      source: source ?? null,
-      error: null,
-    },
-    { onConflict: "data_type" },
-  );
-  if (error) {
-    logError("live_data_cache", error, { dataType, phase: "write" });
-    return { written: false, skipped: false, hash, reason: "error", error: error.message };
-  }
-  return { written: true, skipped: false, hash };
+  const client = sb ?? getServiceClient();
+  if (!client) return { written: false, skipped: true, hash: "", reason: "no-client" };
+  return writeLiveCacheCore(client as unknown as CacheClient, dataType, payload, ttlMs, source, forceWrites);
 }
 
 export async function writeCacheError(dataType: string, message: string): Promise<void> {
@@ -159,15 +135,6 @@ export async function writeCacheError(dataType: string, message: string): Promis
     { onConflict: "data_type" },
   );
   if (insertError) logError("live_data_cache", insertError, { dataType, phase: "error-insert" });
-}
-
-async function safeHash(value: unknown): Promise<string> {
-  try {
-    return await hashContent(value);
-  } catch (err) {
-    logError("_shared/content-hash", err, { phase: "hash" });
-    return "";
-  }
 }
 
 export interface SaveIfChangedOptions<T extends Record<string, unknown>> {
@@ -218,7 +185,7 @@ export async function saveRowIfChanged<T extends Record<string, unknown>>(
 
   const hashInput = opts.hashInput
     ?? ((row: T) => pick(row as Record<string, unknown>, opts.fields));
-  const hash = await safeHash(hashInput(opts.row));
+  const hash = await hashContent(hashInput(opts.row));
   const selectCols = opts.select ?? "*";
 
   let query = sb.from(opts.table).select(selectCols).match(opts.match);
@@ -232,8 +199,8 @@ export async function saveRowIfChanged<T extends Record<string, unknown>>(
   const existing = (Array.isArray(existingRows) ? existingRows[0] : existingRows) as Row | undefined;
   if (existing) {
     const existingHash = opts.hashInput
-      ? await safeHash(opts.hashInput(existing as T))
-      : await safeHash(pick(existing, opts.fields));
+      ? await hashContent(opts.hashInput(existing as T))
+      : await hashContent(pick(existing, opts.fields));
     if (hash && existingHash && existingHash === hash) {
       return { written: false, skipped: true, hash, reason: "unchanged" };
     }

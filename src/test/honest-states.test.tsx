@@ -221,9 +221,8 @@ describe("Honest data states & mobile KPI — item 4 (SocialIntelSection)", () =
       expect(screen.getByText(/Sosyal Medya Gündemi/)).toBeInTheDocument()
     );
 
-    const card = screen.getByTestId("social-tracked-topics-card");
-    expect(card.textContent).toContain("—");
-    expect(card.textContent).not.toMatch(/\d+\+/);
+    expect(screen.queryByTestId("social-tracked-topics-card")).toBeNull();
+    expect(screen.queryByText(/\d+\+/)).toBeNull();
     expect(screen.queryByText("AKTİF")).toBeNull();
     expect(screen.getByText("VERİ YOK")).toBeInTheDocument();
   });

@@ -24,7 +24,6 @@ function isCrisis(content: string): boolean {
 
 // ─── District coordinates ─────────────────────────────────────────────────────
 const DISTRICT_COORDS: Record<string, { lat: number; lng: number }> = {
-  "Muğla Merkez": { lat: 37.215, lng: 28.364 },
   "Bodrum":       { lat: 37.034, lng: 27.427 },
   "Marmaris":     { lat: 36.852, lng: 28.269 },
   "Fethiye":      { lat: 36.654, lng: 29.123 },

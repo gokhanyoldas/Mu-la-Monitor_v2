@@ -18,6 +18,9 @@ import { CityMap } from "@/components/map/CityMap";
 const AdminMetricsPanel = React.lazy(
   () => import("@/components/admin/AdminMetricsPanel").then((m) => ({ default: m.AdminMetricsPanel }))
 );
+const MetricFreshnessPanel = React.lazy(
+  () => import("@/components/dashboard/sections/MetricFreshnessPanel").then((m) => ({ default: m.MetricFreshnessPanel }))
+);
 const SystemHealthPanel = React.lazy(
   () => import("@/components/admin/SystemHealthPanel").then((m) => ({ default: m.SystemHealthPanel }))
 );
@@ -235,6 +238,9 @@ export default function ManagementDashboard() {
             {/* Admin-specific operational panels */}
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-5 items-start">
               <div className="flex flex-col space-y-5">
+                <Suspense fallback={<div className="h-64 animate-pulse bg-muted/40 rounded-lg" />}>
+                  <MetricFreshnessPanel collapsible defaultOpen={false} />
+                </Suspense>
                 <Suspense fallback={<div className="h-64 animate-pulse bg-muted/40 rounded-lg" />}>
                   <AdminMetricsPanel />
                 </Suspense>

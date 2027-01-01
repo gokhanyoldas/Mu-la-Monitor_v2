@@ -48,6 +48,49 @@ describe("AFAD/Kandilli earthquake feeds", () => {
     expect(events[0].place).toBe("Muğla, Türkiye");
   });
 
+  it("parses AFAD v2 JSON array with string fields and UTC date", () => {
+    const events = parseAfadJson([
+      {
+        eventID: "afad-1",
+        location: "Muğla Merkez",
+        latitude: "36.8",
+        longitude: "28.1",
+        depth: "7.5",
+        type: "Deprem",
+        magnitude: "2.2",
+        province: "Muğla",
+        district: "Menteşe",
+        date: "2026-12-26T12:00:00",
+      },
+      {
+        eventID: "afad-2",
+        location: "İstanbul",
+        latitude: "41.0",
+        longitude: "29.0",
+        depth: "5.0",
+        type: "Deprem",
+        magnitude: "3.0",
+        province: "İstanbul",
+        district: "Kadıköy",
+        date: "2026-12-26T13:00:00",
+      },
+    ]);
+
+    expect(events).toHaveLength(1);
+    expect(events[0]).toMatchObject({
+      id: "afad-1",
+      magnitude: 2.2,
+      lat: 36.8,
+      lon: 28.1,
+      depth_km: 7.5,
+      place: "Muğla Merkez",
+      source: "AFAD",
+      local: true,
+    });
+    // "date" zonasız ve UTC: saat kaydırılmadan ISO olarak dönmeli.
+    expect(events[0].time).toBe("2026-12-26T12:00:00.000Z");
+  });
+
   it("parses Kandilli HTML rows with dot-formatted dates", () => {
     const html = `<table><tr>
       <td>26.12.2026</td><td>12:34:56</td><td>36.7500</td><td>28.1000</td>
@@ -90,6 +133,52 @@ describe("AFAD/Kandilli earthquake feeds", () => {
     expect(offline.available).toBe(false);
     expect(offline.earthquakes).toEqual([]);
     expect(offline.error).toContain("AFAD");
+  });
+
+  it("AFAD istek URL'si son-7-günlük UTC aralığı ve Muğla kutusu ile oluşturulur", async () => {
+    const calls: string[] = [];
+    const fetchImpl = (async (url: string) => {
+      calls.push(String(url));
+      return new Response(
+        JSON.stringify([
+          {
+            eventID: "afad-1",
+            location: "Muğla Merkez",
+            latitude: "36.8",
+            longitude: "28.1",
+            depth: "7.5",
+            type: "Deprem",
+            magnitude: "2.2",
+            province: "Muğla",
+            district: "Menteşe",
+            date: "2026-12-26T12:00:00",
+          },
+        ]),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      );
+    }) as unknown as typeof fetch;
+
+    // Date'i sabitlemek için dışarıdan verilemeyeceği için şu anki UTC
+    // aralığının URL'de geçtiğini doğrula.
+    const result = await fetchTurkishEarthquakes(fetchImpl as never, 1000);
+    expect(result.available).toBe(true);
+    expect(result.source).toBe("AFAD");
+    expect(result.earthquakes).toHaveLength(1);
+
+    const afadUrl = calls.find((u) => u.includes("servisnet.afad.gov.tr"));
+    expect(afadUrl).toBeDefined();
+    expect(afadUrl).toContain("event/filter");
+    expect(afadUrl).toContain("minlat=36.2&maxlat=37.7&minlon=27.0&maxlon=29.7");
+    expect(afadUrl).toContain("orderby=timedesc");
+    expect(afadUrl).toMatch(/start=\d{4}-\d{2}-\d{2}T\d{2}(%3A|:)\d{2}(%3A|:)\d{2}/);
+    expect(afadUrl).toMatch(/end=\d{4}-\d{2}-\d{2}T\d{2}(%3A|:)\d{2}(%3A|:)\d{2}/);
+
+    // Bitiş, başlangıçtan 7 gün sonra olmalı.
+    const startMatch = afadUrl!.match(/start=([^&]+)/);
+    const endMatch = afadUrl!.match(/end=([^&]+)/);
+    const start = new Date(decodeURIComponent(startMatch![1]));
+    const end = new Date(decodeURIComponent(endMatch![1]));
+    expect(end.getTime() - start.getTime()).toBeCloseTo(7 * 24 * 60 * 60 * 1000, -1);
   });
 
   it("merges and dedupes USGS + Turkish events by coordinates/time", () => {

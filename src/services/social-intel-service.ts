@@ -349,7 +349,7 @@ class SocialIntelService {
 
   // ─── Live Trends & Frequency from real social_posts ───
   async getLiveTrends(): Promise<{
-    trends: Array<{ keyword: string; mentions: number; change: number; sentiment: "positive" | "negative" | "neutral" }>;
+    trends: Array<{ keyword: string; mentions: number; sentiment: "positive" | "negative" | "neutral" }>;
     chartData: Array<{ name: string; value: number }>;
     totalMentions: number;
     positiveRatio: number;
@@ -436,6 +436,9 @@ class SocialIntelService {
         }
       }
 
+      // Sosyal spam filtresi: known spam hesapları ve "GÜNCEL HABER | ..." başlıkları.
+      posts = posts.filter((p) => isSocialPostSpamFree(p));
+
       if (posts.length === 0) {
         return defaultData;
       }
@@ -458,24 +461,31 @@ class SocialIntelService {
       const sevenDaysAgo = new Date(now - 7 * 24 * 60 * 60 * 1000).toISOString();
       const fourteenDaysAgo = new Date(now - 14 * 24 * 60 * 60 * 1000).toISOString();
 
-      // Current week: last 7 days
-      const { data: currentPosts } = await supabase
-        .from("social_posts")
-        .select("region, sentiment")
-        .gte("published_at", sevenDaysAgo);
-
-      // Previous week: 7 to 14 days ago
-      const { data: prevPosts } = await supabase
-        .from("social_posts")
-        .select("region, sentiment")
-        .gte("published_at", fourteenDaysAgo)
-        .lt("published_at", sevenDaysAgo);
+      // İki hafta da aynı sorguyla, sayfa sayfa tam okunur (tek sorgu 1000 satırda kesilir).
+      const fetchWindow = async (from: string, to: string) => {
+        const rows: Array<{ region: string | null; sentiment: string | null }> = [];
+        for (let page = 0; page < 20; page++) {
+          const { data, error } = await supabase
+            .from("social_posts")
+            .select("region, sentiment")
+            .gte("published_at", from)
+            .lt("published_at", to)
+            .order("published_at", { ascending: true })
+            .range(page * 1000, page * 1000 + 999);
+          if (error) throw error;
+          rows.push(...(data ?? []));
+          if (!data || data.length < 1000) break;
+        }
+        return rows;
+      };
+      const currentPosts = await fetchWindow(sevenDaysAgo, new Date(now).toISOString());
+      const prevPosts = await fetchWindow(fourteenDaysAgo, sevenDaysAgo);
 
       const currentByRegion: Record<string, { count: number; sentimentAvg: number }> = {};
       const prevByRegion: Record<string, { count: number; sentimentAvg: number }> = {};
 
       for (const p of (currentPosts || [])) {
-        const reg = p.region || "Menteşe";
+        const reg = p.region || "Diğer";
         if (!currentByRegion[reg]) currentByRegion[reg] = { count: 0, sentimentAvg: 0 };
         currentByRegion[reg].count++;
         currentByRegion[reg].sentimentAvg += p.sentiment === "positive" ? 1 : p.sentiment === "negative" ? -1 : 0;
@@ -489,7 +499,7 @@ class SocialIntelService {
 
       if (hasHistoricalData && prevPosts) {
         for (const p of prevPosts) {
-          const reg = p.region || "Menteşe";
+          const reg = p.region || "Diğer";
           if (!prevByRegion[reg]) prevByRegion[reg] = { count: 0, sentimentAvg: 0 };
           prevByRegion[reg].count++;
           prevByRegion[reg].sentimentAvg += p.sentiment === "positive" ? 1 : p.sentiment === "negative" ? -1 : 0;
@@ -594,7 +604,6 @@ export interface ComputedSocialTrends {
   trends: Array<{
     keyword: string;
     mentions: number;
-    change: number;
     sentiment: "positive" | "negative" | "neutral";
   }>;
   chartData: Array<{ name: string; value: number }>;
@@ -604,6 +613,28 @@ export interface ComputedSocialTrends {
   platformBreakdown: Array<{ label: string; value: string; status: "ok" | "info" }>;
   recentHeadlines: Array<{ title: string; platform: string; sentiment: string; region?: string }>;
   isLiveDb: boolean;
+}
+
+/** Sosyal spam filtresi: known spam hesapları ve "GÜNCEL HABER | ..." gibi
+ *  düzeltme gerektiren başlık kalıplarını dışarıda bırakır. */
+function isSocialPostSpamFree(p: {
+  content?: string | null;
+  author?: string | null;
+  platform?: string | null;
+}): boolean {
+  if (!p || (typeof p.content !== "string" && p.content != null)) return false;
+  const content = String(p.content ?? "").trim();
+  if (!content) return false;
+
+  // Spam hesapları: @yaardigitallabs.bsky.social vb.
+  const author = String(p.author ?? "").toLowerCase();
+  if (author.includes("yaardigitallabs")) return false;
+
+  // "GÜNCEL HABER | ..." gibi otomatik başlık ön ekleri (haber kaynağı etiketi
+  // beklenmeyen bir şekilde içerikle birleştirilen başlıkları filtrele).
+  if (/^GÜNCEL HABER\s*\|\s*/i.test(content)) return false;
+
+  return true;
 }
 
 export function computeSocialTrendsFromPosts(
@@ -617,10 +648,11 @@ export function computeSocialTrendsFromPosts(
     region?: string | null;
     districtName?: string | null;
     platform?: string | null;
+    author?: string | null;
   }>
 ): ComputedSocialTrends {
   const effectivePosts = Array.isArray(posts)
-    ? posts.filter((p) => p && typeof p.content === "string" && p.content.trim().length > 0)
+    ? posts.filter((p) => isSocialPostSpamFree(p))
     : [];
 
   if (effectivePosts.length === 0) {
@@ -686,11 +718,9 @@ export function computeSocialTrendsFromPosts(
   const trends = sorted.map(([kw, stats]) => {
     const sentiment: "positive" | "negative" | "neutral" =
       stats.pos > stats.neg ? "positive" : stats.neg > stats.pos ? "negative" : "neutral";
-    const change = Math.round((stats.count / Math.max(1, totalMentions)) * 100);
     return {
       keyword: kw,
       mentions: stats.count,
-      change: Math.max(5, change),
       sentiment,
     };
   });
@@ -745,10 +775,7 @@ export function computeSocialTrendsFromPosts(
   }));
 
   return {
-    trends:
-      trends.length > 0
-        ? trends
-        : [{ keyword: "#Muğla", mentions: totalMentions, change: 10, sentiment: "neutral" }],
+    trends,
     chartData,
     platformBreakdown,
     recentHeadlines,

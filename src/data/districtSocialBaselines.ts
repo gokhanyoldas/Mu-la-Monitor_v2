@@ -161,7 +161,7 @@ export const DISTRICT_SOCIAL_BASELINES: Record<string, DistrictFeedItem[]> = {
       published_at: nowMinusHours(2.5),
       url: "https://x.com/search?q=K%C3%B6tekli+MUTTA%C5%9E",
       sourceKind: "baseline",
-      matchedTerms: ["Muğla Merkez", "Menteşe", "Kötekli", "Yeniköy", "MUTTAŞ"],
+      matchedTerms: ["Menteşe", "Kötekli", "Yeniköy", "MUTTAŞ"],
     },
     {
       id: "base-mrk-2",

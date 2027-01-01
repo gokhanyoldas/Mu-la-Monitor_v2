@@ -78,10 +78,11 @@ describe("Sectoral Grounding v2: Ekonomi (Bütçe/MUSKİ), Turizm (Doluluk/Yolcu
 
   it("matches the exact required queries across frontend service and autonomous agent", () => {
     expect(TOPIC_GROUNDING_QUERIES.economy_budget.query).toContain('"MUSKİ"');
-    expect(TOPIC_GROUNDING_QUERIES.economy_budget.query).toContain("bütçe milyar TL OR ihale 2026 OR 2027");
+    const year = new Date().getFullYear();
+    expect(TOPIC_GROUNDING_QUERIES.economy_budget.query).toContain(`bütçe milyar TL OR ihale ${year} OR ${year + 1}`);
     expect(SECTOR_TOPIC_QUERIES.economy_budget).toBe(TOPIC_GROUNDING_QUERIES.economy_budget.query);
 
-    expect(TOPIC_GROUNDING_QUERIES.tourism_occupancy.query).toContain("Dalaman Havalimanı yolcu 2026");
+    expect(TOPIC_GROUNDING_QUERIES.tourism_occupancy.query).toContain(`Dalaman Havalimanı yolcu ${year}`);
     expect(SECTOR_TOPIC_QUERIES.tourism_occupancy).toBe(TOPIC_GROUNDING_QUERIES.tourism_occupancy.query);
 
     expect(TOPIC_GROUNDING_QUERIES.security_quakes.query).toContain("trafik kazası");

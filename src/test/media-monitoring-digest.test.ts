@@ -1248,6 +1248,7 @@ describe("16:54 canlı veri kalitesi — strict coğrafya, aynı gün birleştir
           body: "AFAD verisine göre sarsıntı hissedildi.",
           source: "autonomous-intel-agent",
           url: "https://example.com/alerts-31",
+          published_at: "2026-12-24T07:00:00Z",
           metadata: { district: "Datça", source_url: "https://example.com/alerts-31", origin: "social_posts_bridge", published_at: "2026-12-24T07:00:00Z" },
           created_at: "2026-12-24T07:00:00Z",
         },

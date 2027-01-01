@@ -25,6 +25,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { useAuth } from "@/hooks/useAuth";
 import { useCivicGraph } from "@/hooks/useCivicGraph";
+import { stripRepeatedTitleHalf } from "@/lib/muglaRelevance";
 import {
   CIVIC_ENTITY_TYPES,
   CIVIC_RELATION_TYPES,
@@ -518,6 +519,23 @@ function NetworkView({
     return getLinkedActors(selectedNode, entities, relations);
   }, [selectedNode, entities, relations]);
 
+  // Node degree (ilişki sayısı) — düşük dereceli düğümlerin etiketleri
+  // gizlenerek grafik okunabilirliği artırılır. Seçili ve yüksek dereceli
+  // düğümlerin etiketleri her zaman görünür.
+  const degreeMap = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const r of relations) {
+      map.set(r.source_entity_id, (map.get(r.source_entity_id) || 0) + 1);
+      map.set(r.target_entity_id, (map.get(r.target_entity_id) || 0) + 1);
+    }
+    return map;
+  }, [relations]);
+
+  const showLabel = (entity: CivicEntity) => {
+    if (selectedNodeId === entity.id) return true;
+    return (degreeMap.get(entity.id) || 0) >= 3;
+  };
+
   const updateEntityTypes = (value: string) =>
     onFiltersChange({
       ...filters,
@@ -722,17 +740,19 @@ function NetworkView({
                       color={ENTITY_TYPE_COLORS[entity.entity_type]}
                       selected={selected}
                     />
-                    <text
-                      x={position.x}
-                      y={position.y + 38}
-                      textAnchor="middle"
-                      fontSize={selected ? 11 : 10}
-                      fontWeight={selected ? 700 : 400}
-                      fill={selected ? "#ffffff" : "#cbd5e1"}
-                      style={{ pointerEvents: "none" }}
-                    >
-                      {truncate(entity.canonical_name)}
-                    </text>
+                    {showLabel(entity) && (
+                      <text
+                        x={position.x}
+                        y={position.y + 38}
+                        textAnchor="middle"
+                        fontSize={selected ? 11 : 10}
+                        fontWeight={selected ? 700 : 400}
+                        fill={selected ? "#ffffff" : "#cbd5e1"}
+                        style={{ pointerEvents: "none" }}
+                      >
+                        {truncate(entity.canonical_name)}
+                      </text>
+                    )}
                   </g>
                 );
               })}
@@ -1013,7 +1033,7 @@ function QueueView({ items, mutatingId, onStatus }: QueueViewProps) {
                   >
                     ●
                   </span>
-                  <span className="font-bold text-white">{entity.canonical_name}</span>
+                  <span className="font-bold text-white">{stripRepeatedTitleHalf(entity.canonical_name)}</span>
                   <Badge variant="outline">
                     {ENTITY_TYPE_SHORT_LABELS[entity.entity_type]}
                   </Badge>

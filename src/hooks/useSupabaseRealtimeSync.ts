@@ -352,7 +352,12 @@ export function useSupabaseRealtimeSync(enabled = true) {
           platform: String(r.platform ?? "news"),
           content: String(r.content),
           sentiment: String(r.sentiment ?? "neutral"),
-          districtName: typeof r.region === "string" ? r.region : undefined,
+          districtName:
+            typeof r.district === "string" && r.district.trim()
+              ? r.district
+              : typeof r.region === "string"
+                ? r.region
+                : undefined,
           author: typeof r.author === "string" ? r.author : undefined,
           url: typeof r.url === "string" ? r.url : undefined,
           publishedAt:

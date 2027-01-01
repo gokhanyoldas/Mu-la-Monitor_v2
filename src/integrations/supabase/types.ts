@@ -205,6 +205,7 @@ export type Database = {
           expires_at: string | null
           fetched_at: string
           id: string
+          last_checked_at: string | null
           source: string | null
         }
         Insert: {
@@ -214,6 +215,7 @@ export type Database = {
           expires_at?: string | null
           fetched_at?: string
           id?: string
+          last_checked_at?: string | null
           source?: string | null
         }
         Update: {
@@ -223,6 +225,7 @@ export type Database = {
           expires_at?: string | null
           fetched_at?: string
           id?: string
+          last_checked_at?: string | null
           source?: string | null
         }
         Relationships: []

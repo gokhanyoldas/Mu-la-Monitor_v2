@@ -68,7 +68,7 @@ interface GeoPost {
 // ─── Constants ────────────────────────────────────────────────────────────────
 
 const MUGLA_DISTRICTS = [
-  "Tümü", "Muğla Merkez", "Bodrum", "Fethiye", "Marmaris",
+  "Tümü", "Bodrum", "Fethiye", "Marmaris",
   "Datça", "Dalaman", "Milas", "Köyceğiz", "Ortaca",
   "Menteşe", "Yatağan", "Seydikemer",
 ];

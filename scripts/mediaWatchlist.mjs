@@ -1190,7 +1190,7 @@ export function extractMagnitudes(text = "") {
   const raw = cleanMediaText(String(text || ""));
   if (!raw) return [];
   const normalized = raw.toLocaleLowerCase("tr-TR");
-  const isQuakeContext = /(deprem|earthquake|tsunami|sarsıntı|sarsinti|\bm\s*\d|\bmag\b|magnitude)/i.test(normalized);
+  const isQuakeContext = /(deprem|earthquake|tsunami|sarsıntı|sarsinti|büyüklük|büyüklüğü|buyukluk|buyuklugu|\bm\s*\d|\bmag\b|magnitude)/i.test(normalized);
   if (!isQuakeContext) return [];
   const parseRaw = stripQuakeCoordinateNoise(raw);
 
@@ -1200,41 +1200,65 @@ export function extractMagnitudes(text = "") {
     if (Number.isFinite(n) && n >= 1 && n <= 9.9) magnitudes.add(Math.round(n * 10) / 10);
   };
 
-  // M 4.2 / mag 4,2 / magnitude 4.2
-  const prefixed = parseRaw.match(/(?:m|mag|magnitude)\s*(\d+[.,]\d+)/gi);
+  // Yalnızca açıkça büyüklüğe bağlı sayılar kabul edilir:
+  //   "M4.8", "mag 4.2", "magnitude 4.2", "4.2 büyüklüğünde", "4.2'lik",
+  //   "4.2–4.6 büyüklüğünde" (aralık).
+  // "3,5 saat", "1 saat 25 dakika", "3 sarsıntı" gibi sayılar KABUL EDİLMEZ.
+
+  // M 4.2 / mag 4,2 / magnitude 4.2 / 4.2'lik
+  const prefixed = parseRaw.match(/\b(?:m|mag|magnitude)\s*(\d+[.,]\d+)/gi);
   prefixed?.forEach((match) => {
     const value = match.match(/(\d+[.,]\d+)/i);
     if (value) add(value[1]);
   });
 
-  // "4,2–4,6 büyüklüğünde" veya "4.2-4.6"
-  const ranges = parseRaw.match(/(\d+[.,]\d+)\s*(?:[-–—])\s*(\d+[.,]\d+)/g);
+  // 4.2'lik deprem
+  const lik = parseRaw.match(/(\d+[.,]\d+)\s*['’]?\s*lik/gi);
+  lik?.forEach((match) => {
+    const value = match.match(/(\d+[.,]\d+)/);
+    if (value) add(value[0]);
+  });
+
+  // "4,2 büyüklüğünde" / "4.2 büyüklük" / "4.2 magnitude" (ondalık veya tam sayı)
+  const plain = parseRaw.match(/(\d+[.,]\d+|\b[3-9]\b)\s*(?:büyüklüğünde|büyüklük|magnitude|shaking|sarsıntısı|sarsintisi)/gi);
+  plain?.forEach((match) => {
+    const value = match.match(/(\d+[.,]\d+|\b[3-9]\b)/);
+    if (value) add(value[0]);
+  });
+
+  // "büyüklüğü 4,2 olarak ölçüldü" / "büyüklüğü 4.2 olan deprem"
+  const buyuklugu = parseRaw.match(/büyüklüğü\s*(\d+[.,]\d+)/gi);
+  buyuklugu?.forEach((match) => {
+    const value = match.match(/(\d+[.,]\d+)/);
+    if (value) add(value[0]);
+  });
+
+  // "büyüklüğünde 4.2" ters sıra
+  const reversed = parseRaw.match(/(?:büyüklüğünde|büyüklük|magnitude|shaking)\s*(\d+[.,]\d+|\b[3-9]\b)/gi);
+  reversed?.forEach((match) => {
+    const value = match.match(/(\d+[.,]\d+|\b[3-9]\b)/);
+    if (value) add(value[0]);
+  });
+
+  // Aralıklar yalnızca büyüklük bağlamında: "4.2–4.6 büyüklüğünde"
+  const ranges = parseRaw.match(/(\d+[.,]\d+)\s*(?:[-–—])\s*(\d+[.,]\d+)\s*(?:büyüklüğünde|büyüklük|magnitude)/gi);
   ranges?.forEach((range) => {
     const parts = range.match(/\d+[.,]\d+/g) || [];
     parts.forEach(add);
   });
 
-  // Tek büyüklük ifadesi: "4,2 büyüklüğünde", "M4.2" (yukarıdaki ile eşleşir)
-  const plain = parseRaw.match(/(\d+[.,]\d+)\s*(?:büyüklüğünde|büyüklük|magnitude|shaking|sarsıntısı|sarsintisi)/gi);
-  plain?.forEach((match) => {
-    const value = match.match(/\d+[.,]\d+/);
+  // "4.2 deprem" / "deprem 4.2" gibi büyüklük-deprem bitişik ifadeleri
+  // (saat/dakika/sarsıntı sayısı gibi zaman ifadeleri HARİÇ).
+  const quakeAdjacent = parseRaw.match(/(\d+[.,]\d+)\s*(?:deprem|earthquake|tsunami)/gi);
+  quakeAdjacent?.forEach((match) => {
+    const value = match.match(/(\d+[.,]\d+)/);
     if (value) add(value[0]);
   });
-
-  // Bağlam varsa tek basamaklı M5 / 5 büyüklüğünde
-  if (magnitudes.size === 0) {
-    // "Datça 4.2 deprem" gibi öncesiz/oncesiz biçimler: quake bağlamındaki
-    // ilk ondalık değer büyüklüktür (km mesafeleri tam sayı olduğu için elenir).
-    // Koordinat ve kaynak sayıları yukarıdaki temizlikte kaldırıldı.
-    const decimal = parseRaw.match(/(\d+[.,]\d+)/);
-    if (decimal) add(decimal[1]);
-    const mInteger = parseRaw.match(/\bM\s*([3-9])(?!\d)/i);
-    if (mInteger) add(mInteger[1]);
-    const plainInteger = parseRaw.match(
-      /(?:^|\s)([3-9])(?:\s*büyüklüğünde|\s*büyüklük|\s*magnitude|\s*shaking)/i
-    );
-    if (plainInteger) add(plainInteger[1]);
-  }
+  const quakeAdjacent2 = parseRaw.match(/(?:deprem|earthquake|tsunami)\s*(\d+[.,]\d+)/gi);
+  quakeAdjacent2?.forEach((match) => {
+    const value = match.match(/(\d+[.,]\d+)/);
+    if (value) add(value[0]);
+  });
 
   return [...magnitudes].sort((a, b) => a - b);
 }

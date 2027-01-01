@@ -309,7 +309,7 @@ describe("Newsletter e-posta düzeni: 15 haber sınırı ve çıkış bağlantı
 });
 
 describe("Newsletter e-posta düzeni: yalnızca content/author/url ile gelen satırlar", () => {
-  const contentOnly = (content: string, author: string, url: string) => ({ content, author, url });
+  const contentOnly = (content: string, author: string, url: string) => ({ content, author, url, publishedAt: NOW.toISOString() });
 
   const textBlock = (text: string, title: string) =>
     text.split("\n\n").find((block) => block.startsWith(`• ${title}`)) || "";
