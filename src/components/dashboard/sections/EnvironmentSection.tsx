@@ -16,6 +16,7 @@ import {
   selectDams,
   selectActiveDistrict,
 } from "@/store/useMonitorStore";
+import { getDistrictBySlug } from "@/data/districts";
 import {
   DEFAULT_WEATHER_SNAPSHOT,
   DEFAULT_AQI_SNAPSHOT,
@@ -45,22 +46,32 @@ export const EnvironmentSection = () => {
 export const WeatherClimatePanel = () => {
   const { lang, t } = useTranslation();
   const isEn = lang === "en";
-  const { data: weatherData } = useLiveData<any>("weather", { refetchInterval: 15 * 60 * 1000 });
+  const activeDistrict = useMonitorStore(selectActiveDistrict);
+  const districtObj = activeDistrict ? getDistrictBySlug(activeDistrict) : undefined;
+  const { data: weatherData } = useLiveData<any>("weather", {
+    refetchInterval: 15 * 60 * 1000,
+    districtSlug: activeDistrict,
+  });
   const w = weatherData || DEFAULT_WEATHER_SNAPSHOT;
   // stale bayrağı veya isReference snapshot (fallback) CANLI sayılmaz.
   const isLiveWeather = Boolean(weatherData && !weatherData.isReference && !weatherData.stale);
+  const panelTitle =
+    districtObj && districtObj.slug !== "merkez"
+      ? `Hava & İklim · ${districtObj.name}`
+      : "Hava & İklim";
+  const isEstimatedSea = Boolean(w.sea_temp_estimated);
 
   return (
     <div className="relative">
       <DashboardPanel
-        title="Hava & İklim"
+        title={panelTitle}
         icon={<Wind size={14} />}
         badge={isLiveWeather ? "CANLI" : "REFERANS VERİ"}
         badgeVariant={isLiveWeather ? "live" : "info"}
       >
         <div className="flex items-center justify-end mb-2">
           <DataFreshnessBadge
-            source="Meteoroloji"
+            source={weatherData?.source || "Meteoroloji"}
             lastUpdated={weatherData?.updated_at ?? weatherData?.fetched_at ?? null}
             mode={isLiveWeather ? "Canlı" : "Önbellek"}
           />
@@ -71,7 +82,7 @@ export const WeatherClimatePanel = () => {
             value={formatTemperature(sv(w.temperature, DEFAULT_WEATHER_SNAPSHOT.temperature), isEn ? "en" : "tr")}
             unit=""
             variant="primary"
-            info={isEn ? "Open-Meteo live weather station (Muğla center). Updated every 15 min." : "Open-Meteo güncel hava istasyonu (Muğla merkez). 15 dakikada bir güncellenir."}
+            info={isEn ? "Open-Meteo live weather station. Updated every 15 min." : "Open-Meteo güncel hava istasyonu. 15 dakikada bir güncellenir."}
           />
           <StatCard
             label="Nem"
@@ -94,11 +105,19 @@ export const WeatherClimatePanel = () => {
         </div>
         <div className="grid grid-cols-2 gap-2 mb-3">
           <StatCard
-            label="Deniz Suyu"
+            label={isEstimatedSea ? (isEn ? "Sea Temp (Est.)" : "Deniz Suyu (Tahmini)") : "Deniz Suyu"}
             value={formatTemperature(sv(w.sea_temp, DEFAULT_WEATHER_SNAPSHOT.sea_temp), isEn ? "en" : "tr")}
             unit=""
             variant="accent"
-            info={isEn ? "Open-Meteo sea surface temperature (Aegean). Daily update." : "Open-Meteo deniz yüzey sıcaklığı (Ege). Günlük güncellenir."}
+            info={
+              isEstimatedSea
+                ? isEn
+                  ? "Estimated from local coastal air temperature (not direct buoy telemetry)."
+                  : "Kıyı hava sıcaklığından türetilen tahmini değer (doğrudan şamandıra ölçümü değildir)."
+                : isEn
+                  ? "Open-Meteo sea surface temperature (Aegean). Daily update."
+                  : "Open-Meteo deniz yüzey sıcaklığı (Ege). Günlük güncellenir."
+            }
           />
           <StatCard
             label="Durum"
@@ -131,18 +150,27 @@ export const WeatherClimatePanel = () => {
 export const AirQualityPanel = () => {
   const { lang } = useTranslation();
   const isEn = lang === "en";
-  const { data: airData } = useLiveData<any>("air_quality", { refetchInterval: 30 * 60 * 1000 });
+  const activeDistrict = useMonitorStore(selectActiveDistrict);
+  const districtObj = activeDistrict ? getDistrictBySlug(activeDistrict) : undefined;
+  const { data: airData } = useLiveData<any>("air_quality", {
+    refetchInterval: 30 * 60 * 1000,
+    districtSlug: activeDistrict,
+  });
   const aq = airData || DEFAULT_AQI_SNAPSHOT;
   const aqiVal = Number(aq.aqi ?? DEFAULT_AQI_SNAPSHOT.aqi);
   // Tek doğru kaynak: EAQI etiket + renk aynı helper'dan gelir (gauge halkası ile rozet çelişmez).
   const eaqiBand = eaqiToBand(aqiVal);
   const resolvedLabel = eaqiBand.label;
   const isLiveAqi = Boolean(airData && !airData.isReference && !airData.stale);
+  const aqiTitle =
+    districtObj && districtObj.slug !== "merkez"
+      ? `Hava Kalitesi · ${districtObj.name}`
+      : "Hava Kalitesi";
 
   return (
     <div className="relative">
       <DashboardPanel
-        title="Hava Kalitesi"
+        title={aqiTitle}
         badge={isLiveAqi ? resolvedLabel : "REFERANS VERİ"}
         badgeVariant={isLiveAqi ? eaqiBand.badgeVariant : "info"}
       >
@@ -162,8 +190,8 @@ export const AirQualityPanel = () => {
         </div>
         <p className="tech-meta-only text-[8px] font-mono text-muted-foreground/75 mt-2 text-center">
           {isEn
-            ? "Source: Open-Meteo Air Quality API (30m) · European AQI standard"
-            : "Kaynak: Open-Meteo Air Quality API (30 dk) · Avrupa AQI standardı"}
+            ? `Source: ${airData?.source || "Open-Meteo Air Quality API (30m)"} · European AQI standard`
+            : `Kaynak: ${airData?.source || "Open-Meteo Air Quality API (30 dk)"} · Avrupa AQI standardı`}
         </p>
       </DashboardPanel>
     </div>

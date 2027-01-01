@@ -14,6 +14,7 @@ import {
   weatherCodeToTurkish,
   type TrafficHotspotEntry,
 } from "@/data/officialReferenceData";
+import { getDistrictBySlug } from "@/data/districts";
 
 export type DataType =
   | "weather" | "air_quality" | "dams" | "protocol" | "news"
@@ -22,6 +23,12 @@ export type DataType =
   | "gastronomy" | "budget" | "culture" | "life_quality"
   | "earthquakes" | "all";
 
+export interface OpenMeteoCoords {
+  lat: number;
+  lng: number;
+  districtName?: string;
+}
+
 export interface OpenMeteoWeatherSnapshot {
   temperature: number;
   humidity: number;
@@ -29,6 +36,8 @@ export interface OpenMeteoWeatherSnapshot {
   wind_speed: number;
   uv_index: number;
   sea_temp: number;
+  sea_temp_estimated?: boolean;
+  districtName?: string;
   condition: string;
   source: string;
   fetched_at: string;
@@ -41,6 +50,7 @@ export interface OpenMeteoAirQualitySnapshot {
   pm10: number;
   aqi_label: string;
   quality_label: string;
+  districtName?: string;
   source: string;
   fetched_at: string;
   isReference: boolean;
@@ -68,12 +78,72 @@ const REFERENCE_TYPES = new Set<DataType>([
   "air_quality",
 ]);
 
+const openMeteoCooldownByHost = new Map<string, number>();
+const OPEN_METEO_CD_PREFIX = "mugla_openmeteo_cd:";
+
+function readHostCooldown(host: string): number {
+  const mem = openMeteoCooldownByHost.get(host) ?? 0;
+  try {
+    if (typeof sessionStorage !== "undefined") {
+      const raw = Number(sessionStorage.getItem(`${OPEN_METEO_CD_PREFIX}${host}`) || 0);
+      if (Number.isFinite(raw) && raw > mem) {
+        openMeteoCooldownByHost.set(host, raw);
+        return raw;
+      }
+    }
+  } catch {
+    // sessionStorage unavailable
+  }
+  return mem;
+}
+
+function writeHostCooldown(host: string, untilMs: number): void {
+  openMeteoCooldownByHost.set(host, untilMs);
+  try {
+    if (typeof sessionStorage !== "undefined") {
+      sessionStorage.setItem(`${OPEN_METEO_CD_PREFIX}${host}`, String(untilMs));
+    }
+  } catch {
+    // sessionStorage unavailable
+  }
+}
+
+export function resetOpenMeteoCooldownForTest(): void {
+  openMeteoCooldownByHost.clear();
+  try {
+    if (typeof sessionStorage !== "undefined") {
+      for (let i = sessionStorage.length - 1; i >= 0; i -= 1) {
+        const key = sessionStorage.key(i);
+        if (key?.startsWith(OPEN_METEO_CD_PREFIX)) {
+          sessionStorage.removeItem(key);
+        }
+      }
+    }
+  } catch {
+    // ignore
+  }
+}
+
+function getOpenMeteoHost(url: string): string | null {
+  try {
+    const host = new URL(url).hostname.toLowerCase();
+    return host.endsWith("open-meteo.com") ? host : null;
+  } catch {
+    return null;
+  }
+}
+
 async function fetchWithTimeout(
   url: string,
   timeoutMs = 5500,
   externalSignal?: AbortSignal
 ): Promise<Response | null> {
   if (typeof fetch !== "function") return null;
+  const openMeteoHost = getOpenMeteoHost(url);
+  if (openMeteoHost && Date.now() < readHostCooldown(openMeteoHost)) {
+    return null;
+  }
+
   const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
   const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
   const onExternalAbort = () => controller?.abort();
@@ -86,6 +156,11 @@ async function fetchWithTimeout(
   }
   try {
     const resp = await fetch(url, controller ? { signal: controller.signal } : undefined);
+    if (openMeteoHost && resp?.status === 429) {
+      // 429 Too Many Requests durumunda ilgili host için 60 sn geri çekil.
+      writeHostCooldown(openMeteoHost, Date.now() + 60_000);
+      return null;
+    }
     if (!resp || !resp.ok) return null;
     return resp;
   } catch {
@@ -99,10 +174,13 @@ async function fetchWithTimeout(
 }
 
 export async function fetchOpenMeteoWeatherSnapshot(
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  coords?: OpenMeteoCoords
 ): Promise<OpenMeteoWeatherSnapshot> {
+  const lat = coords?.lat ?? 37.2153;
+  const lng = coords?.lng ?? 28.3636;
   const resp = await fetchWithTimeout(
-    "https://api.open-meteo.com/v1/forecast?latitude=37.2153&longitude=28.3636&current=temperature_2m,relative_humidity_2m,wind_speed_10m,weather_code&daily=uv_index_max&timezone=Europe%2FIstanbul&forecast_days=1",
+    `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lng}&current=temperature_2m,relative_humidity_2m,wind_speed_10m,weather_code&daily=uv_index_max&timezone=Europe%2FIstanbul&forecast_days=1`,
     5500,
     signal
   );
@@ -126,8 +204,12 @@ export async function fetchOpenMeteoWeatherSnapshot(
           wind_speed: wind,
           uv_index: Number.isFinite(uvMax) ? uvMax : 4,
           sea_temp: Math.max(15, Math.min(27, temp + 3)),
+          sea_temp_estimated: true,
+          districtName: coords?.districtName,
           condition: weatherCodeToTurkish(code),
-          source: "Open-Meteo Canlı",
+          source: coords?.districtName
+            ? `Open-Meteo Canlı (${coords.districtName})`
+            : "Open-Meteo Canlı",
           fetched_at: new Date().toISOString(),
           isReference: false,
         };
@@ -140,10 +222,13 @@ export async function fetchOpenMeteoWeatherSnapshot(
 }
 
 export async function fetchOpenMeteoAirQualitySnapshot(
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  coords?: OpenMeteoCoords
 ): Promise<OpenMeteoAirQualitySnapshot> {
+  const lat = coords?.lat ?? 37.2153;
+  const lng = coords?.lng ?? 28.3636;
   const resp = await fetchWithTimeout(
-    "https://air-quality-api.open-meteo.com/v1/air-quality?latitude=37.2153&longitude=28.3636&current=european_aqi,pm2_5,pm10&timezone=Europe%2FIstanbul",
+    `https://air-quality-api.open-meteo.com/v1/air-quality?latitude=${lat}&longitude=${lng}&current=european_aqi,pm2_5,pm10&timezone=Europe%2FIstanbul`,
     5500,
     signal
   );
@@ -160,7 +245,10 @@ export async function fetchOpenMeteoAirQualitySnapshot(
           pm10: typeof cur.pm10 === "number" ? Math.round(cur.pm10 * 10) / 10 : 18,
           aqi_label: label,
           quality_label: label,
-          source: "Open-Meteo EAQI Canlı",
+          districtName: coords?.districtName,
+          source: coords?.districtName
+            ? `Open-Meteo EAQI Canlı (${coords.districtName})`
+            : "Open-Meteo EAQI Canlı",
           fetched_at: new Date().toISOString(),
           isReference: false,
         };
@@ -186,7 +274,7 @@ async function fetchDirectPublicFallback<T>(
 
   if (type === "earthquakes") {
     const resp = await fetchWithTimeout(
-      "https://earthquake.usgs.gov/fdsnws/event/1/query?format=geojson&latitude=37.1&longitude=28.4&maxradiuskm=180&minmagnitude=1.5&limit=10",
+      "https://earthquake.usgs.gov/fdsnws/event/1/query?format=geojson&latitude=37.1&longitude=28.4&maxradiuskm=180&minmagnitude=3.0&limit=10",
       5500,
       signal
     );
@@ -495,9 +583,15 @@ export function useLiveData<T = any>(
     enabled?: boolean;
     extraBody?: Record<string, any>;
     staleTime?: number;
+    districtSlug?: string | null;
   }
 ) {
   const queryClient = useQueryClient();
+  const district =
+    (type === "weather" || type === "air_quality") && options?.districtSlug
+      ? getDistrictBySlug(options.districtSlug)
+      : undefined;
+  const isCustomDistrict = Boolean(district && district.slug !== "merkez");
   const isEnabled = options?.enabled !== false;
   const extraBodyRef = useRef(options?.extraBody);
   extraBodyRef.current = options?.extraBody;
@@ -507,7 +601,7 @@ export function useLiveData<T = any>(
   // Tekil singleton Realtime kanalı üzerinden `live_data_cache` değişikliklerini dinle;
   // her kart için ayrı WebSocket kanalı açılmaz ve state değişiminde kanal yeniden kurulmaz.
   useEffect(() => {
-    if (!isEnabled || !isSupabaseClientConfigured) return;
+    if (!isEnabled || isCustomDistrict || !isSupabaseClientConfigured) return;
 
     return subscribeToRealtimeTable("live_data_cache", (payload) => {
       const row = payload.new as {
@@ -527,7 +621,34 @@ export function useLiveData<T = any>(
         merged as T
       );
     });
-  }, [type, isEnabled]);
+  }, [type, isEnabled, isCustomDistrict]);
 
-  return useQuery(liveDataQueryOptions<T>(type, options));
+  const provinceQuery = useQuery(
+    liveDataQueryOptions<T>(type, {
+      ...options,
+      enabled: isEnabled && !isCustomDistrict,
+    })
+  );
+
+  const districtQuery = useQuery<T | null>({
+    queryKey: ["live-data-district", type, district?.slug ?? "province"],
+    enabled: isEnabled && isCustomDistrict,
+    staleTime: options?.staleTime ?? (type === "air_quality" ? 30 * 60 * 1000 : 15 * 60 * 1000),
+    refetchInterval: options?.refetchInterval ?? (type === "air_quality" ? 30 * 60 * 1000 : 15 * 60 * 1000),
+    refetchIntervalInBackground: false,
+    retry: 0,
+    queryFn: async ({ signal }) => {
+      if (!district) return null;
+      const coords = { lat: district.lat, lng: district.lng, districtName: district.name };
+      if (type === "weather") {
+        return (await fetchOpenMeteoWeatherSnapshot(signal, coords)) as T;
+      }
+      if (type === "air_quality") {
+        return (await fetchOpenMeteoAirQualitySnapshot(signal, coords)) as T;
+      }
+      return null;
+    },
+  });
+
+  return isCustomDistrict ? districtQuery : provinceQuery;
 }

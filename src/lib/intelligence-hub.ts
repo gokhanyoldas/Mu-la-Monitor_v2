@@ -397,15 +397,18 @@ class IntelligenceHub {
           .maybeSingle();
 
         if (cacheRow?.data) {
+          const fetchedMs = cacheRow.fetched_at ? Date.parse(String(cacheRow.fetched_at)) : Number.NaN;
+          const ttlMs = this.categoryTTL[category] ?? 30 * 60 * 1000;
+          const isFresh = Number.isFinite(fetchedMs) && Date.now() - fetchedMs <= ttlMs;
           const intelligenceData: IntelligenceData = {
             category,
-            timestamp: Date.now(),
+            timestamp: Number.isFinite(fetchedMs) ? fetchedMs : Date.now(),
             data: cacheRow.data,
-            isLive: true,
+            isLive: isFresh,
             source: "live_data_cache",
           };
           this.cacheData(intelligenceData);
-          this.notifySubscribers(category, intelligenceData.data, true);
+          this.notifySubscribers(category, intelligenceData.data, isFresh);
           return;
         }
 
