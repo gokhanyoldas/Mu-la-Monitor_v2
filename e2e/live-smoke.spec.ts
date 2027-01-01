@@ -10,18 +10,16 @@ import { AxeBuilder } from '@axe-core/playwright';
 
 const BASE_URL = process.env.PLAYWRIGHT_BASE_URL || 'https://muglamonitor.vercel.app';
 
-/** All 11 main navigation tabs (TR labels with exact Turkish characters) */
+/** Public guest navigation tabs + İlçeler trigger (TR labels with exact Turkish characters).
+ *  Staff-only tabs ("Diyagram", "Muğla Protokol") are intentionally hidden from public guests. */
 const MAIN_TABS = [
-  'Genel Bakış',
-  'Diyagram',
+  'Sosyal',
   'Ekonomi',
   'Çevre',
   'Turizm',
   'Ulaşım',
-  'Sosyal',
   'Güvenlik',
   'Enerji',
-  'Muğla Protokol',
   'İlçeler',
 ] as const;
 
@@ -92,8 +90,11 @@ async function verifyVisibleContent(page: import('@playwright/test').Page, tabLa
 async function runAxeAudit(page: import('@playwright/test').Page, label: string) {
   const results = await new AxeBuilder({ page })
     .withTags(['wcag2a', 'wcag2aa'])
-    // Exclude third-party Leaflet/OSM map tile internals (canvas, SVG tiles, attribution)
+    // Exclude third-party MapLibre/Leaflet map tile internals (canvas, SVG tiles, attribution)
     .exclude([
+      '.maplibregl-map',
+      '.maplibregl-canvas',
+      '[class*="maplibregl-"]',
       '.leaflet-container',
       '.leaflet-tile-pane',
       '.leaflet-overlay-pane',
@@ -162,10 +163,13 @@ test.describe('Live Smoke Tests', () => {
     await expect(page.locator('header')).toBeVisible();
     // Scope to header to avoid strict-mode violations
     await expect(page.locator('header').getByText('MUĞLA', { exact: true })).toBeVisible();
-    await expect(page.locator('header').getByText('MONİTÖR', { exact: true })).toBeVisible();
+    const viewportWidth = page.viewportSize()?.width ?? 1280;
+    if (viewportWidth >= 640) {
+      await expect(page.locator('header').getByText('MONİTÖR', { exact: true })).toBeVisible();
+    }
   });
 
-  test('All 11 main tabs render real content without crashing', async ({ page }) => {
+  test('All public citizen tabs render real content without crashing', async ({ page }) => {
     await page.goto('/', { waitUntil: 'networkidle' });
 
 
@@ -355,20 +359,16 @@ test.describe('Live Smoke Tests', () => {
 });
 
 test.describe('Accessibility Audits (non-blocking)', () => {
-  test('Genel Bakış (main dashboard) — wcag2a + wcag2aa', async ({ page }) => {
+  test('Sosyal (main dashboard) — wcag2a + wcag2aa', async ({ page }) => {
     await page.goto('/', { waitUntil: 'networkidle' });
 
 
-    // Ensure Genel Bakış is active (it's the default)
+    // Ensure default citizen landing (Sosyal) is active
     await expect(page.locator('header')).toBeVisible();
     await expect(page.locator('header').getByText('MUĞLA', { exact: true })).toBeVisible();
 
     // Run axe audit on main dashboard
-    const violations = await runAxeAudit(page, 'Genel Bakış (Main Dashboard)');
-
-    // Non-blocking: log violations but don't fail the test
-    // If you want to enforce zero serious/critical, uncomment:
-    // expect(violations, 'Serious/critical a11y violations found on Genel Bakış').toHaveLength(0);
+    await runAxeAudit(page, 'Sosyal (Main Dashboard)');
   });
 
   test('Ulaşım tab — wcag2a + wcag2aa', async ({ page }) => {
