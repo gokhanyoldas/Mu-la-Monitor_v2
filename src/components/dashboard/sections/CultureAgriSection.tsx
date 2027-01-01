@@ -31,7 +31,7 @@ const heritageData = {
     { name: "Milas Müzesi", address: "Milas Merkez/Muğla" },
     { name: "Fethiye Müzesi", address: "Kesikkapı Mah., Fethiye/Muğla" },
     { name: "Marmaris Kalesi & Müzesi", address: "Marmaris Merkez/Muğla" },
-    { name: "Muğla Kent Müzesi", address: "Muğla Merkez" },
+    { name: "Muğla Kent Müzesi", address: "Menteşe/Muğla" },
     { name: "Kral Kaya Mezarları", address: "Dalyan, Ortaca/Muğla" },
     { name: "Halikarnas Mozolesi", address: "Bodrum Merkez/Muğla" },
   ],
@@ -47,7 +47,7 @@ const heritageData = {
     { name: "Labranda Kazısı", address: "Milas", status: "Devam" },
     { name: "Kaunos Koruma", address: "Dalyan, Ortaca", status: "Devam" },
     { name: "Letoon Restorasyon", address: "Seydikemer", status: "Devam" },
-    { name: "Muğla Tarihi Evler", address: "Muğla Merkez", status: "Devam" },
+    { name: "Muğla Tarihi Evler", address: "Menteşe", status: "Devam" },
   ],
 };
 
@@ -211,7 +211,8 @@ export const AgriculturePanel = () => {
       </div>
       {agri.source && (
         <div className="tech-meta-only text-[8px] font-mono text-muted-foreground mt-1.5 text-right">
-          {isEn ? "Source" : "Kaynak"}: {translate(String(agri.source))}
+          {isEn ? "Source" : "Kaynak"}:{" "}
+          {translate(String(agri.source).replace(/Canlı Gözlem/gi, "2024 Referans Verisi"))}
         </div>
       )}
     </DashboardPanel>

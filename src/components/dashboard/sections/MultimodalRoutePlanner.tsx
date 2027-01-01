@@ -515,14 +515,26 @@ export const MultimodalRoutePlanner = () => {
               );
               if (seq !== planSeqRef.current) return;
               setStays(foundStays);
+            } catch {
+              // Overpass konaklama araması başarısız olursa rota sonucunu bozma
+              if (seq === planSeqRef.current) {
+                setStays([]);
+              }
             } finally {
               setStaysLoading(false);
             }
           }
         }
       } catch {
-        // Aborted or failed — do not clobber newer state. The finally block below
-        // clears the spinner only for the request that is still current.
+        // İptal edilmemiş gerçek bir hata oluştuysa kullanıcıya net bildirim göster.
+        if (seq === planSeqRef.current && !controller.signal.aborted) {
+          setGeoNotice(
+            tr(
+              "Route could not be calculated right now; please check your connection and try again.",
+              "Rota şu an hesaplanamadı; lütfen bağlantınızı kontrol edip tekrar deneyin."
+            )
+          );
+        }
         return;
       } finally {
         if (seq === planSeqRef.current) {
@@ -531,7 +543,7 @@ export const MultimodalRoutePlanner = () => {
         }
       }
     },
-    [abortCurrent, drawRoute, resolveDepartDate]
+    [abortCurrent, drawRoute, resolveDepartDate, tr]
   );
 
   const handleOsrmPlan = useCallback(
