@@ -11,8 +11,6 @@
 //   beklemelerinde Overpass API (5 km) "Gece Konaklama Alternatifleri".
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import L from "leaflet";
-import "leaflet/dist/leaflet.css";
 import { DashboardPanel } from "../DashboardPanel";
 import {
   Route,
@@ -33,6 +31,8 @@ import {
   Moon,
   BedDouble,
   ArrowRightLeft,
+  ChevronDown,
+  ChevronRight,
 } from "lucide-react";
 import { useTranslation } from "@/hooks/useTranslation";
 import { useOptionalAccessibility } from "@/contexts/AccessibilityContext";
@@ -52,9 +52,12 @@ import {
 } from "@/utils/muglaTransitGraph";
 import { calculateDistanceKm } from "@/lib/geoUtils";
 import { istanbulNow } from "@/lib/istanbulTime";
-import { useLeafletHeatmap, useMuglaHeatmapPoints } from "@/hooks/useLeafletHeatmap";
-import { loadMuglaDistrictsTopo } from "@/lib/muglaDistrictsTopo";
+import { useMuglaHeatmapPoints } from "@/hooks/useLeafletHeatmap";
+import { MUGLA_DISTRICTS_GEOJSON } from "@/data/muglaDistrictsGeoJSON";
 import { HeatmapToggleButton } from "@/components/map/HeatmapToggleButton";
+import { MapLibreMap, type MapMarker, type MapLibreMapRef } from "@/components/map/MapLibreMap";
+import MapErrorBoundary from "@/components/map/MapErrorBoundary";
+import type { Map as MaplibreMap } from "maplibre-gl";
 import {
   getOfflineGeoCatalog,
   searchOfflinePlaces,
@@ -64,7 +67,17 @@ import {
   type NearbyAccommodation,
 } from "@/utils/geo";
 import { fetchTransitDisruptions } from "@/utils/transitLive";
+import {
+  discoverTransferRoutes,
+  type TransferRouteOption,
+} from "@/utils/transitTransferGraph";
 import { fetchOsrmRoute, type OsrmRouteResult } from "@/utils/osrmRouting";
+import {
+  findVerifiedLineForLeg,
+  loadVerifiedLines,
+  type LegVerifiedMatch,
+  type VerifiedLine,
+} from "@/lib/verifiedLines";
 
 type Lang = "tr" | "en" | "de";
 
@@ -116,6 +129,28 @@ function resolveLegEndpointName(
   const node = TRANSIT_NODE_BY_ID[nodeId];
   if (!node) return nodeId;
   return lang === "en" ? node.nameEn : node.name;
+}
+
+// Düğüm id'sinden Türkçe (veya İngilizce) görünen adı döner.
+// Örnek: "1. Etap: Menteşe → Dalaman → Aktarma: Dalaman → 2. Etap: Dalaman → Dalaman Havalimanı"
+function nodeDisplayName(nodeId: string, lang: Lang): string {
+  const node = TRANSIT_NODE_BY_ID[nodeId];
+  if (!node) return nodeId;
+  return lang === "en" ? node.nameEn : node.name;
+}
+
+function formatTransferAlternative(o: TransferRouteOption, lang: Lang): string {
+  const boundaries = [o.origin, ...o.transferStops, o.destination];
+  const parts: string[] = [];
+  for (let i = 0; i < o.legEdgeIds.length; i++) {
+    if (i > 0) {
+      parts.push(`Aktarma: ${nodeDisplayName(o.transferStops[i - 1], lang)}`);
+    }
+    parts.push(
+      `${i + 1}. Etap: ${nodeDisplayName(boundaries[i], lang)} → ${nodeDisplayName(boundaries[i + 1], lang)}`
+    );
+  }
+  return parts.join(" → ");
 }
 
 const PlacePicker = ({
@@ -236,7 +271,10 @@ export const MultimodalRoutePlanner = () => {
   const [fromPlace, setFromPlace] = useState<GeoPlace>(() => getDefaultPlace("mentese"));
   const [toPlace, setToPlace] = useState<GeoPlace>(() => getDefaultPlace("fethiye"));
   const [travelMode, setTravelMode] = useState<TravelMode>("transit");
-  const [departTimeInput, setDepartTimeInput] = useState<string>("");
+  const [departTimeInput, setDepartTimeInput] = useState<string>("00:00");
+  const parsedDepart = /^(\d{1,2}):(\d{2})$/.exec(departTimeInput);
+  const departHour = parsedDepart ? String(Number(parsedDepart[1])).padStart(2, "0") : "00";
+  const departMinute = parsedDepart ? parsedDepart[2] : "00";
   const [plan, setPlan] = useState<RoutePlan | null>(null);
   const [osrmRoute, setOsrmRoute] = useState<OsrmRouteResult | null>(null);
   const [stays, setStays] = useState<NearbyAccommodation[]>([]);
@@ -247,14 +285,42 @@ export const MultimodalRoutePlanner = () => {
   const planSeqRef = useRef(0);
   const abortRef = useRef<AbortController | null>(null);
 
-  const mapElRef = useRef<HTMLDivElement>(null);
-  const mapRef = useRef<L.Map | null>(null);
-  const [mapInstance, setMapInstance] = useState<L.Map | null>(null);
-  const layerRef = useRef<L.LayerGroup | null>(null);
-  const districtLayerRef = useRef<L.LayerGroup | null>(null);
+  const mapLibreRef = useRef<MapLibreMapRef | null>(null);
+  const [mapInstance, setMapInstance] = useState<MaplibreMap | null>(null);
+  const [routeLine, setRouteLine] = useState<GeoJSON.Feature<GeoJSON.LineString> | null>(null);
+  const [routeMarkers, setRouteMarkers] = useState<MapMarker[]>([]);
   const [showHeatmap, setShowHeatmap] = useState(false);
 
+  // Doğrulanmış MUTTAŞ hat seferleri (public.bus_schedule) — yüklemeden önce boş.
+  const [verifiedLines, setVerifiedLines] = useState<VerifiedLine[]>([]);
+  const [verifiedLoading, setVerifiedLoading] = useState(false);
+  const [verifiedError, setVerifiedError] = useState<string | null>(null);
+  const verifiedRef = useRef<VerifiedLine[]>([]);
+
   const heatmapPoints = useMuglaHeatmapPoints({ enabled: true });
+
+  // Doğrulanmış hat seferlerini Supabase'den yükle (public read, client-side only).
+  useEffect(() => {
+    let cancelled = false;
+    setVerifiedLoading(true);
+    setVerifiedError(null);
+    (async () => {
+      try {
+        const lines = await loadVerifiedLines();
+        if (cancelled) return;
+        setVerifiedLines(lines);
+        verifiedRef.current = lines;
+      } catch (e) {
+        if (cancelled) return;
+        setVerifiedError(e instanceof Error ? e.message : String(e));
+      } finally {
+        if (!cancelled) setVerifiedLoading(false);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const tr = useCallback((en: string, trText: string) => (lang === "en" ? en : trText), [lang]);
 
@@ -264,62 +330,64 @@ export const MultimodalRoutePlanner = () => {
     abortRef.current = null;
   }, []);
 
-  // Leaflet haritası (yalnızca bir kez)
-  useEffect(() => {
-    if (!mapElRef.current || mapRef.current) return;
-    const map = L.map(mapElRef.current, { zoomControl: true, attributionControl: false }).setView(
-      [37.0, 28.3],
-      8
-    );
-    L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
-      maxZoom: 18,
-      attribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>',
-    }).addTo(map);
-    layerRef.current = L.layerGroup().addTo(map);
-    districtLayerRef.current = L.layerGroup().addTo(map);
-    mapRef.current = map;
+  // MapLibre dark-vector haritası (OpenFreeMap Dark, keyless). Rota koridoru ve
+  // durak pinleri declarative `routeLine` / `routeMarkers` prop'larıyla çizilir;
+  // zoom/pan/fit için `mapLibreRef` kullanılır.
+  const handleMapLoad = useCallback((map: MaplibreMap) => {
     setMapInstance(map);
-    return () => {
-      map.remove();
-      mapRef.current = null;
-      layerRef.current = null;
-      districtLayerRef.current = null;
-      setMapInstance(null);
-    };
   }, []);
 
-  // TopoJSON tabanlı 13 ilçe katmanları (public/data/mugla-districts.topo.json)
+  // İsteğe bağlı "Yoğunluk Isı Haritası" katmanı (varsayılan kapalı — rota
+  // işaretçilerini karıştırmaz). MapLibre heatmap layer olarak eklenir.
   useEffect(() => {
-    let cancelled = false;
-    loadMuglaDistrictsTopo()
-      .then((features) => {
-        if (cancelled || !districtLayerRef.current || features.length === 0) return;
-        const layer = L.geoJSON(features);
-        layer.addTo(districtLayerRef.current as L.LayerGroup);
-        // Test ve doğrulama için katman sayısını DOM'a yaz (test hook).
-        const mapEl = mapElRef.current;
-        if (mapEl) {
-          (mapEl as HTMLElement).dataset.muglaDistrictLayerCount = String(features.length);
-        }
-      })
-      .catch(() => {
-        // TopoJSON yüklenemezse rota katmanları etkilenmez
-      });
-    return () => {
-      cancelled = true;
+    const map = mapInstance;
+    if (!map) return;
+    const SRC = "planner-heat-source";
+    const LY = "planner-heat-layer";
+    try {
+      if (map.getLayer(LY)) map.removeLayer(LY);
+      if (map.getSource(SRC)) map.removeSource(SRC);
+    } catch {
+      // ignore
+    }
+    if (!showHeatmap || heatmapPoints.length === 0) return;
+    const fc = {
+      type: "FeatureCollection" as const,
+      features: heatmapPoints.map(([lat, lng, weight]) => ({
+        type: "Feature" as const,
+        geometry: { type: "Point" as const, coordinates: [lng, lat] },
+        properties: { weight: Math.max(0.01, Math.min(1, weight)) },
+      })),
     };
-  }, []);
-
-  // İsteğe bağlı "Yoğunluk Isı Haritası" katmanı (varsayılan kapalı — rota işaretçilerini karıştırmaz)
-  useLeafletHeatmap(mapInstance, heatmapPoints, showHeatmap);
+    try {
+      map.addSource(SRC, { type: "geojson", data: fc });
+      map.addLayer({
+        id: LY,
+        type: "heatmap",
+        source: SRC,
+        paint: {
+          "heatmap-weight": ["get", "weight"],
+          "heatmap-color": [
+            "interpolate",
+            ["linear"],
+            ["heatmap-density"],
+            0, "rgba(0,0,0,0)",
+            0.4, "#10b981",
+            0.65, "#f59e0b",
+            0.85, "#f97316",
+            1, "#ef4444",
+          ],
+          "heatmap-radius": 28,
+          "heatmap-opacity": 0.65,
+        },
+      });
+    } catch {
+      // Heatmap eklenemezse rota koridoru yine de görüntülenecek
+    }
+  }, [mapInstance, showHeatmap, heatmapPoints]);
 
   const drawRoute = useCallback(
     async (result: RoutePlan) => {
-      const map = mapRef.current;
-      const layer = layerRef.current;
-      if (!map || !layer) return;
-      layer.clearLayers();
-
       interface Waypoint {
         lat: number;
         lon: number;
@@ -350,48 +418,39 @@ export const MultimodalRoutePlanner = () => {
 
       if (waypoints.length === 0) return;
 
-      // Ham düğüm koordinatlarıyla anında çiz (çevrimdışı güvenli başlangıç)
-      let line: [number, number][] = waypoints.map((w) => [w.lat, w.lon]);
-      L.polyline(line, { color: "#22d3ee", weight: 4, opacity: 0.85, dashArray: "6 6" }).addTo(layer);
+      // Rota koridoru: gerçek durak düğümlerinin koordinatlarından oluşan çizgi
+      // (üzerinden geçilen noktalar gerçek, uydurma ek yok). Hassas yol geometrisi
+      // Özel Araç / Yürüyüş modunda handleOsrmPlan'de hesaplanır.
+      const line: GeoJSON.Feature<GeoJSON.LineString> = {
+        type: "Feature",
+        properties: {},
+        geometry: { type: "LineString", coordinates: waypoints.map((w) => [w.lon, w.lat]) },
+      };
+      setRouteLine(line);
 
-      // Uçuş veya feribot içermiyorsa ücretsiz OSRM ile gerçek yol geometrisini dene
-      const hasWaterOrAir = result.legs.some((l) => l.mode === "ferry" || l.mode === "flight");
-      if (!hasWaterOrAir && waypoints.length >= 2) {
-        try {
-          const coords = waypoints.map((w) => `${w.lon},${w.lat}`).join(";");
-          const resp = await fetch(
-            `https://router.project-osrm.org/route/v1/driving/${coords}?overview=full&geometries=geojson`
-          );
-          if (resp.ok) {
-            const json = (await resp.json()) as {
-              routes?: { geometry?: { coordinates?: [number, number][] } }[];
-            };
-            const geometry = json.routes?.[0]?.geometry?.coordinates;
-            if (Array.isArray(geometry) && geometry.length > 1) {
-              layer.clearLayers();
-              line = geometry.map(([lon, lat]) => [lat, lon]);
-              L.polyline(line, { color: "#22c55e", weight: 4, opacity: 0.9 }).addTo(layer);
-            }
-          }
-        } catch {
-          /* OSRM erişilemezse düz çizgi kalır */
-        }
+      const markers: MapMarker[] = waypoints.map((w, i) => ({
+        id: `wp-${i}`,
+        lat: w.lat,
+        lon: w.lon,
+        label: w.label,
+        kind: i === 0 ? "route-origin" : i === waypoints.length - 1 ? "route-destination" : undefined,
+        pinned: i === 0 || i === waypoints.length - 1,
+      }));
+      setRouteMarkers(markers);
+
+      // Koridoru görünümüne yakınlaştır.
+      const mapLibre = mapLibreRef.current;
+      if (mapLibre && waypoints.length >= 2) {
+        const lats = waypoints.map((w) => w.lat);
+        const lons = waypoints.map((w) => w.lon);
+        mapLibre.fitBounds(
+          [
+            [Math.min(...lons), Math.min(...lats)],
+            [Math.max(...lons), Math.max(...lats)],
+          ],
+          { padding: 40, duration: 700 }
+        );
       }
-
-      waypoints.forEach((w, i) => {
-        const isEnd = i === 0 || i === waypoints.length - 1;
-        L.circleMarker([w.lat, w.lon], {
-          radius: isEnd ? 7 : 5,
-          color: isEnd ? "#f59e0b" : "#22d3ee",
-          fillColor: isEnd ? "#f59e0b" : "#0f172a",
-          fillOpacity: 1,
-          weight: 2,
-        })
-          .bindTooltip(w.label, { direction: "top" })
-          .addTo(layer);
-      });
-
-      map.fitBounds(L.latLngBounds(line), { padding: [24, 24] });
     },
     [lang]
   );
@@ -462,16 +521,15 @@ export const MultimodalRoutePlanner = () => {
           }
         }
       } catch {
-        // Aborted or failed — do not clobber newer state.
+        // Aborted or failed — do not clobber newer state. The finally block below
+        // clears the spinner only for the request that is still current.
+        return;
+      } finally {
         if (seq === planSeqRef.current) {
           abortRef.current = null;
           setLoading(false);
         }
-        return;
       }
-
-      abortRef.current = null;
-      setLoading(false);
     },
     [abortCurrent, drawRoute, resolveDepartDate]
   );
@@ -497,19 +555,28 @@ export const MultimodalRoutePlanner = () => {
           return;
         }
         setOsrmRoute(result);
-        // Gerçek rota geometrisini haritaya çiz
-        const map = mapRef.current;
-        const layer = layerRef.current;
-        if (map && layer && result.geometry.length >= 2) {
-          layer.clearLayers();
-          L.polyline(
-            result.geometry.map(([lon, lat]) => [lat, lon]),
-            { color: "#f59e0b", weight: 5, opacity: 0.9 }
-          ).addTo(layer);
-          map.fitBounds(
-            L.latLngBounds(result.geometry.map(([lon, lat]) => [lat, lon])),
-            { padding: [24, 24] }
-          );
+        // Gerçek rota geometrisini haritaya çiz (MapLibre)
+        const coords: [number, number][] = result.geometry.map(([lon, lat]) => [lon, lat]);
+        if (coords.length >= 2) {
+          const line: GeoJSON.Feature<GeoJSON.LineString> = {
+            type: "Feature",
+            properties: {},
+            geometry: { type: "LineString", coordinates: coords },
+          };
+          setRouteLine(line);
+          setRouteMarkers([
+            { id: "osrm-origin", lat: origin.lat, lon: origin.lon, label: tr(origin.nameEn, origin.name), kind: "route-origin", pinned: true },
+            { id: "osrm-dest", lat: dest.lat, lon: dest.lon, label: tr(dest.nameEn, dest.name), kind: "route-destination", pinned: true },
+          ]);
+          const mapLibre = mapLibreRef.current;
+          if (mapLibre) {
+            const lats = coords.map((c) => c[1]);
+            const lons = coords.map((c) => c[0]);
+            mapLibre.fitBounds(
+              [[Math.min(...lons), Math.min(...lats)], [Math.max(...lons), Math.max(...lats)]],
+              { padding: 40, duration: 700 }
+            );
+          }
         }
       } finally {
         if (seq === planSeqRef.current) setLoading(false);
@@ -578,6 +645,32 @@ export const MultimodalRoutePlanner = () => {
     [plan]
   );
 
+  // Planlan OD için otomatik keşfedilen transfer alternatifleri (top 3).
+  // transfer alternatifleri yalnızca transit modunda anlamlıdır.
+  const transferOptions = useMemo<TransferRouteOption[]>(() => {
+    if (!plan || !plan.found || plan.travelMode !== "transit") return [];
+    if (!plan.fromNodeId || !plan.toNodeId) return [];
+    return discoverTransferRoutes({
+      origin: plan.fromNodeId,
+      destination: plan.toNodeId,
+      limit: 3,
+    });
+  }, [plan]);
+
+  // Her transit bacağı için doğrulanmış MUTTAŞ hat eşleşmesi (bacağe özel).
+  const now = istanbulNow();
+  const legVerifiedMap = useMemo(() => {
+    const map = new Map<string, LegVerifiedMatch | null>();
+    if (!plan || !plan.found || plan.travelMode !== "transit") return map;
+    plan.legs.forEach((leg, idx) => {
+      const fromName = resolveLegEndpointName(leg.fromNodeId, leg.fromLabel, lang);
+      const toName = resolveLegEndpointName(leg.toNodeId, leg.toLabel, lang);
+      const key = `${leg.fromNodeId}-${leg.toNodeId}-${idx}`;
+      map.set(key, findVerifiedLineForLeg(fromName, toName, verifiedLines, now));
+    });
+    return map;
+  }, [plan, verifiedLines, lang, now]);
+
   const fromName = lang === "en" ? fromPlace.nameEn : fromPlace.name;
   const toName = lang === "en" ? toPlace.nameEn : toPlace.name;
 
@@ -637,14 +730,44 @@ export const MultimodalRoutePlanner = () => {
         <label className="inline-flex items-center gap-1.5 text-[9px] font-mono text-muted-foreground">
           <Clock size={10} />
           <span>{tr("Departure", "Kalkış")}:</span>
-          <input
-            type="time"
-            data-testid="transit-depart-time"
-            value={departTimeInput}
-            onChange={(e) => setDepartTimeInput(e.target.value)}
-            aria-label={tr("Departure time", "Kalkış saati")}
-            className="rounded border border-border bg-background/60 px-1.5 py-0.5 text-[10px] font-mono text-foreground"
-          />
+          <select
+            aria-label={tr("Departure hour (24-hour)", "Kalkış saati (24 saat)")}
+            value={departHour}
+            onChange={(e) => setDepartTimeInput(`${e.target.value}:${departMinute}`)}
+            className="rounded border border-border bg-background/60 px-1 py-0.5 text-[10px] font-mono text-foreground"
+          >
+            {Array.from({ length: 24 }, (_, h) => (
+              <option key={h} value={String(h).padStart(2, "0")}>
+                {String(h).padStart(2, "0")}
+              </option>
+            ))}
+          </select>
+          <span aria-hidden="true">:</span>
+          <select
+            aria-label={tr("Departure minute (24-hour)", "Kalkış dakikası (24 saat)")}
+            value={departMinute}
+            onChange={(e) => setDepartTimeInput(`${departHour}:${e.target.value}`)}
+            className="rounded border border-border bg-background/60 px-1 py-0.5 text-[10px] font-mono text-foreground"
+          >
+            {Array.from({ length: 60 }, (_, m) => {
+              const value = String(m).padStart(2, "0");
+              return (
+                <option key={value} value={value}>
+                  {value}
+                </option>
+              );
+            })}
+          </select>
+          {departTimeInput && (
+            <button
+              type="button"
+              onClick={() => setDepartTimeInput("")}
+              aria-label={tr("Clear departure time", "Kalkış saatini temizle")}
+              className="text-muted-foreground hover:text-foreground"
+            >
+              ×
+            </button>
+          )}
         </label>
       </div>
 
@@ -720,14 +843,22 @@ export const MultimodalRoutePlanner = () => {
       )}
 
       {/* Harita + isteğe bağlı ısı haritası kontrolü */}
-      <div className="relative w-full mb-2">
-        <div
-          ref={mapElRef}
-          data-testid="route-map"
-          className="w-full rounded border border-border"
-          style={{ height: 220, background: "#0f172a" }}
-          aria-label={tr("Route map", "Rota haritası")}
-        />
+      <div className="relative w-full mb-2" data-testid="route-map" aria-label={tr("Route map", "Rota haritası")}>
+        <MapErrorBoundary>
+          <MapLibreMap
+            ref={mapLibreRef}
+            className="h-[220px] w-full rounded"
+            height="220px"
+            width="100%"
+            initialCenter={[28.3636, 37.2153]}
+            initialZoom={9}
+            districts={MUGLA_DISTRICTS_GEOJSON.features}
+            routeLine={routeLine}
+            markers={routeMarkers}
+            onLoad={handleMapLoad}
+            showControls
+          />
+        </MapErrorBoundary>
         <div className="absolute top-2 right-2 z-[500]">
           <HeatmapToggleButton
             enabled={showHeatmap}
@@ -771,15 +902,21 @@ export const MultimodalRoutePlanner = () => {
             )}
           </div>
 
-          {/* Doğrulanmış canlı MUTTAŞ hat kodu yoksa bilgi notu + ulasim linki */}
-          {travelMode === "transit" && plan.found && !plan.legs.some((l) => l.lineCode) && (
+          {/* Doğrulanmış canlı MUTTAŞ hat kodu yoksa bilgi notu + ulasim linki (tam rota) */}
+          {travelMode === "transit" &&
+            plan.found &&
+            plan.legs.length > 0 &&
+            plan.legs.every(
+              (leg, idx) =>
+                !legVerifiedMap.get(`${leg.fromNodeId}-${leg.toNodeId}-${idx}`)
+            ) && (
             <p
               data-testid="no-verified-line-code"
               className="text-[10px] font-mono text-warning flex items-center gap-1.5 py-1"
             >
               <AlertTriangle size={11} className="shrink-0" />
               <span>
-                Bu güzergâh için doğrulanmış anlık hat kodu bulunamadı ·{" "}
+                Bu güzergâbın hiçbir bacağı için doğrulanmış MUTTAŞ hat kodu bulunamadı ·{" "}
                 <a
                   href="https://ulasim.muttas.com.tr"
                   target="_blank"
@@ -818,9 +955,41 @@ export const MultimodalRoutePlanner = () => {
                 lang={lang}
                 isSade={isSade}
                 tr={tr}
+                verified={legVerifiedMap.get(`${leg.fromNodeId}-${leg.toNodeId}-${idx}`) ?? null}
               />
             ))}
           </ol>
+
+          {/* Otomatik keşfedilen transfer alternatifleri (adım ayrıştırılmış) */}
+          {transferOptions.length > 0 && (
+            <div
+              data-testid="transfer-alternatives"
+              className="rounded border border-border/70 bg-muted/20 p-2.5 space-y-1.5 text-[10px] font-mono"
+            >
+              <div className="font-semibold text-foreground flex items-center gap-1.5">
+                <ArrowRightLeft size={12} className="text-primary" />
+                <span>{tr("Auto-discovered transfer alternatives", "Otomatik keşfedilen transfer alternatifleri")}</span>
+              </div>
+              <ol className="space-y-1">
+                {transferOptions.map((o, idx) => (
+                  <li
+                    key={o.id}
+                    data-testid="transfer-alternative"
+                    className="text-foreground/90"
+                  >
+                    <span className="text-muted-foreground">{idx + 1}.</span>{" "}
+                    {formatTransferAlternative(o, lang)}
+                  </li>
+                ))}
+              </ol>
+              <p className="text-[8px] text-muted-foreground leading-relaxed">
+                {tr(
+                  "Alternatives are ranked by ride time plus transfer penalty; airport shuttles get a suitability bonus.",
+                  "Adaylar toplam yol süresi + aktarma cezasına göre sıralanır; havalimanı shuttle'u uygunluk bonusu alır."
+                )}
+              </p>
+            </div>
+          )}
 
           {/* İkincil Taksi / Özel Transfer Tahmin Kartı (Muğla UKOME tarifesi) */}
           <div
@@ -979,12 +1148,14 @@ const TimelineLeg = ({
   lang,
   isSade,
   tr,
+  verified,
 }: {
   leg: RouteLeg;
   baseIso: string;
   lang: Lang;
   isSade: boolean;
   tr: (en: string, trText: string) => string;
+  verified: LegVerifiedMatch | null;
 }) => {
   const meta = MODE_META[leg.mode];
   const Icon = meta.Icon;
@@ -1037,6 +1208,111 @@ const TimelineLeg = ({
             </div>
           ))}
         </div>
+      )}
+
+      {/* Bacağe özel doğrulama durumu: doğrulanmamışsa bacağe özel uyarı (tam rota uyarısı değil) */}
+      {!verified && !isSade && (
+        <div className="text-[9px] font-mono text-warning/90 mt-0.5 flex items-start gap-1">
+          <AlertTriangle size={9} className="mt-0.5 shrink-0" />
+          <span>
+            Bu bacağı için doğrulanmış MUTTAŞ hat kodu bulunamadı ·{" "}
+            <a
+              href="https://ulasim.muttas.com.tr"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="text-accent hover:underline"
+            >
+              ulasim.muttas.com.tr
+            </a>
+          </span>
+        </div>
+      )}
+
+      {/* Doğrulanmış hat bacağı ayrıntısı (takvim akordiyonu, ÖTT rozeti, gerişsayım, duraklar, canlı araç bağlantısı) */}
+      {verified && !isSade && (
+        <details className="mt-1 rounded border border-border/60 bg-muted/30 text-[9px] font-mono group">
+          <summary className="list-none cursor-pointer py-1 px-2 flex items-center justify-between gap-2 select-none hover:bg-muted/50 rounded">
+            <span className="flex items-center gap-1.5">
+              {verified.isOtt ? (
+                <span className="inline-flex items-center gap-1 rounded bg-amber-500/10 px-1.5 py-0.5 text-amber-700 font-bold border border-amber-200/60">
+                  ÖTT
+                </span>
+              ) : (
+                <span className="inline-flex items-center gap-1 rounded bg-primary/10 px-1.5 py-0.5 text-primary font-bold border border-primary/40">
+                  MUTTAŞ
+                </span>
+              )}
+              <span className="truncate">{verified.routeName}</span>
+              <span className="text-muted-foreground/70">
+                {verified.direction === 0 ? "Gidiş" : "Dönüş"} ·
+                {verified.dayType === "weekday" ? "Hafta içi" : "Hafta sonu"}
+              </span>
+            </span>
+            <ChevronDown size={10} className="group-open:rotate-180 transition-transform shrink-0" />
+          </summary>
+          <div className="px-2 pb-1.5 pt-0.5 space-y-1">
+            <div className="flex items-center gap-2 text-foreground/90">
+              <span>Sonraki kalkış:</span>
+              {verified.nextDeparture ? (
+                <span className="font-semibold">
+                  {verified.nextDeparture.time} ·
+                  {verified.nextDeparture.countdownMin === 0
+                    ? "şu an"
+                    : `${verified.nextDeparture.countdownMin} dakika sonra`}
+                </span>
+              ) : (
+                <span className="text-muted-foreground">bugün için kalkış yok</span>
+              )}
+            </div>
+            <div className="flex items-center gap-2 text-foreground/90">
+              <span>Kaynak:</span>
+              <a
+                href={verified.sourceUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="text-accent hover:underline truncate max-w-[140px]"
+                title={verified.sourceUrl}
+              >
+                {new URL(verified.sourceUrl).pathname}
+              </a>
+            </div>
+            <div className="text-[8px] text-muted-foreground/80">
+              Duraklar:{" "}
+              {verified.stops.map((s) => s.name).slice(0, 6).join(" → ")}{" "}
+              {verified.stops.length > 6 ? ` (+${verified.stops.length - 6})` : ""}
+            </div>
+            {/* Hafta içi / hafta sonu tarife akordiyonu */}
+            <details className="mt-1 rounded border border-border/50 text-[8px]">
+              <summary className="list-none cursor-pointer py-0.5 px-1.5 flex items-center justify-between hover:bg-muted/40 rounded select-none">
+                <span className="font-medium">Tüm kalkışları (tarife)</span>
+                <ChevronRight size={9} className="group-open:rotate-90 transition-transform shrink-0" />
+              </summary>
+              <div className="px-1.5 pb-1 space-y-0.5">
+                {verified.timetable.map((tt) => (
+                  <div key={tt.dayType} className="flex items-start gap-1">
+                    <span className="text-muted-foreground/70 shrink-0">
+                      {tt.dayType === "weekday" ? "Hafta içi:" : "Hafta sonu:"}
+                    </span>
+                    <span className="truncate text-foreground/80">
+                      {tt.departures.length ? tt.departures.join(", ") : "veri yok"}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </details>
+            <div className="text-[8px] text-muted-foreground mt-0.5">
+              Canlı araç konumu bu sayfada çekilmez (CORS yok).{" "}
+              <a
+                href="https://ulasim.muttas.com.tr/canli-ulasim"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="text-accent hover:underline"
+              >
+                Canlı araçları göster (MUTTAŞ canlı harita)
+              </a>
+            </div>
+          </div>
+        </details>
       )}
     </li>
   );

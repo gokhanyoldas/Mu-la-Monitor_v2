@@ -30,7 +30,7 @@ export const BusScheduleSection = () => {
     refetch,
   } = useBusScheduleQuery();
 
-  const routes = busData?.routes ?? REFERENCE_BUS_ROUTES;
+  const routes = busData?.routes?.length ? busData.routes : REFERENCE_BUS_ROUTES;
   const dataMode = busData?.dataMode ?? "reference";
   const lastFetchedAt = busData?.lastFetchedAt ?? null;
   const fetchLiveData = () => {
@@ -39,17 +39,113 @@ export const BusScheduleSection = () => {
 
   const filtered = filter === "all" ? routes : routes.filter((r) => r.type === filter);
 
+  // 24 gününden eski veri bayat sayılır; kullanıcıya "güncelleniyor/bayat" durumu gösterilir.
+  const fetchedTime = lastFetchedAt ? new Date(lastFetchedAt).getTime() : Number.NaN;
+  const isStale = Number.isFinite(fetchedTime) && Date.now() - fetchedTime > 7 * 24 * 60 * 60 * 1000;
+  const isUpdating = dataMode === "cached" || dataMode === "partial";
+  // İlk yükleme sırasında referans (11 sabit) hatı "fırlatıp" sonra canlı MUTTAŞ verisine (19 satır)
+  // zıklamamak için sorgu çözülene kadar iskelet gösterilir.
+  const isInitial = loading && !busData;
+
+  const cleanSource = routes.find((r) => r.source)?.source;
+  const isRawUrl = cleanSource && /^https?:\/\//i.test(cleanSource);
+
+  const skeletonNodes = [1, 2, 3, 4, 5].map((k) => (
+    <div key={k} className="px-2.5 py-2 rounded bg-muted/10 animate-pulse">
+      <div className="h-3 bg-muted/40 rounded w-3/4 mb-1.5" />
+      <div className="h-2.5 bg-muted/40 rounded w-1/2 mb-1" />
+      <div className="h-2 bg-muted/40 rounded w-2/3" />
+    </div>
+  ));
+
+  const routeNodes = filtered.map((route, i) => {
+    const isReturn = direction === "dönüş";
+    const times = isReturn
+      ? (route.return_weekday ?? route.departures)
+      : (route.outbound_weekday ?? route.departures);
+    const displayTimes = times.length > 0 ? times : route.departures;
+    const next = getNextDeparture(displayTimes);
+    const displayPrice = isReturn ? (route.return_price ?? route.price) : route.price;
+    const displayDuration = isEn
+      ? route.duration.replace(/(\d+)s\b/g, "$1h").replace(/(\d+)dk\b/g, "$1m")
+      : route.duration;
+    return (
+      <div key={i} className="px-2.5 py-2 rounded bg-muted/10 hover:bg-muted/25 transition-colors">
+        <div className="flex items-center justify-between mb-1">
+          <div className="flex items-center gap-2">
+            <span className="text-[10px] font-mono font-bold text-foreground">
+              {isReturn ? `${route.to} → ${route.from}` : `${route.from} → ${route.to}`}
+            </span>
+            <span className={`text-[8px] font-mono px-1.5 py-0.5 rounded ${
+              route.type === "ilçe" ? "bg-accent/15 text-accent" : "bg-primary/15 text-primary"
+            }`}>
+              {route.type === "ilçe" ? (isEn ? "DISTRICT" : "İLÇE") : (isEn ? "INTERCITY" : "ŞEHİRLERARASI")}
+            </span>
+          </div>
+          <span className="text-[10px] font-mono font-bold text-accent">{displayPrice}</span>
+        </div>
+        <div className="flex items-center justify-between">
+          <div className="flex items-center gap-1.5">
+            <span className="text-[9px] text-muted-foreground">{route.carrier}</span>
+            <DataOriginBadge origin={route.dataMode === "partial" ? "cached" : route.dataMode ?? (dataMode === "partial" ? "cached" : dataMode)} />
+            <span className="text-[8px] text-muted-foreground">•</span>
+            <span className="text-[9px] text-muted-foreground flex items-center gap-0.5">
+              <Clock size={8} /> {displayDuration}
+            </span>
+          </div>
+          <div className="flex items-center gap-1">
+            <span className="text-[8px] text-muted-foreground">{isEn ? "Next:" : "Sonraki:"}</span>
+            <span className="text-[10px] font-mono font-bold text-success">{next}</span>
+          </div>
+        </div>
+        <div className="flex flex-wrap gap-1 mt-1.5">
+          {displayTimes.map((d) => {
+            const isNext = d === next;
+            return (
+              <span
+                key={d}
+                className={`text-[8px] font-mono px-1 py-0.5 rounded ${
+                  isNext ? "bg-success/20 text-success font-bold" : "bg-muted/30 text-muted-foreground"
+                }`}
+              >
+                {d}
+              </span>
+            );
+          })}
+        </div>
+      </div>
+    );
+  });
+
   return (
     <DashboardPanel
       title="Otobüs Seferleri"
       icon={<Bus size={14} />}
-      badge={dataMode === "partial" ? (isEn ? "PARTIAL DATA" : "KISMİ VERİ") : dataMode === "live" ? "CANLI" : dataMode === "cached" ? "ÖNBELLEK" : "REFERANS"}
-      badgeVariant={dataMode === "live" ? "live" : dataMode === "cached" || dataMode === "partial" ? "info" : "warning"}
+      badge={isStale ? (isEn ? "STALE DATA" : "BAYAT VERİ") : dataMode === "partial" ? (isEn ? "PARTIAL DATA" : "KISMİ VERİ") : dataMode === "live" ? "CANLI" : dataMode === "cached" ? "ÖNBELLEK" : "REFERANS"}
+      badgeVariant={isStale ? "warning" : dataMode === "live" ? "live" : dataMode === "cached" || dataMode === "partial" ? "info" : "warning"}
       count={filtered.length}
     >
       <DataOriginBadge origin={dataMode === "partial" ? "cached" : dataMode} className="mb-2" />
+      {isStale && (
+        <div className="mb-2 rounded border border-warning/50 bg-warning/10 px-2 py-1 text-[9px] font-mono text-warning">
+          {isEn
+            ? `Bus schedule data is stale (${Math.round((Date.now() - fetchedTime) / (24 * 60 * 60 * 1000))} days old). Click refresh to update.`
+            : `Otobüs sefer verisi bayat (${Math.round((Date.now() - fetchedTime) / (24 * 60 * 60 * 1000))} gün önce). Güncellemek için yenileye tıklayın.`}
+        </div>
+      )}
       <p className="text-[8px] font-mono text-muted-foreground mb-2">
-        {isEn ? "Source" : "Kaynak"}: {routes.find((route) => route.source)?.source ?? (dataMode === "reference" ? (isEn ? "Reference schedule" : "Referans sefer planı") : "MUTTAŞ")}
+        {isEn ? "Source" : "Kaynak"}: {isRawUrl ? (
+          <a
+            href={cleanSource}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="text-primary underline hover:text-primary/90"
+          >
+            MUTTAŞ
+          </a>
+        ) : (
+          cleanSource ?? (dataMode === "reference" ? (isEn ? "Reference schedule" : "Referans sefer planı") : "MUTTAŞ")
+        )}
       </p>
       {/* Filters + Direction toggle */}
       <div className="flex items-center justify-between mb-2">
@@ -107,69 +203,12 @@ export const BusScheduleSection = () => {
 
       {/* Routes */}
       <div
-        className="space-y-1.5 max-h-[400px] overflow-y-auto"
+        className="space-y-1.5 max-h-[400px] overflow-y-auto scrollbar-thin"
         tabIndex={0}
         role="region"
         aria-label={t("Otobüs hatları listesi")}
       >
-        {filtered.map((route, i) => {
-          const isReturn = direction === "dönüş";
-          const times = isReturn
-            ? (route.return_weekday ?? route.departures)
-            : (route.outbound_weekday ?? route.departures);
-          const displayTimes = times.length > 0 ? times : route.departures;
-          const next = getNextDeparture(displayTimes);
-          const displayPrice = isReturn ? (route.return_price ?? route.price) : route.price;
-          const displayDuration = isEn
-            ? route.duration.replace(/(\d+)s\b/g, "$1h").replace(/(\d+)dk\b/g, "$1m")
-            : route.duration;
-          return (
-            <div key={i} className="px-2.5 py-2 rounded bg-muted/10 hover:bg-muted/25 transition-colors">
-              <div className="flex items-center justify-between mb-1">
-                <div className="flex items-center gap-2">
-                  <span className="text-[10px] font-mono font-bold text-foreground">
-                    {isReturn ? `${route.to} → ${route.from}` : `${route.from} → ${route.to}`}
-                  </span>
-                  <span className={`text-[8px] font-mono px-1.5 py-0.5 rounded ${
-                    route.type === "ilçe" ? "bg-accent/15 text-accent" : "bg-primary/15 text-primary"
-                  }`}>
-                    {route.type === "ilçe" ? (isEn ? "DISTRICT" : "İLÇE") : (isEn ? "INTERCITY" : "ŞEHİRLERARASI")}
-                  </span>
-                </div>
-                <span className="text-[10px] font-mono font-bold text-accent">{displayPrice}</span>
-              </div>
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-1.5">
-                  <span className="text-[9px] text-muted-foreground">{route.carrier}</span>
-                  <DataOriginBadge origin={route.dataMode === "partial" ? "cached" : route.dataMode ?? (dataMode === "partial" ? "cached" : dataMode)} />
-                  <span className="text-[8px] text-muted-foreground">•</span>
-                  <span className="text-[9px] text-muted-foreground flex items-center gap-0.5">
-                    <Clock size={8} /> {displayDuration}
-                  </span>
-                </div>
-                <div className="flex items-center gap-1">
-                  <span className="text-[8px] text-muted-foreground">{isEn ? "Next:" : "Sonraki:"}</span>
-                  <span className="text-[10px] font-mono font-bold text-success">{next}</span>
-                </div>
-              </div>
-              <div className="flex flex-wrap gap-1 mt-1.5">
-                {displayTimes.map((d) => {
-                  const isNext = d === next;
-                  return (
-                    <span
-                      key={d}
-                      className={`text-[8px] font-mono px-1 py-0.5 rounded ${
-                        isNext ? "bg-success/20 text-success font-bold" : "bg-muted/30 text-muted-foreground"
-                      }`}
-                    >
-                      {d}
-                    </span>
-                  );
-                })}
-              </div>
-            </div>
-          );
-        })}
+        {isInitial ? skeletonNodes : routeNodes}
       </div>
 
       {/* Summary */}

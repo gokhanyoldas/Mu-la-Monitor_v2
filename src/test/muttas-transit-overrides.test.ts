@@ -32,17 +32,26 @@ describe("fetchMuttasTransitOverrides — MUTTAŞ duyuru çıkarımı", () => {
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
-  it("ücret/tarife bildirimini (iptal olmayan) bilgilendirici ceza olarak işaretler", async () => {
+  it("ücret/tarife bildirimi (iptal olmayan) override üretmez — yalnızca gerçek iptal cezalandırır", async () => {
     const fetchMock = vi.fn().mockResolvedValue(
       htmlResponse(
         "<p>Marmaris feribot hattı tarifesinde ücret güncellemesi yapılmıştır.</p>"
       )
     );
     const { overrides } = await fetchMuttasTransitOverrides(fetchMock, NOW);
-    const fareNotice = overrides.find((o) => o.edgeIds?.includes("ferry-bodrum-marmaris"));
-    expect(fareNotice).toBeTruthy();
-    expect(fareNotice.cancelled).toBe(false);
-    expect(fareNotice.penaltyMin).toBeGreaterThan(0);
+    // Tarife/ücret duyurusu seferi bozmaz, bu yüzden override yazılmaz.
+    expect(overrides).toHaveLength(0);
+  });
+
+  it("ücret/tarife bildirimi iptal sözcüğü içermediği zaman penaltı eklemez", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      htmlResponse(
+        "<p>Bodrum-Datça feribot seferleri ücreti artırılmıştır, seferler devam ediyor.</p>"
+      )
+    );
+    const { overrides } = await fetchMuttasTransitOverrides(fetchMock, NOW);
+    const datca = overrides.find((o) => o.edgeIds?.includes("ferry-bodrum-datca"));
+    expect(datca).toBeUndefined();
   });
 
   it("transit ile ilgisiz duyuruları yok sayar (uydurma override üretmez)", async () => {

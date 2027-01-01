@@ -87,18 +87,22 @@ describe("Edge Functions quota hardening", () => {
   describe("reference-data — bounded TomTom burst + cache-first", () => {
     const src = readFnSource("reference-data");
 
-    it("TomTom segment fetch has an 8s timeout and res.ok check", () => {
-      expect(src).toContain("signal: AbortSignal.timeout(8000)");
-      expect(src).toContain("if (!res.ok) throw new Error(`TomTom");
+    it("TomTom segment fetch has an 8s timeout and res.ok check (in _shared/tomtom.ts)", () => {
+      const tomtomSrc = fs.readFileSync(path.join(ROOT, "supabase/functions/_shared/tomtom.ts"), "utf8");
+      expect(tomtomSrc).toContain("signal: AbortSignal.timeout(8000)");
+      expect(tomtomSrc).toContain("if (!res.ok)");
+      expect(tomtomSrc).toContain("throw new Error(`TomTom");
     });
 
     it("TomTom district burst uses mapWithConcurrency with limit 3", () => {
       expect(src).toMatch(/mapWithConcurrency\(\s*todo,\s*3/);
     });
 
-    it("cache-first short-circuit skips districts already in cache", () => {
-      expect(src).toContain("const cachedNames = new Set(previousHotspots.map((h) => h.name));");
-      expect(src).toContain("const todo = TRAFFIC_POINTS.filter((p) => !cachedNames.has(p.name));");
+    it("traffic districts are re-scraped each call (cache-first short-circuit removed)", () => {
+      // Cache-first short-circuit (todo filtresi) kaldırıldı: cache dolmuş
+      // bile her çağrıda tüm ilçeler yeniden taranır (cron 5 dk).
+      expect(src).not.toContain("const cachedNames = new Set(previousHotspots.map((h) => h.name));");
+      expect(src).toContain("const todo = TRAFFIC_POINTS;");
     });
   });
 

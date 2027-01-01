@@ -76,9 +76,9 @@ export function AISummaryCard({ type = "daily", className }: AISummaryCardProps)
       {data && (
         <div className="tech-meta-only relative mt-3 flex items-center gap-1 text-[10px] font-mono text-muted-foreground">
           <DataFreshnessBadge
-            source={data.sourceLabel || "Muğla Monitör"}
+            source={data.isPartlyLive ? "" : (data.sourceLabel || "Muğla Monitör")}
             lastUpdated={data.generated_at ?? null}
-            mode="Canlı"
+            mode={data.isPartlyLive ? "PartlyLive" : data.generated_at ? "Canlı" : "Tahmini"}
           />
         </div>
       )}

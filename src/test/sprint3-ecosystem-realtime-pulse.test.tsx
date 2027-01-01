@@ -136,8 +136,8 @@ describe("Sprint 3 — Dinamik Şehir Nabzı, Supabase Realtime ve 7/24 Ekosiste
     expect(emptyPulse.summary).not.toContain("%44");
     expect(emptyPulse.summary).not.toContain("%41");
     expect(emptyPulse.summary).not.toContain("Dinar");
-    expect(emptyPulse.summary).toContain("Barajlar için güncel ölçüm bekleniyor");
-    expect(emptyPulse.summary).toContain("Turizmde güncel otel doluluğu verisi bekleniyor");
+    expect(emptyPulse.summary).toContain("Barajlar için ölçüm bekleniyor");
+    expect(emptyPulse.summary).toContain("Turizmde otel doluluğu verisi bekleniyor");
   });
 
   it("1b. City Pulse: canlı baraj, turizm ve M4.2 Bodrum/Ege depremini Türkçe formatta ve KPI kutularıyla çelişmeden yansıtır", () => {
@@ -184,7 +184,7 @@ describe("Sprint 3 — Dinamik Şehir Nabzı, Supabase Realtime ve 7/24 Ekosiste
       },
     });
 
-    expect(livePulse.summary).toContain("21.4°C (Güneşli)");
+    expect(livePulse.summary).toContain("21,4°C (Güneşli)");
     expect(livePulse.summary).toContain("EAQI 26 (İyi)");
     expect(livePulse.summary).toContain("%80");
     expect(livePulse.summary).toContain("Anter Haber • 18 Kas");

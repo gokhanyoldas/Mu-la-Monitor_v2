@@ -7,7 +7,8 @@
 
 import { handleCorsPreflight } from "../_shared/cors.ts";
 import { authorizeRequest } from "../_shared/auth.ts";
-import { getServiceClient } from "../_shared/cache.ts";
+import { getServiceClient, saveRowIfChanged } from "../_shared/cache.ts";
+import { logCron, logError } from "../_shared/log.ts";
 
 type Severity = "critical" | "warning" | "info";
 
@@ -189,22 +190,47 @@ Deno.serve(async (req: Request) => {
     const now = new Date().toISOString();
     const activeKeys = new Set(anomalies.map((a) => `${a.category}:${a.metric_key}`));
 
-    // Upsert current anomalies (one row per category+metric_key)
+    // Upsert current anomalies (one row per category+metric_key). Yazma,
+    // yalnızca içeriği değişenler için; detected_at/is_active metadata'dır.
+    let anomaliesWritten = 0;
+    let anomaliesSkipped = 0;
     for (const a of anomalies) {
-      const { data: existing } = await sb
+      const { data: existingRow } = await sb
         .from("anomaly_alerts")
         .select("id, severity")
         .eq("category", a.category)
         .eq("metric_key", a.metric_key)
+        .limit(1)
         .maybeSingle();
 
-      await sb.from("anomaly_alerts").upsert(
-        { ...a, is_active: true, detected_at: now },
-        { onConflict: "category,metric_key" },
-      );
+      const result = await saveRowIfChanged({
+        table: "anomaly_alerts",
+        match: { category: a.category, metric_key: a.metric_key },
+        row: { ...a, is_active: true, detected_at: now },
+        orderBy: "detected_at",
+        hashInput: (item: any) => ({
+          severity: item.severity,
+          category: item.category,
+          metric_key: item.metric_key,
+          title: item.title,
+          description: item.description,
+          value_num: item.value_num,
+          baseline_num: item.baseline_num,
+        }),
+      });
+
+      if (result.reason === "error") {
+        logError("anomaly-scan", new Error(result.error ?? "anomaly_alerts write failed"), {
+          category: a.category,
+          metric_key: a.metric_key,
+        });
+        continue;
+      }
+      if (result.written) anomaliesWritten++;
+      else anomaliesSkipped++;
 
       // A newly-escalated critical anomaly also enters the realtime alert feed
-      if (a.severity === "critical" && existing?.severity !== "critical") {
+      if (a.severity === "critical" && result.written && existingRow?.severity !== "critical") {
         await sb.from("alert_events").insert({
           type: "crisis",
           severity: "critical",
@@ -228,6 +254,13 @@ Deno.serve(async (req: Request) => {
       await sb.from("anomaly_alerts").update({ is_active: false }).in("id", staleIds);
     }
 
+    logCron("anomaly-scan", "ok", {
+      detected: anomalies.length,
+      written: anomaliesWritten,
+      skipped: anomaliesSkipped,
+      resolved: staleIds.length,
+    });
+
     return new Response(
       JSON.stringify({
         success: true,
@@ -239,7 +272,7 @@ Deno.serve(async (req: Request) => {
       { headers: { "Content-Type": "application/json" } },
     );
   } catch (err) {
-    console.error("[anomaly-scan] error:", err);
+    logError("anomaly-scan", err, { phase: "handler" });
     return new Response(
       JSON.stringify({ error: err instanceof Error ? err.message : String(err) }),
       { status: 500, headers: { "Content-Type": "application/json" } },

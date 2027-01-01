@@ -22,6 +22,7 @@ import { SourceReliability, calculateReliability } from "@/components/social/Sou
 import { WeeklyComparison, generateComparisonData } from "@/components/social/WeeklyComparison";
 import { LiveFeedIndicator } from "@/components/social/LiveFeedIndicator";
 import { relativeTime } from "@/lib/time-utils";
+import { inMuglaBBox } from "@/lib/muglaRelevance";
 import { SocialRegionMap } from "@/components/social/SocialRegionMap";
 import { ProtocolMentionPanel, mentionsMember } from "@/components/social/ProtocolMentionPanel";
 import { MonitoredAccountsPanel } from "@/components/social/MonitoredAccountsPanel";
@@ -29,6 +30,24 @@ import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/hooks/useAuth";
 import { useTranslation } from "@/hooks/useTranslation";
 import { useMonitorStore } from "@/store/useMonitorStore";
+import { decodeHtmlEntities } from "@/lib/muglaRelevance";
+
+/** Tüm 13 Muğla ilçesi: GENEL sekmesinde anahtar kelime filtresi olarak kullanılır. */
+export const GENEL_DISTRICT_KEYWORDS: string[] = [
+  "Bodrum",
+  "Datça",
+  "Fethiye",
+  "Kavaklıdere",
+  "Köyceğiz",
+  "Marmaris",
+  "Menteşe",
+  "Milas",
+  "Ortaca",
+  "Seydikemer",
+  "Ula",
+  "Yatağan",
+  "Dalaman",
+];
 
 export type AnalysisItem = {
   id?: string;
@@ -40,6 +59,8 @@ export type AnalysisItem = {
   district?: string;
   category?: string;
   entities: unknown;
+  lat?: number | null;
+  lon?: number | null;
   source_author: string;
   engagement_count: number;
   summary?: string;
@@ -66,6 +87,8 @@ export function normalizeSocialPost(post: Record<string, unknown>): AnalysisItem
 
   const eventTimestamp = publishedAt || collectedAt || analyzedAt;
   const parsedTimestamp = eventTimestamp ? Date.parse(eventTimestamp) : Number.NaN;
+  const latVal = typeof post.lat === "number" ? post.lat : null;
+  const lonVal = typeof post.lon === "number" ? post.lon : null;
 
   return {
     id: asText(post.id),
@@ -77,6 +100,8 @@ export function normalizeSocialPost(post: Record<string, unknown>): AnalysisItem
     district,
     category: asText(post.category),
     entities: post.entities ?? [],
+    lat: latVal,
+    lon: lonVal,
     source_author: asText(post.author) || "",
     engagement_count: 0,
     source_url: asText(post.url),
@@ -127,8 +152,21 @@ export function filterSocialAnalyses(
       if (!searchable.includes(keyword)) return false;
     }
     if (protocolFilter && !mentionsMember(item.content, protocolFilter)) return false;
+
+    // Deprem (USGS/AFAD) kayıtları için coğrafi filtre zorunludur: Muğla
+    // bounding-box dışındaki veya koordinatsız küresel kayıtlar (Alaska/Chignik/
+    // Perryville/Adak vb.) Muğla akışına sızıp gelmez.
+    if (isEarthquakeRecord(item) && !inMuglaBBox(item.lat, item.lon)) return false;
     return true;
   });
+}
+
+/** Bir öğenin USGS/AFAD deprem kaydı olup olmadığını (platform ya da içerik üzerinden) döndürür. */
+function isEarthquakeRecord(item: AnalysisItem): boolean {
+  const platform = String(item.platform ?? "").toLowerCase();
+  const content = String(item.content ?? "").toLowerCase();
+  if (platform === "usgs" || platform === "afad" || platform === "earthquake") return true;
+  return /(^|\s)m\s*\d+(?:[.,]\d+)?\b/.test(content) || /\b(deprem|earthquake|sismik)\b/.test(content);
 }
 
 type IntelSection = "feed" | "osint";
@@ -170,7 +208,7 @@ const SocialIntel = () => {
       setActiveSection(sec as IntelSection);
     }
   }, [searchParams]);
-  const [keywords, setKeywords] = useState<string[]>(["Muğla", "Bodrum", "Fethiye", "Marmaris"]);
+  const [keywords, setKeywords] = useState<string[]>(GENEL_DISTRICT_KEYWORDS);
   const [analyses, setAnalyses] = useState<AnalysisItem[]>([]);
   const [dataState, setDataState] = useState<"loading" | "ready" | "empty" | "error">("loading");
   const [dataError, setDataError] = useState<string | null>(null);
@@ -194,7 +232,7 @@ const SocialIntel = () => {
     try {
       const { data, error } = await supabase
         .from("social_posts")
-        .select("id,platform,content,author,url,published_at,collected_at,analyzed_at,sentiment,sentiment_score,sentiment_confidence,district,category,entities,region,keywords_matched,source_type,source_instance,verification_status,verification_score,corroboration_count")
+        .select("id,platform,content,author,url,published_at,collected_at,analyzed_at,sentiment,sentiment_score,sentiment_confidence,district,category,entities,lat,lon,region,keywords_matched,source_type,source_instance,verification_status,verification_score,corroboration_count")
         .order("published_at", { ascending: false })
         .limit(200);
       if (error) throw error;
@@ -239,7 +277,7 @@ const SocialIntel = () => {
   // Collect and analyze data
   const collectData = useCallback(async () => {
     if (isCollecting) return;
-    const activeKeywords = keywords.length > 0 ? keywords : ["Muğla", "Bodrum", "Fethiye", "Marmaris"];
+    const activeKeywords = keywords.length > 0 ? keywords : GENEL_DISTRICT_KEYWORDS;
     setIsCollecting(true);
 
     try {
@@ -312,7 +350,7 @@ const SocialIntel = () => {
   // Auto-refresh
   useEffect(() => {
     if (!autoRefresh) return;
-    const interval = setInterval(collectData, 5 * 60 * 1000);
+    const interval = setInterval(collectData, 15 * 60 * 1000);
     return () => clearInterval(interval);
   }, [autoRefresh, collectData]);
 
@@ -342,41 +380,21 @@ const SocialIntel = () => {
   );
 
   // Real Weekly comparison from Supabase database
-  const [dbWeeklyHistory, setDbWeeklyHistory] = useState<{
-    prevByRegion: Record<string, { count: number; sentimentAvg: number }>;
-    hasHistoricalData: boolean;
-  }>({ prevByRegion: {}, hasHistoricalData: false });
+  const [weekly, setWeekly] = useState<Awaited<ReturnType<typeof socialIntelService.getLiveWeeklyComparison>> | null>(null);
 
   useEffect(() => {
     let isMounted = true;
     socialIntelService.getLiveWeeklyComparison().then((res) => {
-      if (isMounted) {
-        setDbWeeklyHistory({
-          prevByRegion: res.prevByRegion,
-          hasHistoricalData: res.hasHistoricalData,
-        });
-      }
+      if (isMounted) setWeekly(res);
     });
     return () => { isMounted = false; };
   }, [analyses.length]);
 
-  const comparisonData = useMemo(() => {
-    const currentByRegion: Record<string, { count: number; sentimentAvg: number }> = {};
-    for (const item of filtered) {
-      const region = item.region || "Diğer";
-      if (!currentByRegion[region]) currentByRegion[region] = { count: 0, sentimentAvg: 0 };
-      currentByRegion[region].count++;
-      currentByRegion[region].sentimentAvg += item.sentiment === "positive" ? 1 : item.sentiment === "negative" ? -1 : 0;
-    }
-    // Normalize sentiment avg
-    for (const r of Object.values(currentByRegion)) {
-      r.sentimentAvg = r.count > 0 ? r.sentimentAvg / r.count : 0;
-    }
-
-    // Gerçek geçmiş hafta verisi (Veritabanından, ASLA Math.random() YOK)
-    const prevByRegion = dbWeeklyHistory.prevByRegion;
-    return generateComparisonData(currentByRegion, prevByRegion);
-  }, [filtered, dbWeeklyHistory]);
+  // Sayfa filtreleri değil, veritabanındaki iki eşit 7 günlük dönem karşılaştırılır.
+  const comparisonData = useMemo(
+    () => (weekly?.hasHistoricalData ? generateComparisonData(weekly.currentByRegion, weekly.prevByRegion) : []),
+    [weekly],
+  );
 
   return (
     <div className="min-h-screen bg-background">
@@ -500,7 +518,7 @@ const SocialIntel = () => {
           {/* Left column: Feed */}
           <div className="lg:col-span-2 space-y-4">
             {/* Trend Chart */}
-            <DashboardPanel title="📈 Mention & Duygu Trendi" subtitle="Zaman serisi">
+            <DashboardPanel title="📈 Gündem & Duygu Trendi" subtitle="Zaman serisi">
               <SentimentHistoryChart analyses={filtered} />
               <NewsDataCorrelation analyses={filtered} />
               <TrendChart data={trendData} title="Mevcut Oturum Trendi" />
@@ -532,7 +550,9 @@ const SocialIntel = () => {
                           <div className="flex items-center gap-2 mb-1">
                             {platformIcons[item.platform] || <Globe size={10} />}
                             <span className="text-[9px] font-mono text-muted-foreground">
-                              {platformLabels[item.platform] || item.platform}
+                              {t(item.platform?.toUpperCase()) ||
+                                platformLabels[item.platform] ||
+                                item.platform}
                             </span>
                             <span className="text-[8px] font-mono text-muted-foreground/50">•</span>
                             <span className="text-[9px] font-mono text-muted-foreground/60">
@@ -551,7 +571,7 @@ const SocialIntel = () => {
                             )}
                           </div>
                           <p className="text-[11px] font-mono text-foreground/90 leading-relaxed line-clamp-2">
-                            {item.content}
+                            {decodeHtmlEntities(item.content)}
                           </p>
                         </div>
                         <div className="flex flex-col items-end gap-1 flex-shrink-0">
@@ -631,7 +651,7 @@ const SocialIntel = () => {
             </DashboardPanel>
 
             {/* Weekly Comparison */}
-            <DashboardPanel title="📊 Haftalık Karşılaştırma" subtitle="Bu hafta vs Geçen hafta">
+            <DashboardPanel title="📊 Haftalık Karşılaştırma" subtitle="Son 7 gün / önceki 7 gün (tüm kayıtlar)">
               <WeeklyComparison data={comparisonData} />
             </DashboardPanel>
 
@@ -643,7 +663,9 @@ const SocialIntel = () => {
                     <p className="text-[10px] font-mono text-foreground/80 leading-relaxed">
                       <span className="text-primary font-bold">Bugün Muğla'da:</span>{" "}
                       {analyses.length} sosyal medya içeriği analiz edildi.{" "}
-                      {stats.positive > stats.negative
+                      {stats.neutral > stats.positive + stats.negative
+                        ? `İçeriklerin %${Math.round((stats.neutral / stats.total) * 100)}'si bilgilendirme (nötr) — duygu yoğunluğu düşük.`
+                        : stats.positive > stats.negative
                         ? "Genel duygu olumlu — bölgede pozitif gelişmeler ağırlıkta."
                         : stats.negative > stats.positive
                         ? "Dikkat gerektiren konular mevcut — olumsuz içerik oranı yüksek."

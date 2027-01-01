@@ -175,52 +175,18 @@ describe("10 Sekme Ekran Tutarlılık ve Boş Alan Düzeltmeleri", () => {
     });
   });
 
-  it("3. Diyagram sekmesi sahte DEMO / Sorgu Odası Transkripti / #BodrumSusuz içeriği barındırmaz", async () => {
-    useMonitorStore.setState({
-      socialFeed: {
-        items: [
-          {
-            id: "real-1",
-            platform: "news",
-            content: "Muğla Büyükşehir Belediyesi Bodrum içme suyu hattı bakımını tamamladı",
-            sentiment: "positive",
-            districtName: "Bodrum",
-            author: "MBB Basın",
-            publishedAt: new Date().toISOString(),
-            url: "https://mugla.bel.tr/duyuru",
-          },
-        ],
-        totalMentions: 1,
-        positiveRatio: 100,
-        negativeRatio: 0,
-        lastUpdatedAt: new Date().toISOString(),
-      },
-      protocolMembers: [
-        {
-          id: "pm-1",
-          isim: "Seddar Yavuz",
-          unvan: "Muğla Valisi",
-          kategori: "Mülki İdare",
-          telefon: "",
-          faks: "",
-          district: "Menteşe",
-          updatedAt: new Date().toISOString(),
-        },
-      ],
-    });
-
+  it("3. Diyagram doğrudan Canlı İlişki Ağı'nı gösterir", async () => {
     const { InvestigationHub } = await import("@/components/investigation/InvestigationHub");
     const { container } = renderWithProviders(<InvestigationHub />);
 
     await waitFor(() => {
-      expect(screen.getByTestId("hub-toggle-verification")).toBeTruthy();
+      expect(screen.getByTestId("live-civic-graph")).toBeTruthy();
     });
 
     const text = container.textContent ?? "";
-    expect(text).not.toContain("Örnek Konular");
-    expect(text).not.toContain("Sorgu Odası Transkripti");
-    expect(text).not.toContain("#BodrumSusuz");
-    expect(text).not.toContain("Bot Dalgası");
+    expect(text).toContain("Canlı İlişki Ağı");
+    expect(text).not.toContain("Haber Doğrulama");
+    expect(text).not.toContain("13 İlçe Bağlantı Haritası");
   });
 
   it("4. Güvenlik sekmesinde alakasız Yerel Yönetim Bütçeleri kartı yer almaz", async () => {

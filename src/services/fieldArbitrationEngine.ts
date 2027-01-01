@@ -170,7 +170,7 @@ const LOCALITY_COORDS: Record<string, { lat: number; lng: number; districtSlug: 
   içmeler: { lat: 36.801, lng: 28.234, districtSlug: "marmaris", districtName: "Marmaris" },
   "turunç dağı": { lat: 36.785, lng: 28.248, districtSlug: "marmaris", districtName: "Marmaris" },
   turunç: { lat: 36.774, lng: 28.247, districtSlug: "marmaris", districtName: "Marmaris" },
-  kötekli: { lat: 37.169, lng: 28.374, districtSlug: "merkez", districtName: "Muğla Merkez" },
+  kötekli: { lat: 37.169, lng: 28.374, districtSlug: "merkez", districtName: "Menteşe" },
   akbelen: { lat: 37.232, lng: 27.868, districtSlug: "milas", districtName: "Milas" },
   torba: { lat: 37.078, lng: 27.456, districtSlug: "bodrum", districtName: "Bodrum" },
   yalıkavak: { lat: 37.105, lng: 27.291, districtSlug: "bodrum", districtName: "Bodrum" },

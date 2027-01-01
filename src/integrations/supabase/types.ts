@@ -116,6 +116,51 @@ export type Database = {
         }
         Relationships: []
       }
+      bus_schedule: {
+        Row: {
+          content_hash: string
+          day_type: string
+          departures: string[]
+          direction: number
+          fetched_at: string
+          id: string
+          line_code: string
+          operator: string
+          route_name: string
+          source_url: string
+          stops: Json
+          updated_at: string
+        }
+        Insert: {
+          content_hash?: string
+          day_type?: string
+          departures?: string[]
+          direction?: number
+          fetched_at?: string
+          id?: string
+          line_code?: string
+          operator?: string
+          route_name?: string
+          source_url?: string
+          stops?: Json
+          updated_at?: string
+        }
+        Update: {
+          content_hash?: string
+          day_type?: string
+          departures?: string[]
+          direction?: number
+          fetched_at?: string
+          id?: string
+          line_code?: string
+          operator?: string
+          route_name?: string
+          source_url?: string
+          stops?: Json
+          updated_at?: string
+        }
+        Relationships: []
+      }
       historical_snapshots: {
         Row: {
           category: string
@@ -160,6 +205,7 @@ export type Database = {
           expires_at: string | null
           fetched_at: string
           id: string
+          last_checked_at: string | null
           source: string | null
         }
         Insert: {
@@ -169,6 +215,7 @@ export type Database = {
           expires_at?: string | null
           fetched_at?: string
           id?: string
+          last_checked_at?: string | null
           source?: string | null
         }
         Update: {
@@ -178,6 +225,7 @@ export type Database = {
           expires_at?: string | null
           fetched_at?: string
           id?: string
+          last_checked_at?: string | null
           source?: string | null
         }
         Relationships: []
@@ -473,6 +521,57 @@ export type Database = {
         }
         Relationships: []
       }
+      source_health: {
+        Row: {
+          avg_latency_ms: number | null
+          circuit_open_until: string | null
+          consecutive_failures: number
+          last_attempt_at: string | null
+          last_error: string | null
+          last_failure_at: string | null
+          last_http_status: number | null
+          last_status: string | null
+          last_success_at: string | null
+          source_name: string
+          source_url: string | null
+          total_failure: number
+          total_success: number
+          updated_at: string
+        }
+        Insert: {
+          avg_latency_ms?: number | null
+          circuit_open_until?: string | null
+          consecutive_failures?: number
+          last_attempt_at?: string | null
+          last_error?: string | null
+          last_failure_at?: string | null
+          last_http_status?: number | null
+          last_status?: string | null
+          last_success_at?: string | null
+          source_name: string
+          source_url?: string | null
+          total_failure?: number
+          total_success?: number
+          updated_at?: string
+        }
+        Update: {
+          avg_latency_ms?: number | null
+          circuit_open_until?: string | null
+          consecutive_failures?: number
+          last_attempt_at?: string | null
+          last_error?: string | null
+          last_failure_at?: string | null
+          last_http_status?: number | null
+          last_status?: string | null
+          last_success_at?: string | null
+          source_name?: string
+          source_url?: string | null
+          total_failure?: number
+          total_success?: number
+          updated_at?: string
+        }
+        Relationships: []
+      }
       source_reliability: {
         Row: {
           accurate_posts: number | null
@@ -764,6 +863,66 @@ export type Database = {
         }
         Relationships: []
       }
+      metric_update_proposals: {
+        Row: {
+          auto_approval_reason: string | null
+          created_at: string
+          detected_at: string
+          distinct_source_count: number
+          evidence_excerpt: string | null
+          id?: string | number
+          metric_id: string
+          period: string
+          previous_value: string | null
+          proposed_value: string
+          reviewed_at: string | null
+          reviewed_by: string | null
+          source_name: string
+          source_url: string | null
+          status: string
+          tab_key: string
+          unit: string | null
+        }
+        Insert: {
+          auto_approval_reason?: string | null
+          created_at?: string
+          detected_at?: string
+          distinct_source_count?: number
+          evidence_excerpt?: string | null
+          id?: string | number
+          metric_id: string
+          period: string
+          previous_value?: string | null
+          proposed_value: string
+          reviewed_at?: string | null
+          reviewed_by?: string | null
+          source_name: string
+          source_url?: string | null
+          status?: string
+          tab_key: string
+          unit?: string | null
+        }
+        Update: {
+          auto_approval_reason?: string | null
+          created_at?: string
+          detected_at?: string
+          distinct_source_count?: number
+          evidence_excerpt?: string | null
+          id?: string | number
+          metric_id?: string
+          period?: string
+          previous_value?: string | null
+          proposed_value?: string
+          reviewed_at?: string | null
+          reviewed_by?: string | null
+          source_name?: string
+          source_url?: string | null
+          status?: string
+          tab_key?: string
+          unit?: string | null
+        }
+        Relationships: []
+      }
       districts: {
         Row: {
           id: number
@@ -845,6 +1004,111 @@ export type Database = {
           isim_old?: string | null
           scraped_at?: string
           unvan?: string
+        }
+        Relationships: []
+      }
+      // public.protocol_scrape_status — migration 20261128000002_harden_protocol_and_signals
+      protocol_scrape_status: {
+        Row: {
+          id: boolean
+          scraped_at: string
+          member_count: number
+          complete: boolean
+          source: string
+        }
+        Insert: {
+          id?: boolean
+          scraped_at: string
+          member_count: number
+          complete: boolean
+          source: string
+        }
+        Update: {
+          id?: boolean
+          scraped_at?: string
+          member_count?: number
+          complete?: boolean
+          source?: string
+        }
+        Relationships: []
+      }
+      civic_entities: {
+        Row: {
+          canonical_name: string
+          distinct_source_count: number
+          first_seen_at: string
+          id: string
+          last_seen_at: string
+          metadata: Json | null
+          slug: string
+          source_origin: string
+          status: string
+          title_role: string | null
+          entity_type: string
+        }
+        Insert: {
+          canonical_name: string
+          slug: string
+          entity_type: string
+          source_origin: string
+          status?: string
+          title_role?: string | null
+          distinct_source_count?: number
+          first_seen_at?: string
+          last_seen_at?: string
+          metadata?: Json | null
+          id?: string
+        }
+        Update: {
+          canonical_name?: string
+          slug?: string
+          entity_type?: string
+          source_origin?: string
+          status?: string
+          title_role?: string | null
+          distinct_source_count?: number
+          first_seen_at?: string
+          last_seen_at?: string
+          metadata?: Json | null
+          id?: string
+        }
+        Relationships: []
+      }
+      civic_entity_relations: {
+        Row: {
+          evidence_source: string | null
+          evidence_title: string | null
+          evidence_url: string
+          id: string
+          observed_at: string
+          relation_type: string
+          source_entity_id: string
+          target_entity_id: string
+          tone: string
+          topic: string | null
+        }
+        Insert: {
+          evidence_url: string
+          id?: string
+          observed_at?: string
+          relation_type: string
+          source_entity_id: string
+          target_entity_id: string
+          tone?: string
+          topic?: string | null
+          evidence_title?: string | null
+          evidence_source?: string | null
+        }
+        Update: {
+          evidence_url?: string
+          observed_at?: string
+          relation_type?: string
+          source_entity_id?: string
+          target_entity_id?: string
+          tone?: string
+          topic?: string | null
+          evidence_title?: string | null
+          evidence_source?: string | null
         }
         Relationships: []
       }

@@ -2,6 +2,7 @@
 // Eski terimleri asla silmez (append-only); her yeni sosyal paylaşım, görsel veya tarama sonucu sözlüğü büyütür.
 
 import { supabase } from "@/integrations/supabase/client";
+import { wholeWordMatch } from "@/lib/muglaRelevance";
 
 export type LexiconLayer =
   | "core"             // (a) Çekirdek Sözlük: 13 ilçe, resmi kurumlar, temel sektörler (asla silinmez)
@@ -86,7 +87,7 @@ export const INITIAL_LIVING_LEXICON: LexiconEntry[] = [
   // (a) Çekirdek Sözlük (Asla silinmez)
   ...seedList(
     [
-      "Muğla", "Bodrum", "Marmaris", "Fethiye", "Milas", "Menteşe", "Muğla Merkez",
+      "Muğla", "Bodrum", "Marmaris", "Fethiye", "Milas", "Menteşe",
       "Datça", "Köyceğiz", "Ortaca", "Dalaman", "Seydikemer", "Ula", "Yatağan", "Kavaklıdere",
       "Muğla Büyükşehir Belediyesi", "Büyükşehir", "Muğla Valiliği", "Valilik", "Kaymakamlık",
       "MUSKİ", "Aydem", "MUTTAŞ", "KGM", "Karayolları", "AFAD", "DSİ", "ADM Elektrik",
@@ -108,10 +109,10 @@ export const INITIAL_LIVING_LEXICON: LexiconEntry[] = [
       { term: "Bozburun", district: "Marmaris" },
       { term: "Selimiye", district: "Marmaris" },
       { term: "Armutalan", district: "Marmaris" },
-      { term: "Kötekli", district: "Muğla Merkez" },
-      { term: "Yeniköy", district: "Muğla Merkez" },
-      { term: "Düğerek", district: "Muğla Merkez" },
-      { term: "Bayır", district: "Muğla Merkez" },
+      { term: "Kötekli", district: "Menteşe" },
+      { term: "Yeniköy", district: "Menteşe" },
+      { term: "Düğerek", district: "Menteşe" },
+      { term: "Bayır", district: "Menteşe" },
       { term: "Akbelen", district: "Milas" },
       { term: "İkizköy", district: "Milas" },
       { term: "Güllük", district: "Milas" },
@@ -354,5 +355,5 @@ async function syncNewlyLearnedTermsToSupabase(terms: LexiconEntry[]): Promise<v
 export function extractLexiconMatches(text: string, entries: LexiconEntry[]): LexiconEntry[] {
   if (!text) return [];
   const normText = normalizeLexiconTerm(text);
-  return entries.filter((entry) => normText.includes(entry.normalized));
+  return entries.filter((entry) => wholeWordMatch(normText, entry.normalized));
 }

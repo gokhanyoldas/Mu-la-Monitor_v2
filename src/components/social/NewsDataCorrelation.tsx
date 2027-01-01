@@ -2,6 +2,7 @@
 import { useState } from "react";
 import { DashboardPanel } from "@/components/dashboard/DashboardPanel";
 import { Zap, TrendingUp, TrendingDown, Minus } from "lucide-react";
+import { decodeHtmlEntities } from "@/lib/muglaRelevance";
 
 interface CorrelatedEvent {
   id: string;
@@ -28,6 +29,14 @@ const CATEGORY_ICONS: Record<string, string> = {
   environment: "🌿", earthquake: "🔴", economy: "💰",
   tourism: "⛵", weather: "🌤️", transport: "🚗",
   energy: "⚡", security: "🛡️", genel: "📰",
+  fire_disaster: "🔥", infrastructure_transport: "🛣️", governance: "🏛️",
+};
+
+const CATEGORY_LABELS: Record<string, string> = {
+  environment: "Çevre", earthquake: "Deprem", economy: "Ekonomi",
+  tourism: "Turizm", weather: "Hava", transport: "Ulaşım",
+  energy: "Enerji", security: "Güvenlik", genel: "Genel",
+  fire_disaster: "Yangın", infrastructure_transport: "Altyapı/Ulaşım", governance: "Yönetişim",
 };
 
 const SENTIMENT_ICON: Record<string, React.ReactNode> = {
@@ -89,7 +98,7 @@ export const NewsDataCorrelation = ({ analyses }: { analyses: SocialCorrelationP
               >
                 {cat === "all"
                   ? `Tümü (${events.length})`
-                  : `${CATEGORY_ICONS[cat] ?? "•"} ${cat} (${catCounts[cat] ?? 0})`}
+                  : `${CATEGORY_ICONS[cat] ?? "•"} ${CATEGORY_LABELS[cat] ?? cat} (${catCounts[cat] ?? 0})`}
               </button>
             ))}
           </div>
@@ -119,7 +128,7 @@ export const NewsDataCorrelation = ({ analyses }: { analyses: SocialCorrelationP
                         : "—"}
                     </span>
                   </div>
-                  <p className="text-[10px] font-mono text-foreground/80 line-clamp-1">{e.content}</p>
+                  <p className="text-[10px] font-mono text-foreground/80 line-clamp-1">{decodeHtmlEntities(e.content)}</p>
                   <span className="text-[8px] font-mono text-muted-foreground/60">{e.platform}</span>
                 </div>
               </div>

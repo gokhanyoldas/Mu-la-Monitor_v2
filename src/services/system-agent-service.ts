@@ -702,10 +702,10 @@ class SystemAgentService {
       this.runFullDiagnostic().catch(() => {});
     }, 1500);
 
-    // Her 3 dakikada bir otomatik arka plan kontrolü ve periyodik iyileştirme
+    // Her 10 dakikada bir otomatik arka plan kontrolü ve periyodik iyileştirme
     setInterval(() => {
       this.runFullDiagnostic().catch(() => {});
-    }, 3 * 60 * 1000);
+    }, 10 * 60 * 1000);
   }
 }
 

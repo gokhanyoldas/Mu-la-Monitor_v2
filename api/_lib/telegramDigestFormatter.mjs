@@ -9,6 +9,9 @@
 // 4. "Mutfak-Salon" ayrımını uygular: dahili senkronizasyon/düğüm/0-sinyal ifadelerini vatandaş bülteninden temizler.
 // 5. Protokol doğruluk koruması: yalnızca aktif Muğla protokol kayıtlarını alır, güncel Vali bilgisini doğrular.
 
+import { buildMediaDigest, countVerifiedDigestItemsFromContent, renderMediaDigestTelegramHtml } from "../../scripts/mediaDigestEngine.mjs";
+import { isMuğlaRelevant } from "../../scripts/muglaRelevance.mjs";
+
 export const TELEGRAM_MAX_MESSAGE_LENGTH = 3900;
 const ALERT_MAX_VISIBLE_LENGTH = 140;
 const SUMMARY_MAX_VISIBLE_LENGTH = 680;
@@ -1442,6 +1445,30 @@ export function isMicroEarthquake(alert) {
 export function extractStructuredAlerts(alerts, maxAlerts = 4) {
   const list = Array.isArray(alerts) ? alerts : [];
 
+  // Strict Muğla allowlist: yabancı (Muğla sınırları dışında) depremler ve
+  // Muğla/ilçe referansı içermeyen uyarılar REDDEDilir. Ülke kara listesi YOK;
+  // sadece coğrafi sınır (lat 35.0–38.2, lon 26.0–30.5) ve metin allowlist'i kullanılır.
+  const MUGLA_DISTRICT_SET = new Set([
+    "Bodrum", "Datça", "Dalaman", "Fethiye", "Kavaklıdere", "Köyceğiz",
+    "Marmaris", "Menteşe", "Milas", "Ortaca", "Seydikemer", "Ula", "Yatağan",
+  ]);
+  const muglaFilteredList = list.filter((alert) => {
+    if (!alert || typeof alert !== "object") return false;
+    // District alanı Muğla ilçesiyle doğrulanmışsa kabul et
+    const district = String(alert?.district || "").trim();
+    if (district && MUGLA_DISTRICT_SET.has(district)) return true;
+    const text = [
+      alert.title,
+      alert.description,
+      alert.summary,
+      alert.body,
+      alert.message,
+    ]
+      .filter((value) => typeof value === "string" && value.trim())
+      .join(" ");
+    return isMuğlaRelevant(text);
+  });
+
   const readSeverity = (alert) => {
     const sev = String(alert?.severity || "").toLowerCase();
     return sev === "critical" || sev === "kritik"
@@ -1469,7 +1496,7 @@ export function extractStructuredAlerts(alerts, maxAlerts = 4) {
   // yoğunluk) ve o ilçenin trafik kaydının ilk görülme konumunu belirle.
   const bestTrafficByDistrict = new Map();
   const firstTrafficIndexByDistrict = new Map();
-  list.forEach((alert, index) => {
+  muglaFilteredList.forEach((alert, index) => {
     if (isSuppressedDigestAlert(alert)) return;
     const { rawTitle, rawBody } = readText(alert);
     if (!rawTitle) return;
@@ -1495,7 +1522,7 @@ export function extractStructuredAlerts(alerts, maxAlerts = 4) {
   // sıradan uyarılar özgün sırasını korur. Böylece en güçlü trafik uyarısı `maxAlerts`
   // sınırı uygulanmadan önce listeye girer, eski depo kayıtları onu dışarı itemez.
   const preparedAlerts = [];
-  list.forEach((alert, index) => {
+  muglaFilteredList.forEach((alert, index) => {
     if (isSuppressedDigestAlert(alert)) return;
     const { rawTitle, rawBody } = readText(alert);
     if (!rawTitle) return;
@@ -2482,6 +2509,9 @@ export function buildDailyDigestHtml({
   protocolMembers = [],
   protocolChanges = [],
   aiSummaries = [],
+  socialPosts = [],
+  mediaItems = [],
+  mediaMode = false,
   siteUrl,
 } = {}) {
   const resolvedNow = now ?? parseTurkishDateHeader(dateHeader) ?? new Date();
@@ -2509,6 +2539,33 @@ export function buildDailyDigestHtml({
   );
   const freshMonitorData = filterRowsByFreshness(monitorData, ["created_at", "updated_at"], resolvedNow);
   const freshAiSummaries = filterRowsByFreshness(aiSummaries, ["generated_at", "created_at", "date"], resolvedNow);
+
+  // 4-bölümlük medya izleme modu: social_posts/monitor_data/alerts/protocol_changes
+  // bir araya getirilir, kümelenir ve yalnızca dolu 4 bölüm Telegram HTML'inde yer alır.
+  const socialPostsList = Array.isArray(socialPosts) ? socialPosts : [];
+  const mediaItemsList = Array.isArray(mediaItems) ? mediaItems : [];
+  const useMediaDigest =
+    mediaMode === true || socialPostsList.length > 0 || mediaItemsList.length > 0;
+  if (useMediaDigest) {
+    try {
+      const mediaDigest = buildMediaDigest({
+        socialPosts: socialPostsList,
+        mediaItems: mediaItemsList,
+        monitorData: freshMonitorData,
+        alerts: freshAlerts,
+        protocolChanges,
+        now: resolvedNow,
+        siteUrl: safeSiteUrl,
+      });
+      return renderMediaDigestTelegramHtml(mediaDigest, {
+        now: resolvedNow,
+        siteUrl: safeSiteUrl,
+      });
+    } catch (error) {
+      // Bozuk girdi bülteni durdurmasın: legacy akışa düşülür.
+      console.warn("[Telegram] Medya bülteni oluşturulamadı, legacy akışa düşülüyor");
+    }
+  }
 
   const lines = [
     `<b>📍 MUĞLA MONİTÖR</b>`,
@@ -2558,63 +2615,5 @@ export function buildDailyDigestHtml({
  * Kriter: öğe metni ≥15 karakter VE (sourceUrl varsa geçerli http/https) VE yasaklı telemetri kalıbı YOK.
  */
 export function countVerifiedDigestItemsTelegram(htmlText) {
-  const bannedPatterns = [
-    /ortalama duygu/i,
-    /baseline\s*~?\s*[\d.,]+\s*\/?\s*(?:sa|saat)/i,
-    /[×x]\s*[\d.,]+\s*art[iı][şs]/i,
-    /\bspike[ _-]?scan(?:ner)?\b/i,
-    /\bşehir\s+nabz[ıi]\b/i,
-    /\bani\s+yo[ğg]unluk\s+s[ıi][çc]ramas[ıi]/i,
-    /\bprotocol\s+change:/i,
-    /\bprotokol\s+değişikliği\b/i,
-    /\bDEMO\b/i,
-    /\bgenel\b(?=\s*:)/i, // "Genel:" gibi ham kategori etiketi
-    /\b\d+\s+(?:kayıt|sinyal|gönderi|gelişme|başlık)\s+(?:işlendi|incelendi|analiz\s+edildi)/i,
-    /\bolumlu\s+\d+\s*\/\s*olumsuz\s+\d+\s*\/\s*n[oö]tr\s+\d+/i,
-  ];
-
-  function isBanned(text) {
-    return bannedPatterns.some((re) => re.test(text));
-  }
-
-  function hasValidSourceUrl(text) {
-    const urlMatch = text.match(/href=["'](https?:\/\/[^"']+)["']/i);
-    if (!urlMatch) return false;
-    try {
-      const u = new URL(urlMatch[1]);
-      return u.protocol === "http:" || u.protocol === "https:";
-    } catch {
-      return false;
-    }
-  }
-
-  // Bullet maddelerini ara (• ile başlayan satırlar)
-  const bulletLines = htmlText.split("\n").filter((line) => {
-    const trimmed = line.trim();
-    return /^[•]/.test(trimmed) || trimmed.startsWith("•");
-  });
-
-  let count = 0;
-  for (const line of bulletLines) {
-    const cleanText = line.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
-    if (cleanText.length < 15) continue;
-    if (isBanned(cleanText)) continue;
-    const hasSource = /Kaynak\s*↗|href=["']https?:\/\//i.test(line);
-    if (hasSource && !hasValidSourceUrl(line)) continue;
-    count += 1;
-  }
-
-  // Ayrıca Günün Özeti bölümündeki anlamlı paragrafları da say (bullet yoksa)
-  if (count === 0) {
-    const summarySection = htmlText.split(/Günün Özeti/i)[1];
-    if (summarySection) {
-      const paras = summarySection
-        .split(/<\/p>|\n\n|\.\s+/)
-        .map((p) => p.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim())
-        .filter((p) => p.length >= 20 && !isBanned(p));
-      count = Math.min(paras.length, 3);
-    }
-  }
-
-  return count;
+  return countVerifiedDigestItemsFromContent({ html: htmlText ?? "", text: "" });
 }

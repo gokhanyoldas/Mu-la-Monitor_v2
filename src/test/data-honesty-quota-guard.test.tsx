@@ -84,8 +84,9 @@ describe("Data Honesty & Quota Guard — SecuritySection", () => {
       expect(screen.getByText(/Güvenlik/)).toBeInTheDocument();
     });
 
-    // Should show "VERİ YOK" badge when no live news
-    expect(screen.getByText(/VERİ YOK/)).toBeInTheDocument();
+    // Should show "VERİ YOK" badge(s) when no live news (Haber Akışı and
+    // EmergencyPanel both honestly report missing live data).
+    expect(screen.getAllByText(/VERİ YOK/).length).toBeGreaterThan(0);
     // Should show empty state message
     expect(screen.getByText(/Güncel canlı haber akışı bekleniyor/)).toBeInTheDocument();
     // Should NOT show invented reads/shares/trend figures

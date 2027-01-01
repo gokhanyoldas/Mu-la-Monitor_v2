@@ -1,0 +1,65 @@
+name: MUTTAŞ transit timetable & stop sync
+
+on:
+  schedule:
+    # 01:15 UTC = 04:15 Europe/Istanbul, once daily before first departures.
+    - cron: '15 1 * * *'
+  workflow_dispatch:
+    inputs:
+      districts:
+        description: 'Comma-separated district slugs (default: all 13)'
+        required: false
+        type: string
+        default: ''
+      dry_run:
+        description: 'Parse + print diffs only, do not write to Supabase'
+        required: false
+        type: boolean
+        default: false
+
+concurrency:
+  group: muttas-transit-sync
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    name: MUTTAŞ timetable sync
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Validate secrets (required unless dry_run)
+        if: ${{ github.event_name == 'schedule' || github.event.inputs.dry_run != true }}
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+        run: |
+          if [ -z "$SUPABASE_URL" ] || [ -z "$SUPABASE_SERVICE_ROLE_KEY" ]; then
+            echo "::error::Missing SUPABASE_URL or SUPABASE_SERVICE_ROLE_KEY secret. Set them in GitHub Secrets or run with dry_run=true."
+            exit 1
+          fi
+
+      - name: Run MUTTAŞ scraper
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+        run: |
+          ARGS=""
+          if [ -n "${{ github.event.inputs.districts }}" ]; then
+            ARGS="--districts ${{ github.event.inputs.districts }}"
+          fi
+          if [ "${{ github.event.inputs.dry_run }}" = "true" ]; then
+            ARGS="$ARGS --dry-run"
+          fi
+          npx tsx scripts/muttas-transit-scrape.ts $ARGS

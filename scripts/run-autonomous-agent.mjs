@@ -64,6 +64,7 @@ export {
   resolveValidDistrictName,
   sanitizeHttpUrl,
   normalizeTextForMatch,
+  GEMINI_MODEL_FALLBACK_CHAIN,
 } from "./agent-config.mjs";
 
 // ──────────────────────────────────────────────────────────────────────────────
@@ -76,6 +77,7 @@ export {
   callGeminiSearchGrounding,
   buildGroundingPrompt,
   fetchOpenSourceRssFallback,
+  readExtraRssFeeds,
   fetchMuttasTransitOverrides,
   fetchMuskiWaterOutages,
   parseCliArgs,
@@ -110,6 +112,46 @@ export {
 } from "./agent-format.mjs";
 
 // ──────────────────────────────────────────────────────────────────────────────
+// media-digest-engine — 4-bölümlük medya izleme, dedup/kümeleme, renderer'lar
+// ──────────────────────────────────────────────────────────────────────────────
+
+export {
+  buildMediaDigest,
+  buildMediaMonitoringDigest,
+  buildMediaMonitoringTelegramHtml,
+  buildMediaMonitoringEmail,
+  buildMediaMonitoringText,
+  buildMediaDigestEmail,
+  clusterMediaItems,
+  deduplicateMediaItems,
+  normalizeMediaItems,
+  renderMediaDigestText,
+  renderMediaDigestHtml,
+  renderMediaDigestTelegramHtml,
+  renderMediaDigestSectionsHtml,
+  renderMediaDigestSectionsText,
+  MEDIA_SECTIONS,
+  MEDIA_TONES,
+} from "./mediaDigestEngine.mjs";
+
+export {
+  MEDIA_WATCHLIST,
+  MEDIA_CHANNELS,
+  MEDIA_SECTIONS as MEDIA_WATCHLIST_SECTIONS,
+  DISTRICTS,
+  INSTITUTIONS,
+  PUBLIC_PROTOCOL_ROLES,
+  VERIFIED_PROTOCOL_OFFICIALS,
+  HIGH_SIGNAL_TOPICS,
+  classifyMediaItem,
+  extractDistricts,
+  extractInstitutions,
+  extractMagnitudes,
+  isEmergencyText,
+  normalizeMediaText,
+} from "./mediaWatchlist.mjs";
+
+// ──────────────────────────────────────────────────────────────────────────────
 // agent-dispatch — dağıtım (gönderim)
 // ──────────────────────────────────────────────────────────────────────────────
 
@@ -123,6 +165,30 @@ export {
 // ──────────────────────────────────────────────────────────────────────────────
 
 export { runAutonomousAgent } from "./agent-main.mjs";
+
+// ──────────────────────────────────────────────────────────────────────────────
+// entity-graph-engine — Layer 2 Civic Knowledge Graph (protocol watchlist +
+// 2.-hop co-mention discovery, evidence-backed relations, non-fatal sync)
+// ──────────────────────────────────────────────────────────────────────────────
+
+export {
+  hydrateProtocolWatchlist,
+  buildProtocolEntities,
+  deriveInstitutionFromTitle,
+  normalizeWatchlist,
+  extractEntitiesAndRelations,
+  buildCivicEntityGraph,
+  classifyRelation,
+  detectTone,
+  syncCivicEntityGraph,
+  runCivicEntityGraphSync,
+  isGraphNoiseItem,
+  CIVIC_ENTITY_TYPES,
+  CIVIC_RELATION_TYPES,
+  CIVIC_TONES,
+  CIVIC_SOURCE_ORIGINS,
+  CIVIC_STATUSES,
+} from "./entityGraphEngine.mjs";
 
 // ──────────────────────────────────────────────────────────────────────────────
 // Doğrudan CLI olarak çalıştırıldığında başlat (Vitest importlarında çalışmaz)

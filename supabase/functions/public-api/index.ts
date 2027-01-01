@@ -3,6 +3,7 @@
 // Endpoints: GET /public-api?type=weather|earthquakes|air_quality|social_summary
 
 import { getCorsHeaders, handleCorsPreflight } from '../_shared/cors.ts';
+import { logError } from '../_shared/log.ts';
 
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL') ?? '';
 const ANON_KEY     = Deno.env.get('SUPABASE_ANON_KEY') ?? '';
@@ -184,7 +185,7 @@ Deno.serve(async (req: Request) => {
       headers: { ...cors, 'Content-Type': 'application/json', 'Cache-Control': 'public, max-age=60' },
     });
   } catch (error: any) {
-    console.error('public-api error:', error);
+    logError('public-api', error, { phase: 'handler' });
     return new Response(JSON.stringify({ success: false, error: error.message }), {
       status: 500, headers: { ...cors, 'Content-Type': 'application/json' },
     });

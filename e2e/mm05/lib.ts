@@ -7,7 +7,6 @@
  */
 
 export const PUBLIC_TABS = [
-  'Genel Bakış',
   'Ekonomi',
   'Çevre',
   'Turizm',
@@ -24,7 +23,7 @@ export const DISTRICTS: Array<{ slug: string; name: string }> = [
   { slug: 'marmaris', name: 'Marmaris' },
   { slug: 'fethiye', name: 'Fethiye' },
   { slug: 'milas', name: 'Milas' },
-  { slug: 'mentese', name: 'Muğla Merkez' },
+  { slug: 'mentese', name: 'Menteşe' },
   { slug: 'datca', name: 'Datça' },
   { slug: 'koycegiz', name: 'Köyceğiz' },
   { slug: 'ortaca', name: 'Ortaca' },
@@ -36,7 +35,7 @@ export const DISTRICTS: Array<{ slug: string; name: string }> = [
 ];
 
 /** Misafir (guest) görünümünde nav'ta bulunan buton sayısı:
- *  public sekme butonları (PUBLIC_TABS) + İlçeler seçici (1) = 9. */
+ *  7 public sekme butonu (PUBLIC_TABS) + İlçeler seçici (1) = 8. */
 export const EXPECTED_NAV_BUTTON_COUNT = PUBLIC_TABS.length + 1;
 
 /** Supabase alan adlarını test ortamında mocklar (yerel build'te dummy

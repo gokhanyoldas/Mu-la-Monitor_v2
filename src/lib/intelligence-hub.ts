@@ -162,7 +162,7 @@ class IntelligenceHub {
     tourism: 60 * 60 * 1000,
     environment: 20 * 60 * 1000,
     transport: 10 * 60 * 1000,
-    social: 5 * 60 * 1000,
+    social: 15 * 60 * 1000,
     security: 30 * 60 * 1000,
     energy: 15 * 60 * 1000,
     demographics: 24 * 60 * 60 * 1000,

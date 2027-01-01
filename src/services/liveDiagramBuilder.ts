@@ -2,6 +2,12 @@
 // Diyagram sekmesi için yalnızca gerçek Supabase kayıtlarından (`social_posts`,
 // `protocol_members`, `alert_events`) ve merkezi store'dan canlı düğüm, bağlantı
 // ve çapraz doğrulama sonucu üretir. Hiçbir sahte/DEMO veri içermez.
+//
+// Hijyi kurallar:
+// - Tüm kayıtlar `filterVerificationRecords` ile sıkı Muğla alanına göre elenir;
+//   dahili "Spike Scanner" telemetrisi ve ham JSON snapshot'lar görünmez.
+// - Politikacı/protokol ümesine ilişki YALNIZCA metinde ad veya tam unvan
+//   açıkça geçiyorsa kurulur; ilçe etiketi paylaşılması tek başına yeterli değildir.
 
 import { supabase, isSupabaseClientConfigured } from "@/integrations/supabase/client";
 import type {
@@ -10,10 +16,11 @@ import type {
   InvestigationNode,
 } from "@/data/investigationData";
 import type {
-  LiveDiagramEvent,
   MonitorProtocolMemberRecord,
   MonitorSocialItem,
 } from "@/store/useMonitorStore";
+import { filterVerificationRecords } from "@/lib/verificationFilters";
+import { findExplicitPersonOrRoleMatch } from "@/lib/verificationMatching";
 
 export interface LiveAlertRecord {
   id: string;
@@ -25,6 +32,26 @@ export interface LiveAlertRecord {
   created_at: string;
 }
 
+export interface LiveDiagramEvent {
+  id: string;
+  tab:
+    | "ekonomi"
+    | "cevre"
+    | "turizm"
+    | "ulasim"
+    | "sosyal"
+    | "guvenlik"
+    | "enerji"
+    | "protokol"
+    | "ilce";
+  district: string;
+  title: string;
+  summary?: string;
+  sourceName: string;
+  sourceUrl?: string;
+  publishedAt: string;
+}
+
 export interface LiveDiagramDataset {
   nodes: InvestigationNode[];
   links: InvestigationLink[];
@@ -32,11 +59,17 @@ export interface LiveDiagramDataset {
   posts: MonitorSocialItem[];
   alerts: LiveAlertRecord[];
   protocolMembers: MonitorProtocolMemberRecord[];
+  diagramEvents: LiveDiagramEvent[];
+  dropped: {
+    posts: number;
+    alerts: number;
+    protocolMembers: number;
+    diagramEvents: number;
+  };
   fetchedAt: string;
 }
 
-export interface LiveCrossCheckResult {
-  query: string;
+export interface LiveCrossCheckResult {  query: string;
   statusLabel: "DOĞRULANMIŞ KAYIT BULUNDU" | "GÜNDEM TAKİBİNDE" | "KAYIT BULUNAMADI";
   statusTone: "verified" | "monitoring" | "empty";
   matchedDistrict: string;
@@ -165,7 +198,13 @@ export async function fetchLiveDiagramSources(): Promise<{
       updatedAt: typeof r.updated_at === "string" ? r.updated_at : new Date().toISOString(),
     }));
 
-  return { posts, alerts, protocolMembers };
+  // Sakıncaları: doğrudan bu servisi tüketen tüm çağrılar temiz veri alır.
+  const filtered = filterVerificationRecords({ posts, alerts, protocolMembers });
+  return {
+    posts: filtered.posts,
+    alerts: filtered.alerts,
+    protocolMembers: filtered.protocolMembers,
+  };
 }
 
 export function buildLiveDiagramGraph(params: {
@@ -176,10 +215,18 @@ export function buildLiveDiagramGraph(params: {
 }): LiveDiagramDataset {
   const { posts, alerts, protocolMembers, diagramEvents = [] } = params;
 
+  // Tüm görünümler (graf, dosyalar, çapraz kontrol) bu filtreden geçer.
+  const filtered = filterVerificationRecords({ posts, alerts, protocolMembers, diagramEvents });
+  const safePosts = filtered.posts;
+  const safeAlerts = filtered.alerts;
+  const safeProtocolMembers = filtered.protocolMembers;
+  const safeDiagramEvents = filtered.diagramEvents;
+
   const nodes: InvestigationNode[] = [];
   const links: InvestigationLink[] = [];
   const dossiers: InvestigationDossier[] = [];
   const districtNodeIds = new Map<string, string[]>();
+  const protoMetaById = new Map<string, { isim: string; unvan: string }>();
 
   const registerDistrictNode = (district: string, nodeId: string) => {
     const list = districtNodeIds.get(district) ?? [];
@@ -188,7 +235,7 @@ export function buildLiveDiagramGraph(params: {
   };
 
   // 1. Resmi Protokol Aktörleri (üst şerit — y: -185)
-  const topProtocol = protocolMembers.slice(0, 5);
+  const topProtocol = safeProtocolMembers.slice(0, 5);
   topProtocol.forEach((m, idx) => {
     const id = `proto-${m.id || idx}`;
     const district = detectDistrict(`${m.unvan} ${m.district || ""}`, m.district || "Menteşe");
@@ -211,11 +258,12 @@ export function buildLiveDiagramGraph(params: {
       x,
       y: -185,
     });
+    protoMetaById.set(id, { isim: m.isim, unvan: m.unvan });
     registerDistrictNode(district, id);
   });
 
   // 2. Aktif Uyarılar (`alert_events` — orta şerit y: -15)
-  const topAlerts = alerts.slice(0, 5);
+  const topAlerts = safeAlerts.slice(0, 5);
   topAlerts.forEach((al, idx) => {
     const id = `alert-${al.id || idx}`;
     const district = detectDistrict(`${al.title} ${al.body}`);
@@ -244,7 +292,7 @@ export function buildLiveDiagramGraph(params: {
 
   // 3. Canlı Sosyal/Haber Akışı (`social_posts` + `diagramEvents` — alt şerit y: 155)
   const mergedPosts = [
-    ...diagramEvents.slice(0, 3).map((ev) => ({
+    ...safeDiagramEvents.slice(0, 3).map((ev) => ({
       id: `ev-${ev.id}`,
       platform: "yerel_haber",
       content: ev.title,
@@ -254,7 +302,7 @@ export function buildLiveDiagramGraph(params: {
       url: ev.sourceUrl,
       publishedAt: ev.publishedAt,
     })),
-    ...posts.slice(0, 6),
+    ...safePosts.slice(0, 6),
   ].slice(0, 7);
 
   mergedPosts.forEach((p, idx) => {
@@ -285,48 +333,31 @@ export function buildLiveDiagramGraph(params: {
     registerDistrictNode(district, id);
   });
 
-  // 4. Gerçek İlçe & Makam İlişkileri (Bağlantılar)
+  // 4. AÇIK kişi/makam eşleşmeleriyle bağlantı kur.
+  // İlçe etiketi paylaşımı tek başına bağlantı sebebi DEĞİLDİR; yalnızca
+  // metinde kişi adı veya tam unvan geçiyorsa bağlanır.
   const protoNodes = nodes.filter((n) => n.type === "resmi_teyit");
   const alertNodes = nodes.filter((n) => n.type === "belge_kanit");
   const postNodes = nodes.filter((n) => n.type === "yerel_haber" || n.type === "sosyal_medya");
-
-  const defaultGovernorNode =
-    protoNodes.find((n) => normTr(n.source).includes("vali")) ?? protoNodes[0] ?? null;
+  const recordNodes = [...postNodes, ...alertNodes];
 
   let linkSeq = 0;
-  for (const alNode of alertNodes) {
-    const targetProto =
-      protoNodes.find((p) => p.districtName === alNode.districtName) ?? defaultGovernorNode;
-    if (targetProto) {
-      linkSeq++;
+  for (const recordNode of recordNodes) {
+    const recordText = `${recordNode.title} ${recordNode.claimSummary} ${recordNode.source}`;
+    for (const proto of protoNodes) {
+      const meta = protoMetaById.get(proto.id);
+      if (!meta) continue;
+      const matched = findExplicitPersonOrRoleMatch(recordText, meta);
+      if (!matched) continue;
+      linkSeq += 1;
       links.push({
         id: `live-link-${linkSeq}`,
-        source: alNode.id,
-        target: targetProto.id,
+        source: recordNode.id,
+        target: proto.id,
         relation: "teyit_ediyor",
-        label: `${alNode.districtName} Koordinasyon`,
-        confidence: 90,
-        evidenceQuote: `${alNode.title} ↔ ${targetProto.title} (${targetProto.source})`,
-        isContradiction: false,
-      });
-    }
-  }
-
-  for (const postNode of postNodes) {
-    const matchedAlert = alertNodes.find((a) => a.districtName === postNode.districtName);
-    const matchedProto =
-      protoNodes.find((p) => p.districtName === postNode.districtName) ?? defaultGovernorNode;
-    const target = matchedAlert ?? matchedProto;
-    if (target) {
-      linkSeq++;
-      links.push({
-        id: `live-link-${linkSeq}`,
-        source: postNode.id,
-        target: target.id,
-        relation: matchedAlert ? "kaynak_gosteriyor" : "yayiyor",
-        label: `${postNode.districtName} Gündem`,
-        confidence: matchedAlert ? 86 : 78,
-        evidenceQuote: `${postNode.source}: ${postNode.claimSummary.slice(0, 110)}`,
+        label: "Doğrudan kişi/makam eşleşmesi",
+        confidence: 95,
+        evidenceQuote: `${recordNode.source}: "${matched}"`,
         isContradiction: false,
       });
     }
@@ -354,7 +385,7 @@ export function buildLiveDiagramGraph(params: {
       category: `${ids.length} Kayıt`,
       urgency: hasHighUrgency ? "Yüksek" : "Orta",
       summary: `${districtName} ilçesine ait doğrulanmış paylaşım, uyarı ve protokol kayıtları.`,
-      officialVerdict: `${ids.length} canlı kayıt ve ${dLinks.length} doğrulama bağlantısı aktif olarak izleniyor.`,
+      officialVerdict: `${ids.length} canlı kayıt ve ${dLinks.length} açık doğrulama bağlantısı aktif olarak izleniyor.`,
       verdictScore: 88,
       nodeIds: ids,
       linkIds: dLinks,
@@ -366,9 +397,11 @@ export function buildLiveDiagramGraph(params: {
     nodes,
     links,
     dossiers,
-    posts,
-    alerts,
-    protocolMembers,
+    posts: safePosts,
+    alerts: safeAlerts,
+    protocolMembers: safeProtocolMembers,
+    diagramEvents: safeDiagramEvents,
+    dropped: filtered.dropped,
     fetchedAt: new Date().toISOString(),
   };
 }
@@ -383,6 +416,13 @@ export function runLiveCrossCheck(
     .split(/[^a-z0-9]+/)
     .filter((tok) => tok.length >= 3);
 
+  // Girişteki dataset zaten filtrelidir; ancak doğrudan çağrılar için tekrar güvenceye al.
+  const safe = filterVerificationRecords({
+    posts: dataset.posts,
+    alerts: dataset.alerts,
+    protocolMembers: dataset.protocolMembers,
+  });
+
   const scoreText = (haystack: string): number => {
     const h = normTr(haystack);
     let score = 0;
@@ -394,7 +434,7 @@ export function runLiveCrossCheck(
 
   const matchedDistrict = detectDistrict(cleanQuery, "Muğla Geneli");
 
-  const matchedPosts = dataset.posts
+  const matchedPosts = safe.posts
     .map((p) => ({
       item: p,
       score: scoreText(`${p.content} ${p.districtName || ""} ${p.author || ""} ${p.platform}`),
@@ -404,7 +444,7 @@ export function runLiveCrossCheck(
     .slice(0, 5)
     .map((x) => x.item);
 
-  const matchedAlerts = dataset.alerts
+  const matchedAlerts = safe.alerts
     .map((a) => ({
       item: a,
       score: scoreText(`${a.title} ${a.body} ${a.source} ${a.type}`),
@@ -414,22 +454,31 @@ export function runLiveCrossCheck(
     .slice(0, 4)
     .map((x) => x.item);
 
-  const matchedProtocol = dataset.protocolMembers
-    .map((m) => ({
-      item: m,
-      score:
-        scoreText(`${m.isim} ${m.unvan} ${m.district || ""} ${m.kategori}`) +
-        (matchedDistrict !== "Muğla Geneli" &&
-        normTr(`${m.unvan} ${m.district || ""}`).includes(normTr(matchedDistrict))
-          ? 2
-          : 0),
-    }))
-    .filter((x) => x.score > 0)
-    .sort((a, b) => b.score - a.score)
-    .slice(0, 4)
-    .map((x) => x.item);
+  // Resmi makamlar yalnızca sorgu veya eşleşen kayıt metninde AD/TAM unvan
+  // açıkça geçiyorsa gösterilir. İlçe etiketi paylaşımı tek başına yeterli değildir.
+  const matchedProtocolIds = new Set<string>();
+  for (const member of safe.protocolMembers) {
+    if (findExplicitPersonOrRoleMatch(cleanQuery, member)) matchedProtocolIds.add(member.id);
+  }
+  for (const post of matchedPosts) {
+    for (const member of safe.protocolMembers) {
+      if (findExplicitPersonOrRoleMatch(`${post.content} ${post.author ?? ""}`, member)) {
+        matchedProtocolIds.add(member.id);
+      }
+    }
+  }
+  for (const alert of matchedAlerts) {
+    for (const member of safe.protocolMembers) {
+      if (findExplicitPersonOrRoleMatch(`${alert.title} ${alert.body}`, member)) {
+        matchedProtocolIds.add(member.id);
+      }
+    }
+  }
+  const matchedProtocol = safe.protocolMembers
+    .filter((m) => matchedProtocolIds.has(m.id))
+    .slice(0, 4);
 
-  // Eşleşen düğüm ve bağlantıları vurgula
+  // Eşleşen düğüm ve bağlantıları vurgula (ilçe bazlı geniş vurgulama yok).
   const matchedPostIds = new Set(matchedPosts.map((p) => `post-${p.id}`));
   const matchedAlertIds = new Set(matchedAlerts.map((a) => `alert-${a.id}`));
   const matchedProtoIds = new Set(matchedProtocol.map((m) => `proto-${m.id}`));
@@ -439,8 +488,7 @@ export function runLiveCrossCheck(
       (n) =>
         matchedPostIds.has(n.id) ||
         matchedAlertIds.has(n.id) ||
-        matchedProtoIds.has(n.id) ||
-        (matchedDistrict !== "Muğla Geneli" && n.districtName === matchedDistrict)
+        matchedProtoIds.has(n.id)
     )
     .map((n) => n.id);
 
@@ -465,7 +513,7 @@ export function runLiveCrossCheck(
 
   const summary =
     totalHits > 0
-      ? `"${cleanQuery}" sorgusu için canlı akışta ${matchedPosts.length} paylaşım, ${matchedAlerts.length} resmi uyarı ve ${matchedProtocol.length} ilgili makam kaydı eşleştirildi.`
+      ? `"${cleanQuery}" sorgusu için canlı akışta ${matchedPosts.length} paylaşım, ${matchedAlerts.length} resmi uyarı ve ${matchedProtocol.length} açık kişi/makam eşleşmesi bulundu.`
       : `Canlı akışta "${cleanQuery}" ile doğrudan eşleşen yeni bir paylaşım veya uyarı kaydı bulunmadı; mevcut protokol ve saha akışı izlenmeye devam ediyor.`;
 
   return {

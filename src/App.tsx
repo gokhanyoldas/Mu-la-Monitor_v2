@@ -1,6 +1,6 @@
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { TooltipProvider } from "@/components/ui/tooltip";
-import { BrowserRouter, Routes, Route, Navigate } from "react-router-dom";
+import { BrowserRouter, Routes, Route, Navigate, useLocation, useNavigate } from "react-router-dom";
 import { lazy, Suspense } from "react";
 import type { Session } from "@supabase/supabase-js";
 
@@ -26,6 +26,7 @@ import { DataQualityDashboard } from "@/components/DataQualityDashboard";
 import { RealtimeAlertBanner } from "@/components/RealtimeAlertBanner";
 import { AuthProvider, useAuth } from "@/hooks/useAuth";
 import { AuthPage } from "@/components/auth/AuthPage";
+import { ResetPasswordPage } from "@/components/auth/ResetPasswordPage";
 import { I18nProvider } from "@/hooks/useTranslation";
 import { AccessibilityProvider } from "@/contexts/AccessibilityContext";
 import { UnifiedIntelligenceProvider } from "@/contexts/UnifiedIntelligenceContext";
@@ -62,12 +63,15 @@ function ProtectedAdminRoutes() {
 function AppContent() {
   const {
     hasDashboardAccess,
+    isAuthenticated,
     isLoading,
     enterAsGuest,
     applySession,
     showAuthPage,
     closeLogin,
   } = useAuth();
+  const location = useLocation();
+  const navigate = useNavigate();
   useSupabaseRealtimeSync(hasDashboardAccess);
 
   useEffect(() => {
@@ -76,32 +80,74 @@ function AppContent() {
     return () => { intelligenceHub.stop(); };
   }, [hasDashboardAccess]);
 
+  // Güvenlik ağı: oturum varsa giriş ekranı kalıcı olarak açık kalmamalı
+  // (ör. onAuthStateChange'in sonradan oturumu tuttuğu durumlar).
+  useEffect(() => {
+    if (isAuthenticated && showAuthPage) closeLogin();
+  }, [isAuthenticated, showAuthPage, closeLogin]);
+
+  const resolveRedirect = (): string => {
+    // window.location.search üzerinden form gönderimi anında kesin parametreyi oku.
+    const raw = new URLSearchParams(window.location.search).get("redirect");
+    // Yalnızca uygulama içi yolları kabul et (açık redirect enjeksiyonunu engelle).
+    if (!raw || !raw.startsWith("/") || raw.startsWith("//") || raw.includes("\\")) return "/";
+    if (raw === "/auth") return "/";
+    return raw;
+  };
+
+  const [authRedirectTo, setAuthRedirectTo] = useState<string | null>(null);
+
   const handleAuthenticated = (nextSession: Session | null) => {
+    const target = resolveRedirect();
+    setAuthRedirectTo(target);
     applySession(nextSession);
     closeLogin();
+    navigate(target, { replace: true });
   };
+
+  // Oturum /auth'a gelmişse giriş ekranında takılı kalmasın; ama form gönderimiyle
+  // gelen hedef varsa ona gidiyoruz (guard ile yarışmaması için hedefi state'te tutuyoruz).
+  useEffect(() => {
+    if (!isAuthenticated) return;
+    if (location.pathname !== "/auth") {
+      setAuthRedirectTo(null);
+      return;
+    }
+    navigate(authRedirectTo ?? "/", { replace: true });
+  }, [isAuthenticated, location.pathname, authRedirectTo, navigate]);
 
   const handleEnterAsGuest = () => {
     enterAsGuest();
     closeLogin();
+    if (location.pathname === "/auth") navigate("/", { replace: true });
   };
 
   if (isLoading) {
     return <PageLoader />;
   }
 
-  if (showAuthPage) {
-    return (
-      <AuthPage onAuth={handleEnterAsGuest} onAuthenticated={handleAuthenticated} />
-    );
+  // /reset-password, /auth redirect guard'ının önünde tek başına değerlendirilir:
+  // PASSWORD_RECOVERY oturumu bir oturumdur ama kullanıcı uygulama ana ekranına
+  // yönlendirilmemeli; sayfa kendi session kontrolünü yapar.
+  if (location.pathname === "/reset-password") {
+    return <ResetPasswordPage />;
   }
 
-  if (!hasDashboardAccess) {
+  const showAuth = showAuthPage || !hasDashboardAccess || location.pathname === "/auth";
+
+  if (showAuth) {
+    // Oturumlu kullanıcı /auth'a doğrudan gelenysa giriş ekranında takılı kalmasın.
+    if (isAuthenticated && location.pathname === "/auth") {
+      return <Navigate to={authRedirectTo ?? "/"} replace />;
+    }
+    if (isAuthenticated && showAuthPage) {
+      return <Navigate to={authRedirectTo ?? "/"} replace />;
+    }
     return <AuthPage onAuth={handleEnterAsGuest} onAuthenticated={handleAuthenticated} />;
   }
 
   return (
-    <BrowserRouter basename={import.meta.env.BASE_URL}>
+    <>
       <NewsletterActionBanner />
       <Suspense fallback={<PageLoader />}>
         <Routes>
@@ -116,22 +162,24 @@ function AppContent() {
       <RealtimeAlertBanner />
       <DataQualityDashboard />
       <LivingLexiconDrawer />
-    </BrowserRouter>
+    </>
   );
 }
 
 const App = () => (
-  <TooltipProvider>
-    <AccessibilityProvider>
-      <I18nProvider>
-        <UnifiedIntelligenceProvider>
-          <AuthProvider>
-            <AppContent />
-          </AuthProvider>
-        </UnifiedIntelligenceProvider>
-      </I18nProvider>
-    </AccessibilityProvider>
-  </TooltipProvider>
+  <BrowserRouter basename={import.meta.env.BASE_URL}>
+    <TooltipProvider>
+      <AccessibilityProvider>
+        <I18nProvider>
+          <UnifiedIntelligenceProvider>
+            <AuthProvider>
+              <AppContent />
+            </AuthProvider>
+          </UnifiedIntelligenceProvider>
+        </I18nProvider>
+      </AccessibilityProvider>
+    </TooltipProvider>
+  </BrowserRouter>
 );
 
 export default App;

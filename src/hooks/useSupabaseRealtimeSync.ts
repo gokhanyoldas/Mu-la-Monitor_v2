@@ -194,9 +194,14 @@ export function useSupabaseRealtimeSync(enabled = true) {
           }
         }
       } else {
+        // row.data'ın yanına canlı kayıt bilgisi (fetched_at) ekle;
+        // aksi halde Realtime güncellemesi payload'tan fetched_at'i
+        // kaybedip "CANLI" (bayrak yok) gibi yanıltıcı gösterirdi.
+        const mergedRow = { ...(row.data as object) } as Record<string, unknown>;
+        if (row.fetched_at) mergedRow.fetched_at = row.fetched_at;
         queryClientRef.current.setQueriesData(
           { queryKey: ["live-data", row.data_type] },
-          row.data
+          mergedRow
         );
         if (row.data_type === "earthquakes") {
           const sec = mergeSecurityIntelligence({ earthquakeCache: row.data });
@@ -347,7 +352,12 @@ export function useSupabaseRealtimeSync(enabled = true) {
           platform: String(r.platform ?? "news"),
           content: String(r.content),
           sentiment: String(r.sentiment ?? "neutral"),
-          districtName: typeof r.region === "string" ? r.region : undefined,
+          districtName:
+            typeof r.district === "string" && r.district.trim()
+              ? r.district
+              : typeof r.region === "string"
+                ? r.region
+                : undefined,
           author: typeof r.author === "string" ? r.author : undefined,
           url: typeof r.url === "string" ? r.url : undefined,
           publishedAt:

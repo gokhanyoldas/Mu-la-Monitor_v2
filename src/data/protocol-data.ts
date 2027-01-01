@@ -310,14 +310,6 @@ export const PROTOCOL_DATA: ProtocolMember[] = [
   },
   {
     "sira": "5",
-    "unvan": "Menteşe Kaymakamı",
-    "isim": "Ali Edip BUDAN",
-    "telefon": "214 1282",
-    "faks": "212 1019",
-    "kategori": "VALİ YARDIMCILARI, KAYMAKAMLAR, İL GENEL KOLLUĞUN EN ÜST AMİRLERİ İLE İLÇE BELEDİYE BAŞKANLARI"
-  },
-  {
-    "sira": "5",
     "unvan": "Milas Kaymakamı",
     "isim": "Dr. Vural KARAGÜL",
     "telefon": "512 1001 - 1578",
@@ -426,7 +418,7 @@ export const PROTOCOL_DATA: ProtocolMember[] = [
     "isim": "Ali ERDOĞAN",
     "telefon": "262 4005 - 4764",
     "faks": "262 4844",
-    "kategori": "VALİ YARDIMCILARI, KAYMAKAMLAR, İL GENEL KOLLUĞUN EN ÜST AMİRLERİ İLE İLÇE BELEDİYE BAŞKANLARI"
+    "kategori": "İLÇE BELEDİYE BAŞKANLARI"
   },
   {
     "sira": "5",

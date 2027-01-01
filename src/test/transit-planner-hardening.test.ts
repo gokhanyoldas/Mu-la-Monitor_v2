@@ -31,7 +31,7 @@ describe("Transit planner — guessed MUTTAŞ line codes removed", () => {
 
   it("shows the no-verified-line notice with the ulasim link in Public Transit mode", () => {
     const src = read("src/components/dashboard/sections/MultimodalRoutePlanner.tsx");
-    expect(src).toContain("Bu güzergâh için doğrulanmış anlık hat kodu bulunamadı");
+    expect(src).toContain("doğrulanmış MUTTAŞ hat kodu bulunamadı");
     expect(src).toContain("https://ulasim.muttas.com.tr");
   });
 });

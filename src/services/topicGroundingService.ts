@@ -8,6 +8,7 @@ import { supabase, isSupabaseClientConfigured } from "@/integrations/supabase/cl
 import { useLiveData } from "@/hooks/useLiveData";
 import { isValidVerificationUrl } from "@/services/fieldArbitrationEngine";
 import { useMonitorStore } from "@/store/useMonitorStore";
+import { stripRepeatedTitleHalf, inMuglaBBox } from "@/lib/muglaRelevance";
 
 export type SectorTopicKey =
   | "environment_dams"
@@ -287,6 +288,33 @@ function isTrustedPressOrOfficial(sourceName?: string, sourceUrl?: string): bool
   return TRUSTED_PRESS_HINTS.some((hint) => low.includes(normTr(hint)));
 }
 
+const decodeHtmlEntities = (input: string): string =>
+  String(input ?? "")
+    .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, "$1")
+    .replace(/&amp;/gi, "&")
+    .replace(/&lt;/gi, "<")
+    .replace(/&gt;/gi, ">")
+    .replace(/&quot;/gi, "\"")
+    .replace(/&apos;/gi, "'")
+    .replace(/&#0*39;/g, "'")
+    .replace(/&deg;/gi, "°")
+    .replace(/&nbsp;/gi, " ")
+    .replace(/&#(\d+);/g, (_match, code: string) => {
+      const codePoint = Number(code);
+      return Number.isFinite(codePoint) ? String.fromCodePoint(codePoint) : "";
+    });
+
+const dedupeHeadlines = (headlines: TourismTopicHeadline[]): TourismTopicHeadline[] => {
+  const seen = new Set<string>();
+  return headlines.filter((h) => {
+    const cleanedTitle = stripRepeatedTitleHalf(h.title);
+    const key = `${normTr(cleanedTitle)}|${normTr(h.district)}`;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+};
+
 /**
  * Yerel basın veya kurum duyurusu metninden baraj doluluk yüzdesini deterministik olarak ayıklar.
  * Ör: "Mumcular Barajı doluluk %80'i aştı", "Geyik Barajı yüzde 64,5 doluluk oranına ulaştı"
@@ -301,7 +329,7 @@ export function extractDamUpdatesFromNewsText(params: {
   if (!text || text.trim().length < 8) return [];
   if (!isTrustedPressOrOfficial(sourceName, sourceUrl)) return [];
 
-  const cleanText = text.replace(/\s+/g, " ").trim();
+  const cleanText = decodeHtmlEntities(text).replace(/\s+/g, " ").trim();
   const lower = normTr(cleanText);
   if (
     !lower.includes("baraj") &&
@@ -1065,13 +1093,20 @@ export function mergeSecurityIntelligence(params: {
   const { earthquakeCache, groundedEvents = [] } = params;
 
   const quakes: MergedQuakeRecord[] = [];
-  const rawCacheList = Array.isArray(earthquakeCache)
+  const rawList = Array.isArray(earthquakeCache)
     ? earthquakeCache
     : Array.isArray(earthquakeCache?.earthquakes)
     ? earthquakeCache.earthquakes
     : Array.isArray(earthquakeCache?.events)
     ? earthquakeCache.events
     : [];
+  // Muğla bounding-box dışındaki (Kalkan vb.) küresel kayıtlar KPI/Güvenlik/
+  // Bildirim Merkezi akışına sızıp gelmez; tüm kaynaklar tek coğrafi filtreyle uyumlu.
+  // Koordinatsız kayıtlar (metinle Muğla olarak nitelendirilebilenler) dışarı atılmaz,
+  // yalnızca koordinatı bildiğimiz ve Muğla dışında olanlar düşürülür.
+  const rawCacheList = rawList.filter(
+    (q: any) => q?.lat == null || q?.lng == null || inMuglaBBox(q.lat, q.lng)
+  );
 
   for (let i = 0; i < rawCacheList.length; i++) {
     const q = rawCacheList[i];
@@ -1228,8 +1263,14 @@ export function mergeTourismIntelligence(params: {
       r.occupancyPct <= 100
   );
 
-  const verifiedHeadlines = (groundedTourism?.headlines ?? []).filter(
-    (h) => Boolean(h?.title && isValidVerificationUrl(h?.sourceUrl))
+  const verifiedHeadlines = dedupeHeadlines(
+    (groundedTourism?.headlines ?? [])
+      .filter((h) => Boolean(h?.title && isValidVerificationUrl(h?.sourceUrl)))
+      .map((h) => ({
+        ...h,
+        title: stripRepeatedTitleHalf(decodeHtmlEntities(h.title)),
+        sourceName: decodeHtmlEntities(h.sourceName),
+      }))
   );
 
   const groundedHasUrl = isValidVerificationUrl(groundedTourism?.sourceUrl);

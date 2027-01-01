@@ -2,7 +2,10 @@
 // Semi-static reference data: TÜİK, MEB, Sağlık Bakanlığı, Belediye
 import { getCorsHeaders, handleCorsPreflight } from '../_shared/cors.ts';
 import { authorizeRequest, buildRateLimitResponse, checkRateLimit } from '../_shared/auth.ts';
-import { readLiveCache, writeLiveCache } from '../_shared/cache.ts';
+import { readLiveCache, writeLiveCache, writeCacheError, getServiceClient } from '../_shared/cache.ts';
+import { recordSourceHealth } from '../_shared/source-health.ts';
+import { logCron, logWarn, logError } from '../_shared/log.ts';
+import { fetchTomTomSegment } from '../_shared/tomtom.ts';
 import { mergeTrafficHotspots, type TrafficHotspot } from '../_shared/traffic.ts';
 import { mapWithConcurrency } from '../_shared/fetch.ts';
 
@@ -33,23 +36,6 @@ const TRAFFIC_POINTS: { name: string; lat: number; lon: number }[] = [
   { name: 'Kavaklıdere',  lat: 37.4800, lon: 28.3400 },
 ];
 
-// TomTom Traffic Flow "Segment Data": tek noktaya en yakın yol parçasının gerçek
-// anlık hızını döndürür. Tıkanıklık yüzdesi = 1 - current/freeflow.
-async function fetchTomTomSegment(apiKey: string, lat: number, lon: number): Promise<{ speed: number; freeFlow: number; density: number; frc?: string; confidence?: number }> {
-  const url = `https://api.tomtom.com/traffic/services/4/flowSegmentData/absolute/18/json?point=${lat},${lon}&unit=kmph&key=${apiKey}`;
-  const res = await fetch(url, { signal: AbortSignal.timeout(8000) });
-  if (!res.ok) throw new Error(`TomTom ${res.status}`);
-  const body = await res.json();
-  const seg = body?.flowSegmentData;
-  if (!seg) throw new Error('TomTom bos yanit');
-  const speed = Number(seg.currentSpeed ?? 0);
-  const freeFlow = Number(seg.freeFlowSpeed) || speed || 1;
-  // yol kapali ise anlik hiz 0 olur → tam tikali kabul et
-  let density = seg.roadClosure ? 100 : Math.round((1 - speed / freeFlow) * 100);
-  density = Math.min(100, Math.max(0, density));
-  return { speed: Math.round(speed), freeFlow: Math.round(freeFlow), density, frc: seg.frc, confidence: seg.confidence };
-}
-
 async function fetchTrafficDensity() {
   const apiKey = Deno.env.get('TOMTOM_API_KEY') ?? '';
   const previousCache = await readLiveCache<Record<string, unknown>>('traffic_density', 0).catch(() => null);
@@ -61,7 +47,9 @@ async function fetchTrafficDensity() {
     ?? (typeof previousData?.fetched_at === 'string' ? previousData.fetched_at : null);
 
   if (!apiKey) {
-    console.error('[traffic] TOMTOM_API_KEY secret tanimli degil');
+    logError("reference-data", new Error("TOMTOM_API_KEY secret tanimli degil"), { phase: "traffic" });
+    // Heartbeat: TomTom anahtarı eksik → iştirim başarısız.
+    await recordSourceHealth(getServiceClient(), { name: "traffic_density", ok: false, error: "TOMTOM_API_KEY secret eksik" });
     const merged = mergeTrafficHotspots(TRAFFIC_POINTS, [], previousHotspots, previousFetchedAt ?? '');
     return {
       ...merged,
@@ -77,12 +65,13 @@ async function fetchTrafficDensity() {
     };
   }
 
-  // Cache-first short-circuit: districts already present in the cached
-  // hotspots must not consume more TomTom quota.
-  const cachedNames = new Set(previousHotspots.map((h) => h.name));
-  const todo = TRAFFIC_POINTS.filter((p) => !cachedNames.has(p.name));
+  // Not: cache-first short-circuit (todo filtresi) kaldırıldı — cache dolmuş
+  // bile her çağrıda tüm ilçeler yeniden taranır (cron 5 dk). Aksi halde
+  // trafik verisi ilk yazımdan sonra asla tazelenemiyordu.
+  const todo = TRAFFIC_POINTS;
 
   // Bounded concurrency (max 3) instead of an unbounded 13-request burst.
+  const trafficErrors: { name: string; message: string }[] = [];
   const results = await mapWithConcurrency(
     todo,
     3,
@@ -97,11 +86,18 @@ async function fetchTrafficDensity() {
           anomaly: r.density >= 50,
         };
       } catch (e) {
-        console.error(`[traffic] TomTom hata ${p.name}:`, e);
+        trafficErrors.push({ name: p.name, message: e instanceof Error ? e.message : String(e) });
         return null;
       }
     },
   );
+  if (trafficErrors.length > 0) {
+    // Tek satırlık özet: 13 ilçe için ayrı ayrı satır yerine tek hata özeti.
+    logWarn("reference-data", "tomtom_district_errors", {
+      count: trafficErrors.length,
+      districts: trafficErrors.slice(0, 5).map((e) => e.name).join(","),
+    });
+  }
 
   const fetchedAt = new Date().toISOString();
   const freshHotspots = results
@@ -111,6 +107,8 @@ async function fetchTrafficDensity() {
   const freshCount = merged.coverage.fresh;
 
   if (freshCount === 0) {
+    // Heartbeat: TomTom hiçbir ilçe için güncel örnek döndürmedi → iştirim başarısız.
+    await recordSourceHealth(getServiceClient(), { name: "traffic_density", ok: false, error: 'TomTom bu yenilemede hiçbir ilçe için güncel örnek döndürmedi' });
     return {
       ...merged,
       source: 'TomTom Traffic Flow — son başarılı önbellek',
@@ -393,7 +391,9 @@ async function fetchCulture() {
       }
     }
   } catch (err) {
-    console.error('Error fetching live culture events:', err);
+    logWarn("reference-data", "culture_events_rss", {
+      message: err instanceof Error ? err.message : String(err),
+    });
   }
 
   // 2025 güncel etkinlik takvimi (Kültür ve Turizm Bakanlığı + belediye duyuruları)
@@ -445,7 +445,8 @@ async function fetchLifeQuality() {
   };
 }
 
-Deno.serve(async (req: Request) => {
+if (typeof Deno !== "undefined") {
+  Deno.serve(async (req: Request) => {
   const preflight = handleCorsPreflight(req, true);
   if (preflight) return preflight;
 
@@ -487,6 +488,9 @@ Deno.serve(async (req: Request) => {
     const ttl = TYPE_TTL[type] ?? DEFAULT_TTL;
     const cached = await readLiveCache<Record<string, unknown>>(type, ttl).catch(() => null);
     if (cached?.fresh) {
+      // Heartbeat: tetikleme başarılı (taze önbellek servis ediliyor).
+      await recordSourceHealth(getServiceClient(), { name: type, ok: true });
+      logCron("reference-data", "ok", { type, cache_hit: true, written: 0, skipped: 1 });
       return new Response(
         JSON.stringify({ data: { ...cached.data, cache_hit: true, fetched_at: cached.fetched_at } }),
         { headers: { ...cors, 'Content-Type': 'application/json' } },
@@ -496,16 +500,45 @@ Deno.serve(async (req: Request) => {
     try {
       const data = await handler();
       const preserveCache = Boolean((data as { preserve_cache?: boolean })?.preserve_cache);
-      if (!preserveCache) {
-        writeLiveCache(type, data, ttl, (data as { source?: string })?.source)
-          .catch((e) => console.error('[reference-data] cache write:', e));
+      if (preserveCache) {
+        const errorMessage =
+          typeof (data as { error?: unknown })?.error === 'string'
+            ? (data as { error: string }).error
+            : 'upstream returned stale/partial payload';
+        // Persist the failure on the cache row so the dashboard can distinguish
+        // "upstream down, old data" from a successful refresh. Data itself is kept.
+        await writeCacheError(type, errorMessage);
+        // Heartbeat hala error olmalı.
+        await recordSourceHealth(getServiceClient(), {
+          name: type,
+          ok: false,
+          error: errorMessage,
+        });
+      } else {
+        // Heartbeat (collector): handler başarıyla tamamlandı.
+        await recordSourceHealth(getServiceClient(), { name: type, ok: true });
       }
+      const cacheWrite = preserveCache
+        ? { written: false, skipped: true, hash: "", reason: "unchanged" as const }
+        : await writeLiveCache(type, data, ttl, (data as { source?: string })?.source, type === 'traffic_density');
+      logCron("reference-data", cacheWrite.reason === "error" || preserveCache ? "partial" : "ok", {
+        type,
+        written: cacheWrite.written ? 1 : 0,
+        skipped: cacheWrite.skipped ? 1 : 0,
+        stale: preserveCache,
+      });
       const { preserve_cache: _preserveCache, ...responseData } = data as Record<string, unknown>;
       return new Response(JSON.stringify({ data: responseData }), {
         headers: { ...cors, 'Content-Type': 'application/json' },
       });
     } catch (fetchErr) {
+      const errMsg = fetchErr instanceof Error ? fetchErr.message : String(fetchErr);
+      // Heartbeat: handler hatası kaydedildi.
+      await recordSourceHealth(getServiceClient(), { name: type, ok: false, error: errMsg });
       if (cached) {
+        // Keep the last-known payload, but record the failure and mark the row
+        // stale in the response so the UI never presents it as live.
+        await writeCacheError(type, errMsg);
         return new Response(
           JSON.stringify({ data: { ...cached.data, stale: true, fetched_at: cached.fetched_at } }),
           { headers: { ...cors, 'Content-Type': 'application/json' } },
@@ -514,10 +547,11 @@ Deno.serve(async (req: Request) => {
       throw fetchErr;
     }
   } catch (err) {
-    console.error('[reference-data] error:', err);
+    logError("reference-data", err, { phase: "handler" });
     return new Response(
       JSON.stringify({ error: err instanceof Error ? err.message : String(err) }),
       { status: 500, headers: { ...cors, 'Content-Type': 'application/json' } }
     );
   }
 });
+}
