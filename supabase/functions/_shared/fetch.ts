@@ -35,6 +35,58 @@ export interface FetchOutcome {
   attempts: number;
   latencyMs: number;
   error?: string;
+  /** Hata sınıfı: tls | timeout | http | network */
+  kind?: "tls" | "timeout" | "http" | "network";
+  /** TLS sertifika zinciri eksik/geçersiz (UnknownIssuer vb.) — doğrulama ASLA kapatılmaz. */
+  certChainIssue?: boolean;
+}
+
+export type FetchErrorKind = "tls" | "timeout" | "http" | "network";
+
+/**
+ * Hata mesajını sınıflandırır. TLS/sertifika hatalarını (özellikle
+ * "invalid peer certificate: UnknownIssuer" = eksik ara sertifika) ayrı
+ * işaretler; çağıran taraf bu durumu açıkça loglayabilsin. Bu fonksiyon
+ * asla doğrulamayı devre dışı bırakmaz — yalnızca raporlama eder.
+ */
+export function classifyFetchError(error: string): {
+  kind: FetchErrorKind;
+  certChainIssue: boolean;
+} {
+  const m = error.toLowerCase();
+  if (
+    m.includes("unknownissuer") ||
+    m.includes("certificate") ||
+    m.includes("cert") ||
+    m.includes("tls") ||
+    m.includes("ssl")
+  ) {
+    return { kind: "tls", certChainIssue: true };
+  }
+  if (m.includes("timed out") || m.includes("timeout") || m.includes("signal timed out")) {
+    return { kind: "timeout", certChainIssue: false };
+  }
+  if (/^http \d{3}/.test(m)) return { kind: "http", certChainIssue: false };
+  return { kind: "network", certChainIssue: false };
+}
+
+function failureResult(opts: {
+  status: number;
+  attempts: number;
+  latencyMs: number;
+  error: string;
+}): FetchOutcome {
+  const { kind, certChainIssue } = classifyFetchError(opts.error);
+  return {
+    ok: false,
+    status: opts.status,
+    body: "",
+    attempts: opts.attempts,
+    latencyMs: opts.latencyMs,
+    error: opts.error,
+    kind,
+    certChainIssue,
+  };
 }
 
 export function sleep(ms: number): Promise<void> {
@@ -102,14 +154,12 @@ export async function fetchWithRetry(
         } catch {
           // gövde okunamadı; durum kodu yeterli
         }
-        return {
-          ok: false,
+        return failureResult({
           status: resp.status,
-          body: "",
           attempts: attempt,
           latencyMs: Date.now() - started,
           error: `HTTP ${resp.status}${snippet ? `: ${snippet}` : ""}`,
-        };
+        });
       }
       lastError = `HTTP ${resp.status}`;
     } catch (err) {
@@ -122,14 +172,12 @@ export async function fetchWithRetry(
     }
   }
 
-  return {
-    ok: false,
+  return failureResult({
     status: lastStatus,
-    body: "",
     attempts: totalAttempts,
     latencyMs: Date.now() - started,
     error: lastError || "fetch failed",
-  };
+  });
 }
 
 /**
