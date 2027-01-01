@@ -65,6 +65,7 @@ export interface TrafficDensitySnapshot {
 const REFERENCE_TYPES = new Set<DataType>([
   "demographics", "education", "health", "agriculture",
   "traffic_density", "gastronomy", "budget", "culture", "life_quality",
+  "air_quality",
 ]);
 
 async function fetchWithTimeout(
@@ -474,7 +475,11 @@ export function liveDataQueryOptions<T = any>(
       (type === "traffic_density"
         ? 10 * 60 * 1000
         : REFERENCE_TYPES.has(type)
-          ? 60 * 60 * 1000
+          // air_quality TTL'i (30 dk) ile cron yenileme aralığı (refresh-live-fast, 10 dk)
+          // uyumlu: refetch, veri TTL'den dolayı expire olmadan önce çalışmalıdır.
+          // Eski değer 60 dk idi → 30–60 dk arası veri expire olur ama refetch olmaz,
+          // böylece taze AQI "REFERANS" gibi görünürdü.
+          ? 30 * 60 * 1000
           : 10 * 60 * 1000),
     refetchIntervalInBackground: false,
     enabled: options?.enabled ?? true,
