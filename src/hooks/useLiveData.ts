@@ -79,9 +79,49 @@ const REFERENCE_TYPES = new Set<DataType>([
 ]);
 
 const openMeteoCooldownByHost = new Map<string, number>();
+const OPEN_METEO_CD_PREFIX = "mugla_openmeteo_cd:";
+
+function readHostCooldown(host: string): number {
+  const mem = openMeteoCooldownByHost.get(host) ?? 0;
+  try {
+    if (typeof sessionStorage !== "undefined") {
+      const raw = Number(sessionStorage.getItem(`${OPEN_METEO_CD_PREFIX}${host}`) || 0);
+      if (Number.isFinite(raw) && raw > mem) {
+        openMeteoCooldownByHost.set(host, raw);
+        return raw;
+      }
+    }
+  } catch {
+    // sessionStorage unavailable
+  }
+  return mem;
+}
+
+function writeHostCooldown(host: string, untilMs: number): void {
+  openMeteoCooldownByHost.set(host, untilMs);
+  try {
+    if (typeof sessionStorage !== "undefined") {
+      sessionStorage.setItem(`${OPEN_METEO_CD_PREFIX}${host}`, String(untilMs));
+    }
+  } catch {
+    // sessionStorage unavailable
+  }
+}
 
 export function resetOpenMeteoCooldownForTest(): void {
   openMeteoCooldownByHost.clear();
+  try {
+    if (typeof sessionStorage !== "undefined") {
+      for (let i = sessionStorage.length - 1; i >= 0; i -= 1) {
+        const key = sessionStorage.key(i);
+        if (key?.startsWith(OPEN_METEO_CD_PREFIX)) {
+          sessionStorage.removeItem(key);
+        }
+      }
+    }
+  } catch {
+    // ignore
+  }
 }
 
 function getOpenMeteoHost(url: string): string | null {
@@ -100,7 +140,7 @@ async function fetchWithTimeout(
 ): Promise<Response | null> {
   if (typeof fetch !== "function") return null;
   const openMeteoHost = getOpenMeteoHost(url);
-  if (openMeteoHost && Date.now() < (openMeteoCooldownByHost.get(openMeteoHost) ?? 0)) {
+  if (openMeteoHost && Date.now() < readHostCooldown(openMeteoHost)) {
     return null;
   }
 
@@ -118,7 +158,7 @@ async function fetchWithTimeout(
     const resp = await fetch(url, controller ? { signal: controller.signal } : undefined);
     if (openMeteoHost && resp?.status === 429) {
       // 429 Too Many Requests durumunda ilgili host için 60 sn geri çekil.
-      openMeteoCooldownByHost.set(openMeteoHost, Date.now() + 60_000);
+      writeHostCooldown(openMeteoHost, Date.now() + 60_000);
       return null;
     }
     if (!resp || !resp.ok) return null;
