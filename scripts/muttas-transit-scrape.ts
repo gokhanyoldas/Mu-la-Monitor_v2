@@ -184,7 +184,12 @@ async function main() {
   }
   if (dryRun) console.log("[dry-run] Veritabanına yazım yapılmadı.");
 
-  if (summary.failures.length === summary.linesFetched && summary.linesFetched > 0) {
+  if (districts.length > 0 && summary.linesDiscovered === 0) {
+    console.error(
+      "muttas-transit-scrape: Hiçbir ilçeden hat keşfedilemedi (IP engeli, kaynak değişikliği veya boş yanıt)."
+    );
+    process.exitCode = 1;
+  } else if (summary.failures.length === summary.linesFetched && summary.linesFetched > 0) {
     process.exitCode = 1;
   }
 }
