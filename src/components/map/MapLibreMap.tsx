@@ -343,7 +343,7 @@ export const MapLibreMap = forwardRef<MapLibreMapRef, MapLibreMapProps>(
             minZoom: minZoom ?? 5,
             maxZoom: maxZoom ?? 18,
             style: DARK_STYLE_URL,
-            attributionControl: showAttribution ? ({} as any) : false,
+            attributionControl: showAttribution ? ({ compact: true } as any) : false,
             touchZoomRotate: true,
             scrollZoom: true,
           });
@@ -352,6 +352,7 @@ export const MapLibreMap = forwardRef<MapLibreMapRef, MapLibreMapProps>(
             if (showAttribution) {
               const att = map.getContainer().querySelector(".maplibregl-ctrl-attrib") as HTMLElement | null;
               if (att) {
+                att.classList.remove("maplibregl-compact-show");
                 // Reposition default attribution to bottom-left so it does not
                 // peek behind the custom bottom-right zoom/refresh buttons.
                 const container = att.parentElement;
