@@ -18,7 +18,12 @@ import {
 import { extractLexiconMatches } from "@/services/livingLexiconService";
 import { formatRelativeTime } from "@/lib/time-utils";
 import { formatNumber } from "@/lib/format";
-import { decodeHtmlEntities, stripRepeatedTitleHalf, wholeWordMatch } from "@/lib/muglaRelevance";
+import { decodeHtmlEntities, stripRepeatedTitleHalf } from "@/lib/muglaRelevance";
+import {
+  cleanFeedText,
+  headlineKey,
+  isHashtagSpam,
+} from "@/components/dashboard/sections/SocialPostFeed";
 import {
   useMonitorStore,
   selectProtocolOverride,
@@ -108,8 +113,10 @@ function wholeWordMatch(text: string, word: string): boolean {
   return regex.test(lower);
 }
 
-  const dbPosts = useMemo<PostItem[]>(() => {
-    if (!district || !Array.isArray(rawSocialPosts) || rawSocialPosts.length === 0) return [];
+  // Menteşe için il geneli "muğla"/"mugla"/"merkez" terimleri diğer ilçelerin haberlerini
+  // taşırdığı için yalnızca Menteşe'ye özgü terimler kullanılır.
+  const effectiveSearchTerms = useMemo<string[]>(() => {
+    if (!district) return [];
     const districtLexiconTerms = lexicon
       .filter(
         (l) =>
@@ -117,13 +124,33 @@ function wholeWordMatch(text: string, word: string): boolean {
           l.district.toLocaleLowerCase("tr-TR") === district.name.toLocaleLowerCase("tr-TR")
       )
       .map((l) => l.term.toLocaleLowerCase("tr-TR"));
-    const aliases = Array.from(
-      new Set([
-        ...district.aliases.map((a) => a.toLocaleLowerCase("tr-TR")),
-        district.name.toLocaleLowerCase("tr-TR"),
-        ...districtLexiconTerms,
-      ])
-    );
+
+    const rawAliases =
+      district.slug === "merkez"
+        ? [
+            "menteşe",
+            "mentese",
+            "kötekli",
+            "yeniköy",
+            "bayır",
+            "yayla",
+            "akçaova",
+            "düğerek",
+            "karabağlar",
+            "yeşilyurt",
+            "mskü",
+          ]
+        : [
+            ...district.aliases.map((a) => a.toLocaleLowerCase("tr-TR")),
+            district.name.toLocaleLowerCase("tr-TR"),
+          ];
+
+    return Array.from(new Set([...rawAliases, ...districtLexiconTerms]));
+  }, [district, lexicon]);
+
+  const dbPosts = useMemo<PostItem[]>(() => {
+    if (!district || !Array.isArray(rawSocialPosts) || rawSocialPosts.length === 0) return [];
+    const aliases = effectiveSearchTerms;
 
     // "bodrum katı" ('Analogue bir bodrum katında doğdu') gibi ortak-isim
     // kullanımları, Bodrum ilçesi akışında false positive üretmemesi için
@@ -135,6 +162,7 @@ function wholeWordMatch(text: string, word: string): boolean {
         (p) =>
           typeof p.content === "string" &&
           p.content.length > 0 &&
+          !isHashtagSpam(p.content) &&
           aliases.some((a) => wholeWordMatch(p.content!, a)) &&
           !(district.slug === "bodrum" && bodrumCommonNoun.test(p.content!.toLocaleLowerCase("tr-TR")))
       )
@@ -149,7 +177,7 @@ function wholeWordMatch(text: string, word: string): boolean {
         author: m.author || undefined,
         sourceKind: "db" as const,
       }));
-  }, [district, lexicon, rawSocialPosts]);
+  }, [district, effectiveSearchTerms, rawSocialPosts]);
 
   const handleRunSearchGrounding = async () => {
     if (!district || isGrounding) return;
@@ -163,7 +191,7 @@ function wholeWordMatch(text: string, word: string): boolean {
       const res = await fetchDistrictSearchGroundedFeed({
         districtSlug: district.slug,
         districtName: district.name,
-        aliases: district.aliases,
+        aliases: effectiveSearchTerms,
         lexiconTerms: districtLexicon,
       });
 
@@ -212,16 +240,20 @@ function wholeWordMatch(text: string, word: string): boolean {
         ...p,
         sourceKind: "field-ingested" as const,
       }));
-    const baseline = getDistrictBaselineFeed(district.slug);
-    const combined = [
+    const liveCombined = [
       ...storeDistrictSignals,
       ...matchingIngested,
       ...groundedPosts,
       ...dbPosts,
-      ...baseline,
-    ];
+    ].filter((item) => !isHashtagSpam(item.content));
+
+    // Canlı gönderi varsa sentetik "ÖRNEK" kayıtlar akışa karıştırılmaz;
+    // yalnızca canlı veri hiç yoksa örnek içerik yedeği gösterilir.
+    const combined =
+      liveCombined.length > 0 ? liveCombined : getDistrictBaselineFeed(district.slug);
 
     const seen = new Set<string>();
+    const seenHeadlines = new Set<string>();
     const deduped: PostItem[] = [];
     for (const item of combined) {
       // Tekrar eden başlıklar (first line) deduplike edilir.
@@ -230,8 +262,10 @@ function wholeWordMatch(text: string, word: string): boolean {
       const rawTitle = (item.content.split("\n")[0] ?? "").trim();
       const title = stripRepeatedTitleHalf(rawTitle);
       const key = title.length > 0 ? title.toLocaleLowerCase("tr-TR") : item.content.slice(0, 80).toLocaleLowerCase("tr-TR");
-      if (seen.has(key)) continue;
+      const normHeadline = headlineKey(cleanFeedText(title));
+      if (seen.has(key) || (normHeadline.length >= 16 && seenHeadlines.has(normHeadline))) continue;
       seen.add(key);
+      if (normHeadline.length >= 16) seenHeadlines.add(normHeadline);
       const lexMatches =
         item.matchedTerms && item.matchedTerms.length > 0
           ? item.matchedTerms
@@ -468,7 +502,7 @@ function wholeWordMatch(text: string, word: string): boolean {
             <div className="flex flex-wrap items-center justify-between gap-2 mb-2.5 pb-2 border-b border-border/40">
               <div className="text-[10px] font-mono text-muted-foreground flex items-center gap-1.5">
                 <Radio size={11} className="text-emerald-400" />
-                <span>Aranan terimler: {district.aliases.slice(0, 5).join(", ")}</span>
+                <span>Aranan terimler: {effectiveSearchTerms.slice(0, 5).join(", ")}</span>
               </div>
               <button
                 type="button"

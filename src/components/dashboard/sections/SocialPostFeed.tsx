@@ -72,6 +72,17 @@ function isReadable(item: MonitorSocialItem): boolean {
   return cleanFeedText(item.content).replace(/[^\p{L}]/gu, "").length >= 12;
 }
 
+/** 5+ etiket yığılmış veya kelimelerinin büyük kısmı hashtag olan spam paylaşımları eler. */
+export function isHashtagSpam(value: string): boolean {
+  const tags = value.match(/#[\p{L}\p{N}_]+/gu) ?? [];
+  if (tags.length >= 5) return true;
+  if (tags.length >= 3) {
+    const words = value.trim().split(/\s+/).filter(Boolean);
+    if (words.length > 0 && tags.length / words.length >= 0.4) return true;
+  }
+  return false;
+}
+
 /** Muğla'yı hiç anmayıp başka bir ili konu alan haberler akışa alınmaz. */
 export function isOtherCityStory(text: string): boolean {
   return hasNonMuğlaCity(text) && !isMuğlaRelevant(text);
@@ -103,7 +114,13 @@ export function SocialPostFeed() {
     );
     return recentFirst
       .filter((item) => !activeDistrict || resolveSocialPostDistrict(item)?.slug === activeDistrict)
-      .filter((item) => !isForeignEmergency(item) && isReadable(item) && !isOtherCityStory(cleanFeedText(item.content)))
+      .filter(
+        (item) =>
+          !isForeignEmergency(item) &&
+          !isHashtagSpam(item.content) &&
+          isReadable(item) &&
+          !isOtherCityStory(cleanFeedText(item.content))
+      )
       .filter((item, i, all) => {
         const key = headlineKey(cleanFeedText(item.content));
         return all.findIndex((other) => headlineKey(cleanFeedText(other.content)) === key) === i;
