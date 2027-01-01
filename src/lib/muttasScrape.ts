@@ -222,7 +222,7 @@ export function parseLinePage(html: string, sourceUrl: string): ParsedLine {
   const brandContext = trimT(brandContextEl?.textContent ?? "");
 
   const dayEls = Array.from(doc.querySelectorAll('section.schedule-day[id^="day-"]'));
-  const directions: ParsedDirection[] = [];
+  const directionsByKey = new Map<string, ParsedDirection>();
   const stopsByDirection: Record<Direction, ParsedStop[]> = { 0: [], 1: [] };
 
   let ottCount = 0;
@@ -233,7 +233,6 @@ export function parseLinePage(html: string, sourceUrl: string): ParsedLine {
     const dayNumber = Number(dayId.replace(/^day-/, ""));
     if (!Number.isFinite(dayNumber)) continue;
     const dayType: DayType = dayNumber === 0 ? "weekday" : "weekend";
-    const dayLabel = elText(dayEl.querySelector("h3"));
 
     const panels = Array.from(dayEl.querySelectorAll('section.direction-panel[data-departure-direction]'));
     for (const panel of panels) {
@@ -250,7 +249,6 @@ export function parseLinePage(html: string, sourceUrl: string): ParsedLine {
         const time = trimT(timeAttr ?? timeEl?.textContent ?? "");
         if (!/^\d{2}:\d{2}$/.test(time)) continue;
 
-        const badgeEl = depEl.querySelector(".otta-badge, .time-prefix");
         let badge: "ÖTT" | "MUTTAŞ" | null = null;
         const badgeHtml = depEl.innerHTML;
         if (/symbol-operator-otta|otta-badge/i.test(badgeHtml)) {
@@ -263,19 +261,26 @@ export function parseLinePage(html: string, sourceUrl: string): ParsedLine {
         departures.push({ time, operatorBadge: badge });
       }
 
-      // Deduplicate + sort times, preserve first-observed badge per time.
+      // Deduplicate + sort times and merge multiple weekend blocks (Cumartesi/Pazar)
+      // into a single (dayType, direction) entry so Postgres ON CONFLICT batches never collide.
+      const key = `${dayType}:${direction}`;
+      const existing = directionsByKey.get(key);
       const byTime = new Map<string, ParsedDeparture>();
+      for (const d of existing?.departures ?? []) {
+        if (!byTime.has(d.time)) byTime.set(d.time, d);
+      }
       for (const d of departures) {
         if (!byTime.has(d.time)) byTime.set(d.time, d);
       }
-      directions.push({
+      directionsByKey.set(key, {
         direction,
-        label,
+        label: existing?.label || label,
         dayType,
         departures: [...byTime.values()].sort((a, b) => (a.time < b.time ? -1 : a.time > b.time ? 1 : 0)),
       });
     }
   }
+  const directions: ParsedDirection[] = [...directionsByKey.values()];
 
   // Ordered stops per direction (section-stops).
   const stopsSection = doc.querySelector('section#section-stops, section[aria-labelledby*="tab-stops"]');
@@ -466,7 +471,11 @@ async function fetchWithRetry(
       let res: Response;
       try {
         res = await fetchFn(url, {
-          headers: { "User-Agent": "Mozilla/5.0 (compatible; MuglaMonitor/1.0; +muttas-scraper)" },
+          headers: {
+            "User-Agent": "Mozilla/5.0 (compatible; MuglaMonitor/2.0; +https://muglamonitor.vercel.app)",
+            Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+            "Accept-Language": "tr-TR,tr;q=0.9,en-US;q=0.8,en;q=0.7",
+          },
           signal: controller.signal,
         });
       } finally {
@@ -549,7 +558,15 @@ export async function runMuttasScrape(options: ScrapeOptions): Promise<ScrapeSum
             lineUrls.set(card.sourceUrl, { slug, card });
           }
         }
-        logLine(`İlçe ${slug}: ${cards.length} hat bulundu`);
+        if (cards.length === 0) {
+          const titleMatch = /<title[^>]*>([^<]{1,120})<\/title>/i.exec(result.html);
+          const title = titleMatch ? trimT(titleMatch[1]) : "(başlık yok)";
+          logLine(
+            `İlçe ${slug}: 0 hat bulundu (HTTP ${result.status ?? "?"}, ${result.html.length} bayt, başlık="${title}")`
+          );
+        } else {
+          logLine(`İlçe ${slug}: ${cards.length} hat bulundu`);
+        }
       })
     )
   );

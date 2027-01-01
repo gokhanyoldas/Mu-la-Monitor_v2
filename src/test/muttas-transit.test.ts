@@ -333,4 +333,30 @@ describe("runMuttasScrape — orchestration (mocked fetch, zero network)", () =>
     expect(writes).toHaveLength(0);
     expect(fetchFn).toHaveBeenCalled();
   });
+
+  it("merges Saturday/Sunday weekend blocks into unique (direction, day_type) DB rows", async () => {
+    const parsed = parseLinePage(LINE_48_2, "https://ulasim.muttas.com.tr/hat/48-2-fethiye-mentese-362");
+    const keys = parsed.directions.map((d) => `${d.dayType}:${d.direction}`);
+    expect(new Set(keys).size).toBe(keys.length);
+  });
+
+  it("logs HTTP status, byte length and page title when a district page yields 0 cards", async () => {
+    const fetchFn = vi.fn().mockResolvedValue(
+      new Response("<html><head><title>Erişim Engellendi</title></head><body>blocked</body></html>", {
+        status: 200,
+      })
+    ) as unknown as typeof fetch;
+
+    const summary = await runMuttasScrape({
+      baseUrl: "https://ulasim.muttas.com.tr",
+      districts: ["mentese"],
+      fetchFn,
+      log: (m) => logCalls.push(m),
+    });
+
+    expect(summary.linesDiscovered).toBe(0);
+    expect(logCalls.some((l) => l.includes('başlık="Erişim Engellendi"') && l.includes("HTTP 200"))).toBe(
+      true
+    );
+  });
 });
