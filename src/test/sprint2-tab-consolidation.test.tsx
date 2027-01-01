@@ -229,14 +229,14 @@ describe("Sprint 2 — Birleşik Sosyal ana sayfa ve sekme mimarisi", () => {
     fireEvent.click(screen.getByTestId("district-filter-bodrum"));
     await waitFor(() => {
       expect(screen.getAllByTestId("social-post-card")).toHaveLength(4);
-      expect(within(agenda).getByText("Canlı Sinyal: 4 gönderi")).toBeTruthy();
+      expect(within(agenda).getByText("Taranan: 4 gönderi")).toBeTruthy();
       expect(agenda.getAttribute("data-topic-count")).toBe("3");
     });
 
     fireEvent.click(screen.getByTestId("district-filter-marmaris"));
     await waitFor(() => {
       expect(screen.getAllByTestId("social-post-card")).toHaveLength(1);
-      expect(within(agenda).getByText("Canlı Sinyal: 1 gönderi")).toBeTruthy();
+      expect(within(agenda).getByText("Taranan: 1 gönderi")).toBeTruthy();
       expect(within(agenda).getAllByTestId("social-agenda-topic-row")).toHaveLength(2);
       expect(within(agenda).getByText("#MarmarisSahil")).toBeTruthy();
       expect(within(agenda).queryByText("#BodrumYolu")).toBeNull();

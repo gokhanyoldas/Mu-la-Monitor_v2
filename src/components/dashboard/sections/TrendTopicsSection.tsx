@@ -1,7 +1,7 @@
 import { useState, useEffect, useMemo } from "react";
 import { DashboardPanel } from "../DashboardPanel";
 import { MiniChart } from "../MiniChart";
-import { TrendingUp, Flame, Loader2, AlertTriangle, RefreshCw } from "lucide-react";
+import { TrendingUp, Flame, Loader2, AlertTriangle } from "lucide-react";
 import { useLiveData } from "@/hooks/useLiveData";
 import { useTranslation } from "@/hooks/useTranslation";
 import { formatNumber } from "@/lib/format";
@@ -10,12 +10,11 @@ import {
 } from "@/services/social-intel-service";
 import { useMonitorStore, selectActiveDistrict, selectSocialFeed } from "@/store/useMonitorStore";
 import { resolveSocialPostDistrict } from "./SocialPostFeed";
-import { toIstanbul } from "@/lib/istanbulTime";
+import { latestPostLabel } from "@/lib/latestPostLabel";
 
 type TrendItem = {
   keyword: string;
   mentions: number;
-  change: number | null;
   sentiment: "positive" | "negative" | "neutral";
 };
 
@@ -28,7 +27,7 @@ export const TrendTopicsSection = ({ maxTopics, title = "Trend Konular" }: { max
   const { lang, t } = useTranslation();
   const isEn = lang === "en";
   const dateLocale = isEn ? "en-US" : lang === "de" ? "de-DE" : "tr-TR";
-  const { data: liveTrends, isLoading, isError, dataUpdatedAt } = useLiveData<any>("trends", {
+  const { data: liveTrends, isLoading, isError } = useLiveData<any>("trends", {
     refetchInterval: 15 * 60 * 1000,
   });
   const socialFeed = useMonitorStore(selectSocialFeed);
@@ -80,14 +79,12 @@ export const TrendTopicsSection = ({ maxTopics, title = "Trend Konular" }: { max
     const keyword = typeof item?.keyword === "string" ? item.keyword.trim() : "";
     const mentions = Number(item?.mentions ?? item?.count);
     if (!keyword || !Number.isFinite(mentions) || mentions <= 0) return [];
-    const change = item?.change == null ? Number.NaN : Number(item.change);
     const sentiment = ["positive", "negative", "neutral"].includes(item?.sentiment)
       ? item.sentiment as TrendItem["sentiment"]
       : "neutral";
     return [{
       keyword: keyword.startsWith("#") ? keyword : `#${keyword}`,
       mentions,
-      change: Number.isFinite(change) ? change : null,
       sentiment,
     }];
   });
@@ -106,18 +103,14 @@ export const TrendTopicsSection = ({ maxTopics, title = "Trend Konular" }: { max
   const isLive = hasLive || effectiveDb.isLiveDb;
 
   const chartData = maxTopics !== undefined
-    ? visibleTrends.map((item) => ({ name: item.keyword.replace("#", "").slice(0, 6), value: item.mentions }))
+    ? visibleTrends.map((item) => ({ name: item.keyword.replace("#", ""), value: item.mentions }))
     : Array.isArray(effectiveDb.chartData) &&
       effectiveDb.chartData.length > 0 &&
       effectiveDb.chartData.some((d) => d.value > 0)
         ? effectiveDb.chartData
         : trends
             .slice(0, 7)
-            .map((item) => ({ name: item.keyword.replace("#", "").slice(0, 6), value: item.mentions }));
-
-  const lastUpdate = dataUpdatedAt
-    ? toIstanbul(dataUpdatedAt).toLocaleTimeString(dateLocale, { hour: "2-digit", minute: "2-digit" })
-    : null;
+            .map((item) => ({ name: item.keyword.replace("#", ""), value: item.mentions }));
 
   return (
     <div
@@ -128,8 +121,8 @@ export const TrendTopicsSection = ({ maxTopics, title = "Trend Konular" }: { max
       <DashboardPanel
         title={title}
         icon={<TrendingUp size={14} />}
-        badge={hasLive ? "CANLI / RSS" : effectiveDb.isLiveDb ? "CANLI / DB" : "VERİ YOK"}
-        badgeVariant={isLive ? "live" : "info"}
+        badge={isLive ? latestPostLabel(districtPosts, lang) : "VERİ YOK"}
+        badgeVariant="info"
         count={visibleTrends.length}
         className={maxTopics === undefined ? "" : "social-agenda"}
       >
@@ -141,25 +134,16 @@ export const TrendTopicsSection = ({ maxTopics, title = "Trend Konular" }: { max
                 : "Kaynak: Google News & Basın Taraması"
               : isEn
               ? "Source: Local Press & Social Stream"
-              : "Kaynak: Canlı Yerel Basın & Sosyal Akış"}
+              : "Kaynak: Yerel Basın & Sosyal Akış"}
           </span>
           <span className="w-1 h-1 rounded-full bg-muted-foreground" />
           <span>
             {isEn
-              ? `Live Signal: ${effectiveDb.totalMentions} posts`
-              : `Canlı Sinyal: ${effectiveDb.totalMentions} gönderi`}
+              ? `Scanned: ${effectiveDb.totalMentions} posts`
+              : `Taranan: ${effectiveDb.totalMentions} gönderi`}
           </span>
-          {lastUpdate && (
-            <>
-              <span className="w-1 h-1 rounded-full bg-muted-foreground" />
-              <span>
-                {isEn ? "Last" : "Son"}: {lastUpdate}
-              </span>
-            </>
-          )}
           {isLoading && <Loader2 size={10} className="animate-spin" />}
           {isError && <AlertTriangle size={10} className="text-destructive" />}
-          {isLive && <RefreshCw size={9} className="text-success" />}
         </div>
 
         {/* Trend list */}
@@ -189,17 +173,8 @@ export const TrendTopicsSection = ({ maxTopics, title = "Trend Konular" }: { max
                 </div>
                 <div className="flex items-center gap-3 shrink-0">
                   <span className="text-[10px] font-mono text-muted-foreground tabular-nums-stat">
-                    {formatCount(item.mentions, isEn ? "en" : "tr")}
+                    {formatCount(item.mentions, isEn ? "en" : "tr")} {isEn ? "posts" : "gönderi"}
                   </span>
-                  {item.change !== null && (
-                    <span
-                      className={`text-[10px] font-mono font-bold min-w-[40px] text-right tabular-nums-stat ${
-                        item.change > 0 ? "text-success" : item.change < 0 ? "text-destructive" : "text-muted-foreground"
-                      }`}
-                    >
-                      {item.change > 0 ? "▲" : item.change < 0 ? "▼" : "—"} {Math.abs(item.change)}%
-                    </span>
-                  )}
                 </div>
               </div>
             ))}
@@ -221,10 +196,6 @@ export const TrendTopicsSection = ({ maxTopics, title = "Trend Konular" }: { max
           <MiniChart data={chartData} color="hsl(160, 60%, 45%)" height={50} showAxis />
         </div>
 
-        <div className="tech-meta-only text-[8px] font-mono text-muted-foreground mt-2 text-right">
-          {visibleTrends.length} {isEn ? "trends" : "trend"} •{" "}
-          {isLive ? (isEn ? "Live stream" : "Canlı akış") : isEn ? "Syncing" : "Senkronize ediliyor"}
-        </div>
       </DashboardPanel>
     </div>
   );

@@ -32,10 +32,14 @@ export const WeeklyComparison = ({ data }: WeeklyComparisonProps) => {
 
   return (
     <div className="space-y-3">
-      <ResponsiveContainer width="100%" height={150}>
-        <BarChart data={chartData} margin={{ top: 5, right: 5, left: -20, bottom: 5 }}>
+      <ResponsiveContainer width="100%" height={180}>
+        <BarChart data={chartData} margin={{ top: 5, right: 5, left: -20, bottom: 0 }}>
           <XAxis
             dataKey="name"
+            interval={0}
+            angle={-45}
+            textAnchor="end"
+            height={55}
             tick={{ fontSize: 8, fontFamily: "monospace", fill: "#64748b" }}
             axisLine={false}
             tickLine={false}
@@ -79,14 +83,14 @@ export const WeeklyComparison = ({ data }: WeeklyComparisonProps) => {
                 <span className={`text-[10px] font-mono font-bold ${
                   mentionChange > 0 ? "text-green-500" : mentionChange < 0 ? "text-red-500" : "text-muted-foreground"
                 }`}>
-                  {mentionChange > 0 ? "+" : ""}{mentionChange} mention
+                  {mentionChange > 0 ? "+" : ""}{mentionChange} içerik
                 </span>
               </div>
               <div className="flex items-center gap-1">
                 <span className={`text-[8px] font-mono ${
-                  sentChange > 0 ? "text-green-400" : sentChange < 0 ? "text-red-400" : "text-muted-foreground/50"
+                  sentChange > 0.05 ? "text-green-400" : sentChange < -0.05 ? "text-red-400" : "text-muted-foreground/50"
                 }`}>
-                  Duygu: {sentChange > 0 ? "↑ İyileşme" : sentChange < 0 ? "↓ Kötüleşme" : "— Sabit"}
+                  Duygu: {sentChange > 0.05 ? "↑ İyileşme" : sentChange < -0.05 ? "↓ Kötüleşme" : "— Sabit"}
                 </span>
               </div>
             </div>
