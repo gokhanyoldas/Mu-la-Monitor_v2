@@ -1,16 +1,28 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
-import {
-  DEFAULT_GEMINI_MODEL,
-  classifyGeminiModelError,
-  isRecognizedGeminiModel,
-  resolveGeminiModel,
-} from "./intel/_guard.ts";
 
 type VercelRequest = IncomingMessage & { method?: string };
 type VercelResponse = ServerResponse & {
   status?: (code: number) => VercelResponse;
   json?: (body: unknown) => void;
 };
+
+/** Depodaki tek geçerli Gemini model adı (AGENTS.md / _guard ile hizalı). */
+const DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite";
+
+// Bilinen uydurma/kırık model adları — asla varsayılan olarak kullanılmamalı.
+const KNOWN_BOGUS_GEMINI_MODELS = new Set(["gemini-4-hydrogen", "gemini-4", "gemini-3.0-ultra"]);
+const GEMINI_MODEL_PATTERN = /^gemini-[0-9][a-z0-9.-]*$/i;
+
+function resolveGeminiModel(env: NodeJS.ProcessEnv = process.env): string {
+  const raw = typeof env?.GEMINI_MODEL === "string" ? env.GEMINI_MODEL.trim() : "";
+  return raw || DEFAULT_GEMINI_MODEL;
+}
+
+function isRecognizedGeminiModel(model: string): boolean {
+  if (!model) return false;
+  if (KNOWN_BOGUS_GEMINI_MODELS.has(model.trim().toLowerCase())) return false;
+  return GEMINI_MODEL_PATTERN.test(model.trim());
+}
 
 export interface HealthPayload {
   ok: boolean;
@@ -25,10 +37,13 @@ export interface HealthPayload {
 
 /**
  * Sağlık yanıtını üretir. Yapılandırılan `GEMINI_MODEL` tanınmıyorsa (ör. eski
- * uydurma `gemini-4-hydrogen`) artık sessizce `ok: true` dönmek yerine açıkça
- * uyarır ve `ok: false` + `error` alanıyla raporlar.
+ * uydurma `gemini-4-hydrogen`) açıkça uyarır ve `ok: false` + `error` alanıyla raporlar.
  *
  * Bu fonksiyon asla throw etmemelidir; hata durumunda degrade payload döner.
+ *
+ * Not: Bu dosya bilerek `api/intel/_guard.ts` import etmez. Vercel serverless
+ * cold-start / module-load sırasında _guard (crypto vb.) yüzünden
+ * FUNCTION_INVOCATION_FAILED oluşmasını engellemek için health yolu izole tutulur.
  */
 export function buildHealthPayload(env: NodeJS.ProcessEnv = process.env): HealthPayload {
   const checkedAt = new Date().toISOString();
@@ -82,7 +97,6 @@ function sendJson(res: VercelResponse, statusCode: number, body: unknown): void 
     res.setHeader("Cache-Control", "no-store");
     res.end(JSON.stringify(body));
   } catch (sendErr) {
-    // Son çare: ham yazma da başarısız olursa sessizce bırak (Vercel zaten 500 loglar).
     console.error("[/api/health] response write failed", sendErr);
   }
 }
@@ -110,7 +124,3 @@ export default function handler(_req: VercelRequest, res: VercelResponse) {
     } satisfies HealthPayload);
   }
 }
-
-// `classifyGeminiModelError` diğer sunucu uçlarıyla paylaşılan ortak sınıflandırıcıdır;
-// sağlık ucu için de tek kaynak olarak dışa aktarılır.
-export { classifyGeminiModelError };
