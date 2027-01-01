@@ -136,9 +136,9 @@ export const DashboardHeader = ({
 
   return (
     <header className="border-b border-border bg-secondary/20 backdrop-blur-sm sticky top-0 z-50">
-      <div className="flex items-center justify-between gap-2 px-3 sm:px-4 py-2">
-        <div className="flex items-center gap-2 sm:gap-3 min-w-0">
-          <div className="flex items-center gap-2 min-w-0">
+      <div className="flex items-center justify-between gap-1.5 sm:gap-2 px-2.5 sm:px-4 py-2">
+        <div className="flex items-center gap-1.5 sm:gap-3 min-w-0">
+          <div className="flex items-center gap-1.5 sm:gap-2 min-w-0">
             <div className="w-7 h-7 sm:w-8 sm:h-8 rounded-md bg-primary/20 border border-primary/30 flex items-center justify-center shrink-0">
               <span className="text-primary font-mono font-bold text-xs sm:text-sm">M</span>
             </div>
@@ -166,7 +166,7 @@ export const DashboardHeader = ({
           </div>
         </div>
 
-        <div className="flex flex-wrap min-w-0 max-w-full items-center justify-end gap-1.5 sm:gap-2">
+        <div className="flex flex-nowrap shrink-0 items-center justify-end gap-1 sm:gap-2">
           {/* Görünüm menüsü (Sade/Uzman, A-/A+, Yüksek Kontrast) */}
           <AccessibilityToolbar />
 
@@ -226,97 +226,104 @@ export const DashboardHeader = ({
         </div>
       </div>
 
-      {/* Category tabs — mobile scrollable */}
-      <nav
-        aria-label={lang === "en" ? "Dashboard sections" : "Panel sekmeleri"}
-        className="flex items-center gap-1 px-2 sm:px-4 py-1.5 overflow-x-auto scrollbar-hide border-t border-border/50"
-      >
-        {tabs.map((tab) => (
-          <button
-            key={tab.value}
-            type="button"
-            onClick={() => onTabChange?.(tab.value)}
-            aria-current={activeTab === tab.value ? "page" : undefined}
-            className={`text-[10px] font-mono px-2.5 sm:px-3 py-1 rounded whitespace-nowrap transition-colors flex-shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary ${
-              activeTab === tab.value
-                ? "bg-primary/20 text-primary border border-primary/30"
-                : "text-muted-foreground hover:text-foreground hover:bg-muted/40"
-            }`}
-          >
-            {t(tab.label)}
-          </button>
-        ))}
-
-        {/* İlçeler dropdown — fixed konum: tab barı overflow kırpmasını aşar */}
-        <div className="ml-1 flex-shrink-0" ref={dropdownRef}>
-          <button
-            ref={districtBtnRef}
-            type="button"
-            data-testid="district-selector-trigger"
-            onClick={toggleDistrictMenu}
-            aria-expanded={districtOpen}
-            aria-haspopup="menu"
-            aria-label={lang === "en" ? "Select district" : "İlçe seç"}
-            className={`flex items-center gap-1 px-2.5 py-1 rounded text-[10px] font-mono whitespace-nowrap transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary ${
-              districtOpen || activeDistrictObj
-                ? "text-primary bg-primary/15 border border-primary/30"
-                : "text-muted-foreground hover:text-foreground hover:bg-muted/40"
-            }`}
-          >
-            <MapPin size={10} aria-hidden="true" />
-            {activeDistrictObj ? activeDistrictObj.name : t("İlçeler")}
-            <ChevronDown size={9} aria-hidden="true" className={`transition-transform ${districtOpen ? "rotate-180" : ""}`} />
-          </button>
-          {districtOpen && menuPos && (
-            <div
-              role="menu"
-              aria-label={lang === "en" ? "Muğla districts" : "Muğla ilçeleri"}
-              className="fixed w-48 bg-background border border-border rounded-md shadow-xl z-[999] overflow-hidden"
-              style={{ top: menuPos.top, left: menuPos.left }}
+      {/* Category tabs — mobile scrollable with right-edge scroll cue */}
+      <div className="relative border-t border-border/50">
+        <nav
+          aria-label={lang === "en" ? "Dashboard sections" : "Panel sekmeleri"}
+          className="flex items-center gap-1 px-2 pr-8 sm:px-4 py-1.5 overflow-x-auto scrollbar-hide"
+        >
+          {tabs.map((tab) => (
+            <button
+              key={tab.value}
+              type="button"
+              onClick={() => onTabChange?.(tab.value)}
+              aria-current={activeTab === tab.value ? "page" : undefined}
+              className={`text-[10px] font-mono px-2.5 sm:px-3 py-1 rounded whitespace-nowrap transition-colors flex-shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary ${
+                activeTab === tab.value
+                  ? "bg-primary/20 text-primary border border-primary/30"
+                  : "text-muted-foreground hover:text-foreground hover:bg-muted/40"
+              }`}
             >
-              <div className="py-0.5 max-h-64 overflow-y-auto scrollbar-thin">
-                {onDistrictChange && activeDistrictObj && (
-                  <button
-                    type="button"
-                    role="menuitem"
-                    data-testid="district-option-all"
-                    onClick={() => {
-                      onDistrictChange(null);
-                      setDistrictOpen(false);
-                    }}
-                    className="w-full flex items-center gap-1.5 px-3 py-1.5 text-[10px] font-mono text-primary hover:bg-muted/40 border-b border-border/40 transition-colors text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary"
-                  >
-                    {lang === "en" ? "All Muğla (13 Districts)" : "Tüm Muğla (13 İlçe)"}
-                  </button>
-                )}
-                {DISTRICTS.map((d) => {
-                  const isSelected = activeDistrictObj?.slug === d.slug;
-                  return (
+              {t(tab.label)}
+            </button>
+          ))}
+
+          {/* İlçeler dropdown — fixed konum: tab barı overflow kırpmasını aşar */}
+          <div className="ml-1 flex-shrink-0" ref={dropdownRef}>
+            <button
+              ref={districtBtnRef}
+              type="button"
+              data-testid="district-selector-trigger"
+              onClick={toggleDistrictMenu}
+              aria-expanded={districtOpen}
+              aria-haspopup="menu"
+              aria-label={lang === "en" ? "Select district" : "İlçe seç"}
+              className={`flex items-center gap-1 px-2.5 py-1 rounded text-[10px] font-mono whitespace-nowrap transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary ${
+                districtOpen || activeDistrictObj
+                  ? "text-primary bg-primary/15 border border-primary/30"
+                  : "text-muted-foreground hover:text-foreground hover:bg-muted/40"
+              }`}
+            >
+              <MapPin size={10} aria-hidden="true" />
+              {activeDistrictObj ? activeDistrictObj.name : t("İlçeler")}
+              <ChevronDown size={9} aria-hidden="true" className={`transition-transform ${districtOpen ? "rotate-180" : ""}`} />
+            </button>
+            {districtOpen && menuPos && (
+              <div
+                role="menu"
+                aria-label={lang === "en" ? "Muğla districts" : "Muğla ilçeleri"}
+                className="fixed w-48 bg-background border border-border rounded-md shadow-xl z-[999] overflow-hidden"
+                style={{ top: menuPos.top, left: menuPos.left }}
+              >
+                <div className="py-0.5 max-h-64 overflow-y-auto scrollbar-thin">
+                  {onDistrictChange && activeDistrictObj && (
                     <button
-                      key={d.slug}
                       type="button"
                       role="menuitem"
-                      data-testid={`district-option-${d.slug}`}
+                      data-testid="district-option-all"
                       onClick={() => {
-                        navigate(`/ilce/${d.slug}`);
+                        onDistrictChange(null);
                         setDistrictOpen(false);
                       }}
-                      className={`w-full flex items-center justify-between gap-2 px-3 py-1.5 text-[10px] font-mono text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary ${
-                        isSelected ? "bg-primary/15 text-primary" : "hover:bg-muted/40"
-                      }`}
+                      className="w-full flex items-center gap-1.5 px-3 py-1.5 text-[10px] font-mono text-primary hover:bg-muted/40 border-b border-border/40 transition-colors text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary"
                     >
-                      <span className="flex items-center gap-1.5">
-                        <span aria-hidden="true">{d.emoji}</span>
-                        <span className={isSelected ? "font-bold text-primary" : ""}>{d.name}</span>
-                      </span>
+                      {lang === "en" ? "All Muğla (13 Districts)" : "Tüm Muğla (13 İlçe)"}
                     </button>
-                  );
-                })}
+                  )}
+                  {DISTRICTS.map((d) => {
+                    const isSelected = activeDistrictObj?.slug === d.slug;
+                    return (
+                      <button
+                        key={d.slug}
+                        type="button"
+                        role="menuitem"
+                        data-testid={`district-option-${d.slug}`}
+                        onClick={() => {
+                          navigate(`/ilce/${d.slug}`);
+                          setDistrictOpen(false);
+                        }}
+                        className={`w-full flex items-center justify-between gap-2 px-3 py-1.5 text-[10px] font-mono text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary ${
+                          isSelected ? "bg-primary/15 text-primary" : "hover:bg-muted/40"
+                        }`}
+                      >
+                        <span className="flex items-center gap-1.5">
+                          <span aria-hidden="true">{d.emoji}</span>
+                          <span className={isSelected ? "font-bold text-primary" : ""}>{d.name}</span>
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
-            </div>
-          )}
-        </div>
-      </nav>
+            )}
+          </div>
+        </nav>
+        <div
+          aria-hidden="true"
+          data-testid="tab-bar-scroll-cue"
+          className="pointer-events-none absolute inset-y-0 right-0 w-8 bg-gradient-to-l from-background/95 to-transparent sm:hidden"
+        />
+      </div>
     </header>
   );
 };
