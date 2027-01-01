@@ -461,24 +461,31 @@ class SocialIntelService {
       const sevenDaysAgo = new Date(now - 7 * 24 * 60 * 60 * 1000).toISOString();
       const fourteenDaysAgo = new Date(now - 14 * 24 * 60 * 60 * 1000).toISOString();
 
-      // Current week: last 7 days
-      const { data: currentPosts } = await supabase
-        .from("social_posts")
-        .select("region, sentiment")
-        .gte("published_at", sevenDaysAgo);
-
-      // Previous week: 7 to 14 days ago
-      const { data: prevPosts } = await supabase
-        .from("social_posts")
-        .select("region, sentiment")
-        .gte("published_at", fourteenDaysAgo)
-        .lt("published_at", sevenDaysAgo);
+      // İki hafta da aynı sorguyla, sayfa sayfa tam okunur (tek sorgu 1000 satırda kesilir).
+      const fetchWindow = async (from: string, to: string) => {
+        const rows: Array<{ region: string | null; sentiment: string | null }> = [];
+        for (let page = 0; page < 20; page++) {
+          const { data, error } = await supabase
+            .from("social_posts")
+            .select("region, sentiment")
+            .gte("published_at", from)
+            .lt("published_at", to)
+            .order("published_at", { ascending: true })
+            .range(page * 1000, page * 1000 + 999);
+          if (error) throw error;
+          rows.push(...(data ?? []));
+          if (!data || data.length < 1000) break;
+        }
+        return rows;
+      };
+      const currentPosts = await fetchWindow(sevenDaysAgo, new Date(now).toISOString());
+      const prevPosts = await fetchWindow(fourteenDaysAgo, sevenDaysAgo);
 
       const currentByRegion: Record<string, { count: number; sentimentAvg: number }> = {};
       const prevByRegion: Record<string, { count: number; sentimentAvg: number }> = {};
 
       for (const p of (currentPosts || [])) {
-        const reg = p.region || "Menteşe";
+        const reg = p.region || "Diğer";
         if (!currentByRegion[reg]) currentByRegion[reg] = { count: 0, sentimentAvg: 0 };
         currentByRegion[reg].count++;
         currentByRegion[reg].sentimentAvg += p.sentiment === "positive" ? 1 : p.sentiment === "negative" ? -1 : 0;
@@ -492,7 +499,7 @@ class SocialIntelService {
 
       if (hasHistoricalData && prevPosts) {
         for (const p of prevPosts) {
-          const reg = p.region || "Menteşe";
+          const reg = p.region || "Diğer";
           if (!prevByRegion[reg]) prevByRegion[reg] = { count: 0, sentimentAvg: 0 };
           prevByRegion[reg].count++;
           prevByRegion[reg].sentimentAvg += p.sentiment === "positive" ? 1 : p.sentiment === "negative" ? -1 : 0;

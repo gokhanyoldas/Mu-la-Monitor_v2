@@ -5,7 +5,7 @@ import { DISTRICTS } from "@/data/districts";
 import { useMonitorStore, selectActiveDistrict, selectSocialFeed } from "@/store/useMonitorStore";
 import type { MonitorSocialItem } from "@/store/useMonitorStore";
 import { DashboardPanel } from "../DashboardPanel";
-import { decodeHtmlEntities } from "@/lib/muglaRelevance";
+import { decodeHtmlEntities, hasNonMuğlaCity, isMuğlaRelevant } from "@/lib/muglaRelevance";
 
 const normalizeDistrict = (value: string) =>
   value
@@ -72,6 +72,11 @@ function isReadable(item: MonitorSocialItem): boolean {
   return cleanFeedText(item.content).replace(/[^\p{L}]/gu, "").length >= 12;
 }
 
+/** Muğla'yı hiç anmayıp başka bir ili konu alan haberler akışa alınmaz. */
+export function isOtherCityStory(text: string): boolean {
+  return hasNonMuğlaCity(text) && !isMuğlaRelevant(text);
+}
+
 /** İlçesi ve Muğla ile ilgisi olmayan acil durum kayıtları (ör. yurt dışı depremleri). */
 function isForeignEmergency(item: MonitorSocialItem): boolean {
   return item.platform.toLowerCase() === "emergency_feed"
@@ -98,7 +103,7 @@ export function SocialPostFeed() {
     );
     return recentFirst
       .filter((item) => !activeDistrict || resolveSocialPostDistrict(item)?.slug === activeDistrict)
-      .filter((item) => !isForeignEmergency(item) && isReadable(item))
+      .filter((item) => !isForeignEmergency(item) && isReadable(item) && !isOtherCityStory(cleanFeedText(item.content)))
       .filter((item, i, all) => {
         const key = headlineKey(cleanFeedText(item.content));
         return all.findIndex((other) => headlineKey(cleanFeedText(other.content)) === key) === i;

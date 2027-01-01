@@ -103,14 +103,14 @@ export const TrendTopicsSection = ({ maxTopics, title = "Trend Konular" }: { max
   const isLive = hasLive || effectiveDb.isLiveDb;
 
   const chartData = maxTopics !== undefined
-    ? visibleTrends.map((item) => ({ name: item.keyword.replace("#", "").slice(0, 6), value: item.mentions }))
+    ? visibleTrends.map((item) => ({ name: item.keyword.replace("#", ""), value: item.mentions }))
     : Array.isArray(effectiveDb.chartData) &&
       effectiveDb.chartData.length > 0 &&
       effectiveDb.chartData.some((d) => d.value > 0)
         ? effectiveDb.chartData
         : trends
             .slice(0, 7)
-            .map((item) => ({ name: item.keyword.replace("#", "").slice(0, 6), value: item.mentions }));
+            .map((item) => ({ name: item.keyword.replace("#", ""), value: item.mentions }));
 
   return (
     <div

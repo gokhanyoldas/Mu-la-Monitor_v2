@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { cleanFeedText, headlineKey, redactPersonalIdentifiers } from "@/components/dashboard/sections/SocialPostFeed";
+import { cleanFeedText, headlineKey, isOtherCityStory, redactPersonalIdentifiers } from "@/components/dashboard/sections/SocialPostFeed";
 import { isInEmergencyScope } from "../../supabase/functions/_shared/emergency-scope";
 
 describe("sosyal akış temizliği", () => {
@@ -28,5 +28,13 @@ describe("kullanıcının gördüğü akış", () => {
   });
   it("aynı başlığı farklı kaynak ekiyle tek sayar", () => {
     expect(headlineKey("Muğla'da motosiklet kazası - Hürriyet")).toBe(headlineKey("Muğla'da motosiklet kazası - NTV Haber"));
+  });
+});
+
+describe("başka il haberleri", () => {
+  it("yalnız başka ili anlatanı eler, Muğla geçeni tutar", () => {
+    expect(isOtherCityStory("İzmir ve çevresinde sağanak, kuvvetli rüzgar ve don uyarısı")).toBe(true);
+    expect(isOtherCityStory("Meteoroloji İzmir, Aydın ve Muğla için sağanak uyarısı yaptı")).toBe(false);
+    expect(isOtherCityStory("Antalya, Bodrum ve Dalaman'da uzun park eden uçağa zam")).toBe(false);
   });
 });

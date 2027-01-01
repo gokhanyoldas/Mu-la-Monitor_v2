@@ -380,41 +380,21 @@ const SocialIntel = () => {
   );
 
   // Real Weekly comparison from Supabase database
-  const [dbWeeklyHistory, setDbWeeklyHistory] = useState<{
-    prevByRegion: Record<string, { count: number; sentimentAvg: number }>;
-    hasHistoricalData: boolean;
-  }>({ prevByRegion: {}, hasHistoricalData: false });
+  const [weekly, setWeekly] = useState<Awaited<ReturnType<typeof socialIntelService.getLiveWeeklyComparison>> | null>(null);
 
   useEffect(() => {
     let isMounted = true;
     socialIntelService.getLiveWeeklyComparison().then((res) => {
-      if (isMounted) {
-        setDbWeeklyHistory({
-          prevByRegion: res.prevByRegion,
-          hasHistoricalData: res.hasHistoricalData,
-        });
-      }
+      if (isMounted) setWeekly(res);
     });
     return () => { isMounted = false; };
   }, [analyses.length]);
 
-  const comparisonData = useMemo(() => {
-    const currentByRegion: Record<string, { count: number; sentimentAvg: number }> = {};
-    for (const item of filtered) {
-      const region = item.region || "Diğer";
-      if (!currentByRegion[region]) currentByRegion[region] = { count: 0, sentimentAvg: 0 };
-      currentByRegion[region].count++;
-      currentByRegion[region].sentimentAvg += item.sentiment === "positive" ? 1 : item.sentiment === "negative" ? -1 : 0;
-    }
-    // Normalize sentiment avg
-    for (const r of Object.values(currentByRegion)) {
-      r.sentimentAvg = r.count > 0 ? r.sentimentAvg / r.count : 0;
-    }
-
-    // Gerçek geçmiş hafta verisi (Veritabanından, ASLA Math.random() YOK)
-    const prevByRegion = dbWeeklyHistory.prevByRegion;
-    return generateComparisonData(currentByRegion, prevByRegion);
-  }, [filtered, dbWeeklyHistory]);
+  // Sayfa filtreleri değil, veritabanındaki iki eşit 7 günlük dönem karşılaştırılır.
+  const comparisonData = useMemo(
+    () => (weekly?.hasHistoricalData ? generateComparisonData(weekly.currentByRegion, weekly.prevByRegion) : []),
+    [weekly],
+  );
 
   return (
     <div className="min-h-screen bg-background">
@@ -671,7 +651,7 @@ const SocialIntel = () => {
             </DashboardPanel>
 
             {/* Weekly Comparison */}
-            <DashboardPanel title="📊 Haftalık Karşılaştırma" subtitle="Bu hafta vs Geçen hafta">
+            <DashboardPanel title="📊 Haftalık Karşılaştırma" subtitle="Son 7 gün / önceki 7 gün (tüm kayıtlar)">
               <WeeklyComparison data={comparisonData} />
             </DashboardPanel>
 
