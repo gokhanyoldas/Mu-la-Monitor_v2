@@ -25,7 +25,7 @@ export function resolveSocialPostDistrict(item: MonitorSocialItem) {
   );
 }
 
-function redactPersonalIdentifiers(value: string, author?: string): string {
+export function redactPersonalIdentifiers(value: string, author?: string): string {
   let safe = value;
   if (author?.trim()) {
     const escapedAuthor = author.trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -38,14 +38,16 @@ function redactPersonalIdentifiers(value: string, author?: string): string {
     .replace(/\b[1-9]\d{10}\b/g, "[kimlik numarası gizlendi]")
     .replace(/@[\p{L}\p{N}._]{2,}/gu, "[kullanıcı adı gizlendi]")
     .replace(/https?:\/\/\S+/giu, "[bağlantı gizlendi]")
-    .replace(/\+?\d[\d\s()./-]{7,}\d/gu, (match) =>
-      (match.match(/\d/g)?.length ?? 0) >= 9 ? "[telefon numarası gizlendi]" : match,
+    // Yalnızca telefon biçimleri: "+ülke kodu…" veya Türkiye numarası (tarih/saat eşleşmez).
+    .replace(
+      /(?<![\d.:/-])(?:\+\d[\d\s().-]{8,}\d|(?:90[\s.-]?|0[\s.-]?)?\(?[2-58]\d{2}\)?[\s.-]?\d{3}[\s.-]?\d{2}[\s.-]?\d{2})(?![\d:])/g,
+      "[telefon numarası gizlendi]",
     )
     .replace(/\s+/g, " ")
     .trim();
 }
 
-const NEWS_PLATFORMS = ["news", "google_news", "local_rss"];
+const NEWS_PLATFORMS = ["news", "google_news", "local_rss", "emergency_feed"];
 
 /** RSS kayıtlarındaki HTML kalıntılarını ve tekrar eden başlığı temizler. */
 export function cleanFeedText(value: string): string {

@@ -35,6 +35,8 @@ const FETCH_CONCURRENCY = 4;
 const MAX_DETAIL_FETCHES_PER_SOURCE = 6;
 const MAX_ITEM_AGE_DAYS = 14;
 
+import { isInEmergencyScope } from "../_shared/emergency-scope.ts";
+
 interface FeedSource { name: string; url: string; type: "rss" | "html"; platform: "news" | "emergency"; }
 
 // 13 ilçeyi kapsayan Google News RSS sorguları (NLP NER ilçe etiketlemesi yapar)
@@ -315,6 +317,7 @@ Deno.serve(async (req) => {
 
       for (const item of candidates) {
         const nlp = analyzeText(item.text);
+        if (src.platform === "emergency" && !isInEmergencyScope(item.text, nlp.district)) continue;
         const { error } = await sb.from("social_posts").upsert({
           platform: src.platform === "emergency" ? "emergency_feed" : "news",
           content: item.text.slice(0, 2000),
