@@ -35,8 +35,12 @@ export const FireRiskIndicator = () => {
     return (
       <div
         data-testid="fire-risk-no-data"
-        className="rounded border border-border/40 bg-muted/10 px-3 py-2 text-center space-y-1"
+        className="rounded border border-border/40 bg-muted/10 px-3 py-2.5 text-center space-y-1.5"
       >
+        <div className="flex items-center justify-center gap-1.5 text-[11px] font-mono font-semibold text-foreground/85">
+          <Flame size={13} className="text-muted-foreground" aria-hidden="true" />
+          <span>{t("Orman Yangın Risk Göstergesi")}</span>
+        </div>
         <p className="text-[10px] font-mono text-muted-foreground">
           Veri bekleniyor / Son ölçüm bulunamadı
         </p>

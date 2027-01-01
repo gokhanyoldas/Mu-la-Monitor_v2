@@ -39,8 +39,12 @@ export const GastronomySection = () => {
   const [openDistrict, setOpenDistrict] = useState<string | null>(null);
   const { data: gastroData, isLoading } = useLiveData<any>("gastronomy", { refetchInterval: 24 * 60 * 60 * 1000 });
 
-  const districts: District[] = gastroData?.districts || [];
-  const isLive = !!gastroData?.districts;
+  const rawDistricts: District[] = gastroData?.districts || [];
+  const districts: District[] = rawDistricts.map((d) => ({
+    ...d,
+    name: d.name === "Muğla Merkez" ? "Menteşe" : d.name,
+  }));
+  const hasData = districts.length > 0;
 
   const totalRestaurants = districts.reduce((a, d) => a + d.restaurants.length, 0);
   const michelinCount = districts.reduce((a, d) => a + d.restaurants.filter(r => r.michelin).length, 0);
@@ -50,18 +54,18 @@ export const GastronomySection = () => {
 
   return (
     <div className="space-y-3">
-      <DashboardPanel title="Gastronomi" icon={<UtensilsCrossed size={14} />} badge={isLive ? "CANLI" : "VERİ YOK"} badgeVariant={isLive ? "live" : "info"}>
-        {isLoading && !isLive && (
+      <DashboardPanel title="Gastronomi" icon={<UtensilsCrossed size={14} />} badge={hasData ? "REFERANS VERİ" : "VERİ YOK"} badgeVariant="info">
+        {isLoading && !hasData && (
           <div className="flex items-center justify-center py-4 text-[10px] font-mono text-muted-foreground/60">
             Gastronomi verisi güncelleniyor…
           </div>
         )}
-        {!isLive && !isLoading && (
+        {!hasData && !isLoading && (
           <div className="flex items-center justify-center py-4 text-[10px] font-mono text-muted-foreground/70">
-            Canlı gastronomi verisi mevcut değil (VERİ YOK)
+            Gastronomi verisi mevcut değil (VERİ YOK)
           </div>
         )}
-        {!isLoading && isLive && (
+        {!isLoading && hasData && (
           <div className="grid grid-cols-3 gap-2 mb-3">
             <StatCard label="Toplam Restoran" value={String(totalRestaurants)} variant="primary"
               info="Kayıtlı restoran sayısı. Kaynak: Muğla Ticaret ve Sanayi Odası + Kültür ve Turizm Bakanlığı 2024. Yıllık güncellenir." />
@@ -74,7 +78,7 @@ export const GastronomySection = () => {
         {gastroData?.source && <div className="text-[8px] font-mono text-muted-foreground text-right">Kaynak: {gastroData.source}</div>}
       </DashboardPanel>
 
-      {isLive && (
+      {hasData && (
         <DashboardPanel title="Michelin Yıldızlı & Öne Çıkanlar" icon={<Star size={14} />} badge={`${michelinCount} RESTORAN`} badgeVariant="active">
           <div className="space-y-1.5 mb-2">
             {districts.flatMap(d => d.restaurants.filter(r => r.michelin).map(r => ({ ...r, district: d.name }))).map((r, i) => (
@@ -97,7 +101,7 @@ export const GastronomySection = () => {
         </DashboardPanel>
       )}
 
-      {isLive && (
+      {hasData && (
         <DashboardPanel title="İlçe Bazlı Restoranlar" icon={<MapPin size={14} />} badge={`${districts.length} İLÇE`} badgeVariant="info">
           <div className="space-y-1">
             {districts.map((district) => (

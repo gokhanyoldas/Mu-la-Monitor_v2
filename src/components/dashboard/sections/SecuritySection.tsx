@@ -167,19 +167,22 @@ export const SecurityOverviewPanel = () => {
   } = activeSecurity;
   const isLoading = querySecurity.isLoading;
 
+  const qualifyingStoreQuakes = storeQuakes.items
+    .filter((q) => Number.isFinite(q.magnitude) && q.magnitude >= 3.0)
+    .map((q) => ({
+      id: q.id,
+      magnitude: q.magnitude,
+      location: q.location,
+      depthKm: q.depthKm,
+      occurredAt: q.occurredAt,
+      sourceName: q.sourceName || "AFAD/USGS",
+      sourceUrl: q.url,
+    }));
   const quakes =
-    storeQuakes.items.length > 0
-      ? storeQuakes.items.map((q) => ({
-          id: q.id,
-          magnitude: q.magnitude,
-          location: q.location,
-          depthKm: q.depthKm,
-          occurredAt: q.occurredAt,
-          sourceName: q.sourceName || "AFAD/USGS",
-          sourceUrl: q.url,
-        }))
-      : queryQuakes;
-  const latestQuake = quakes[0] ?? queryLatestQuake;
+    qualifyingStoreQuakes.length > 0
+      ? qualifyingStoreQuakes
+      : queryQuakes.filter((q) => Number.isFinite(q.magnitude) && q.magnitude >= 3.0);
+  const latestQuake = quakes[0] ?? (queryLatestQuake && queryLatestQuake.magnitude >= 3.0 ? queryLatestQuake : undefined);
   const hasVerifiedLiveData = queryHasLive || quakes.length > 0;
   // Deprem verisi bayatsa (örn. 18 gün) "GÜNCEL / CANLI VERİ" demez, "ÖNBELLEK" gösterilir.
   const quakeStale = isTimestampStale(latestQuake?.occurredAt ?? null);

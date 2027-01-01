@@ -1112,7 +1112,7 @@ export function mergeSecurityIntelligence(params: {
     const q = rawCacheList[i];
     if (!q || typeof q !== "object") continue;
     const mag = Number(q.magnitude ?? q.mag);
-    if (!Number.isFinite(mag) || mag <= 0 || mag >= 10) continue;
+    if (!Number.isFinite(mag) || mag < 3.0 || mag >= 10) continue;
     const loc = String(q.location ?? q.place ?? q.title ?? "Muğla").trim();
     const depthRaw = q.depth_km ?? q.depth;
     const depthNum = depthRaw !== null && depthRaw !== undefined ? Number(depthRaw) : NaN;
@@ -1141,7 +1141,7 @@ export function mergeSecurityIntelligence(params: {
   for (const ev of verifiedGrounded) {
     if (ev.category !== "deprem") continue;
     const mag = typeof ev.magnitude === "number" ? ev.magnitude : NaN;
-    if (!Number.isFinite(mag) || mag <= 0 || mag >= 10) continue;
+    if (!Number.isFinite(mag) || mag < 3.0 || mag >= 10) continue;
     const sameDay = formatShortTurkishDate(ev.publishedAt);
     const duplicate = quakes.some(
       (q) =>

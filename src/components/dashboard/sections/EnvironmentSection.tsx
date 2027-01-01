@@ -204,7 +204,7 @@ export const WaterDamsPanel = () => {
       >
         <div className="flex items-center justify-end mb-2">
           <DataFreshnessBadge
-            source="ADM / MUSKİ"
+            source="DSİ / MUSKİ"
             lastUpdated={
               dams.length > 0
                 ? Math.max(...dams.map((d) => new Date(d.measuredAt).getTime()))
