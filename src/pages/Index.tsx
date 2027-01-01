@@ -75,8 +75,14 @@ const Index = () => {
   const metricOrder = DEFAULT_METRIC_ORDER;
   const [showCityData, setShowCityData] = useState(false);
 
-  const { data: weatherData } = useLiveData<any>("weather", { refetchInterval: 15 * 60 * 1000 });
-  const { data: aqData } = useLiveData<any>("air_quality", { refetchInterval: 30 * 60 * 1000 });
+  const { data: weatherData } = useLiveData<any>("weather", {
+    refetchInterval: 15 * 60 * 1000,
+    districtSlug: activeDistrict,
+  });
+  const { data: aqData } = useLiveData<any>("air_quality", {
+    refetchInterval: 30 * 60 * 1000,
+    districtSlug: activeDistrict,
+  });
   const damIntel = useDamIntelligence();
   const tourismIntel = useTourismIntelligence();
   const ecoIntel = useEconomyIntelligence();
