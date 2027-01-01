@@ -71,4 +71,24 @@ describe("PR 5 — Mobile layout, MapLibre compact attribution & WCAG viewport p
     expect(html).toContain('content="width=device-width, initial-scale=1.0"');
     expect(html).not.toContain("user-scalable=no");
   });
+
+  it("DashboardHeader keeps İlçeler dropdown open during inner list/tab-bar scrolls", async () => {
+    const { fireEvent } = await import("@testing-library/react");
+    renderWrapped(<DashboardHeader activeTab="sosyal" />);
+
+    const trigger = screen.getByTestId("district-selector-trigger");
+    fireEvent.click(trigger);
+
+    const menu = screen.getByRole("menu", { name: /Muğla ilçeleri/i });
+    expect(menu).toBeInTheDocument();
+
+    // Inner dropdown scroll should NOT close the menu
+    const scrollList = menu.firstElementChild as HTMLElement;
+    fireEvent.scroll(scrollList);
+    expect(screen.getByRole("menu", { name: /Muğla ilçeleri/i })).toBeInTheDocument();
+
+    // Document-level page scroll SHOULD close the fixed-position menu
+    fireEvent.scroll(document);
+    expect(screen.queryByRole("menu", { name: /Muğla ilçeleri/i })).not.toBeInTheDocument();
+  });
 });
