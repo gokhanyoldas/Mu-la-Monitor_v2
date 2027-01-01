@@ -53,10 +53,23 @@ const NEWS_PLATFORMS = ["news", "google_news", "local_rss", "emergency_feed"];
 export function cleanFeedText(value: string): string {
   const text = decodeHtmlEntities(value.replace(/&nbsp;/g, " "))
     .replace(/<[^>]*>/g, " ")
+    // Bağlantılar okunacak metin değildir; yer tutucu yerine tamamen çıkarılır.
+    .replace(/(?:https?:\/\/\s*|www\.)\S+|(?<![\w@.])(?:[a-z0-9-]+\.)+(?:com|net|org|be|eu|tr)\/\S*/gi, " ")
     .replace(/\s+/g, " ")
     .trim();
   const repeatAt = text.length > 50 ? text.indexOf(text.slice(0, 25), 25) : -1;
   return repeatAt > 0 ? text.slice(0, repeatAt).trim() : text;
+}
+
+/** Aynı haberin tekrarlarını yakalamak için kaynak ekini atan anahtar. */
+export function headlineKey(text: string): string {
+  return text.replace(/\s[-|]\s[^-|]{2,40}$/u, "").toLocaleLowerCase("tr-TR").replace(/[^\p{L}\p{N}]/gu, "");
+}
+
+/** Okunacak metni olmayan (yalnız bağlantı) veya gelecek tarihli kayıtlar gösterilmez. */
+function isReadable(item: MonitorSocialItem): boolean {
+  if (Date.parse(item.publishedAt ?? "") > Date.now() + 5 * 60_000) return false;
+  return cleanFeedText(item.content).replace(/[^\p{L}]/gu, "").length >= 12;
 }
 
 /** İlçesi ve Muğla ile ilgisi olmayan acil durum kayıtları (ör. yurt dışı depremleri). */
@@ -76,7 +89,7 @@ export function SocialPostFeed() {
   const { lang } = useTranslation();
   const feed = useMonitorStore(selectSocialFeed);
   const activeDistrict = useMonitorStore(selectActiveDistrict);
-  const [showAll, setShowAll] = useState(false);
+  const [visible, setVisible] = useState(6);
   const locale = lang === "en" ? "en-US" : lang === "de" ? "de-DE" : "tr-TR";
 
   const posts = useMemo(() => {
@@ -85,7 +98,11 @@ export function SocialPostFeed() {
     );
     return recentFirst
       .filter((item) => !activeDistrict || resolveSocialPostDistrict(item)?.slug === activeDistrict)
-      .filter((item) => !isForeignEmergency(item))
+      .filter((item) => !isForeignEmergency(item) && isReadable(item))
+      .filter((item, i, all) => {
+        const key = headlineKey(cleanFeedText(item.content));
+        return all.findIndex((other) => headlineKey(cleanFeedText(other.content)) === key) === i;
+      })
       .map((item) => ({
         item,
         district: resolveSocialPostDistrict(item),
@@ -109,7 +126,7 @@ export function SocialPostFeed() {
       >
         {posts.length ? (
           <ol className="divide-y divide-border/50" aria-label={lang === "en" ? "Social posts" : "Sosyal içerik kartları"}>
-            {(showAll ? posts : posts.slice(0, 6)).map(({ item, district, content, publishedAt }, index) => (
+            {posts.slice(0, visible).map(({ item, district, content, publishedAt }, index) => (
               <li
                 key={item.id || `${item.platform}-${item.publishedAt}-${index}`}
                 data-testid="social-post-card"
@@ -145,13 +162,12 @@ export function SocialPostFeed() {
         {posts.length > 6 && (
           <button
             type="button"
-            aria-expanded={showAll}
-            onClick={() => setShowAll((v) => !v)}
+            onClick={() => setVisible((v) => (v < posts.length ? v + 10 : 6))}
             className="mt-2 min-h-[44px] text-sm text-primary hover:underline"
           >
-            {showAll
-              ? lang === "en" ? "Show less" : "Daha az göster"
-              : lang === "en" ? `Show all ${posts.length}` : `Tümünü göster (${posts.length})`}
+            {visible < posts.length
+              ? lang === "en" ? "Show 10 more" : "10 haber daha"
+              : lang === "en" ? "Back to top stories" : "Listeyi kısalt"}
           </button>
         )}
       </DashboardPanel>

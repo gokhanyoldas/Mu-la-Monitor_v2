@@ -288,7 +288,7 @@ const Index = () => {
       key: "quake",
       label: lang === "en" ? "Latest earthquake" : "Son deprem",
       value: latestQuake ? formatMagnitude(latestQuake.magnitude, lang) : "—",
-      note: latestQuake?.location ?? (lang === "en" ? "No data" : "Veri yok"),
+      note: latestQuake?.location ?? (lang === "en" ? "No M2.5+ record (USGS)" : "M2,5+ kayıt yok (USGS)"),
       tab: "guvenlik" as DashboardTab,
     },
     ...(["Hava", "AQI", "Baraj", "Otel Doluluk"] as const).map((key) => {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { cleanFeedText, redactPersonalIdentifiers } from "@/components/dashboard/sections/SocialPostFeed";
+import { cleanFeedText, headlineKey, redactPersonalIdentifiers } from "@/components/dashboard/sections/SocialPostFeed";
 import { isInEmergencyScope } from "../../supabase/functions/_shared/emergency-scope";
 
 describe("sosyal akış temizliği", () => {
@@ -19,5 +19,14 @@ describe("sosyal akış temizliği", () => {
     expect(isInEmergencyScope("M 2.7 - 16 km ESE of Pāhala, Hawaii", null)).toBe(false);
     expect(isInEmergencyScope("Mugla, Turkey", null)).toBe(true);
     expect(isInEmergencyScope("Datça açıkları", "Datça")).toBe(true);
+  });
+});
+
+describe("kullanıcının gördüğü akış", () => {
+  it("bağlantıları yer tutucu bırakmadan çıkarır", () => {
+    expect(cleanFeedText("Sağanak uyarısı https:// m.emsc.eu/?id=1 youtu.be/nEFdmn7g")).toBe("Sağanak uyarısı");
+  });
+  it("aynı başlığı farklı kaynak ekiyle tek sayar", () => {
+    expect(headlineKey("Muğla'da motosiklet kazası - Hürriyet")).toBe(headlineKey("Muğla'da motosiklet kazası - NTV Haber"));
   });
 });

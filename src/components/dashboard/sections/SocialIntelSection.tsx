@@ -159,7 +159,7 @@ export const SocialIntelSection = () => {
         </div>
 
         {platformBreakdown.length > 0 ? (
-          <StatusList items={platformBreakdown} />
+          <StatusList items={platformBreakdown.map((p) => (/emergency_feed/i.test(p.label) ? { ...p, label: lang === "en" ? "Emergency sources" : "Acil durum kaynakları" } : p))} />
         ) : (
           <div className="rounded-md border border-border/50 bg-muted/20 px-2.5 py-2 text-[10px] font-mono text-muted-foreground">
             {isEn
