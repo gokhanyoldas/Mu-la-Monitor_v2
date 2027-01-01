@@ -264,12 +264,6 @@
   .recharts-legend-item-text { font-size: 9px !important; }
 }
 
-/* M2.6: DashboardPanel header responsive */
-@media (max-width: 480px) {
-  header.sticky .flex { flex-wrap: wrap; }
-  .district-dropdown { max-height: 50vh; }
-}
-
 /* M2.7: Prevent text overflow in post cards */
 .line-clamp-1 { 
   overflow: hidden;
@@ -290,14 +284,25 @@
   a:active { opacity: 0.7; }
 }
 
-/* M2.9: Thin scrollbars for panels */
+/* M2.9: Dark scrollbars for scrollable panels (consistent with dark theme) */
 .scrollbar-thin {
   scrollbar-width: thin;
-  scrollbar-color: hsl(var(--border)) transparent;
+  scrollbar-color: hsl(var(--muted-foreground) / 0.55) transparent;
 }
-.scrollbar-thin::-webkit-scrollbar { width: 3px; height: 3px; }
-.scrollbar-thin::-webkit-scrollbar-track { background: transparent; }
-.scrollbar-thin::-webkit-scrollbar-thumb { background: hsl(var(--border)); border-radius: 99px; }
+.scrollbar-thin::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+.scrollbar-thin::-webkit-scrollbar-track {
+  background: transparent;
+}
+.scrollbar-thin::-webkit-scrollbar-thumb {
+  background: hsl(var(--muted-foreground) / 0.55);
+  border-radius: 99px;
+}
+.scrollbar-thin::-webkit-scrollbar-thumb:hover {
+  background: hsl(var(--muted-foreground) / 0.75);
+}
 
 /* ═══════════════════════════════════════════════════════════
    3. Ajan + Sprint 4: Her Yaş Grubu İçin Sade Mod, Yazı Boyutu (A-/A+) & Kontrast

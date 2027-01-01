@@ -20,7 +20,7 @@ test('Mobilde public sekme butonları görünür, gated sekmeler gizli, yatay ta
   const nav = page.locator('nav[aria-label="Panel sekmeleri"]');
   await expect(nav).toBeVisible();
 
-  // Nav buton sayısı: 8 public sekme + 1 İlçeler seçici = 9
+  // Nav buton sayısı: 7 public sekme + 1 İlçeler seçici = 8
   const buttons = nav.locator('button');
   await expect(buttons).toHaveCount(EXPECTED_NAV_BUTTON_COUNT);
 

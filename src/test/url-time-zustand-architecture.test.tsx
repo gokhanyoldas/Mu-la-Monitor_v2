@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach } from "vitest";
-import { render, screen, act, fireEvent } from "@testing-library/react";
+import { render, screen, act, fireEvent, waitFor } from "@testing-library/react";
 import { MemoryRouter, useLocation, useNavigate } from "react-router-dom";
 import { useRef } from "react";
 import { useMonitorUrlState } from "@/hooks/useMonitorUrlState";
@@ -64,6 +64,19 @@ describe("URL Query State Sync (?tab=...&district=...)", () => {
     expect(screen.getByTestId("active-tab").textContent).toBe("diyagram");
   });
 
+  it("removes obsolete diagram view parameters and keeps the diagram selected", async () => {
+    render(
+      <MemoryRouter initialEntries={["/?tab=diyagram&view=network"]}>
+        <UrlStateHarness />
+      </MemoryRouter>
+    );
+
+    expect(screen.getByTestId("active-tab").textContent).toBe("diyagram");
+    await waitFor(() => {
+      expect(screen.getByTestId("current-search").textContent).toBe("?tab=diyagram");
+    });
+  });
+
   it("updates URL params on tab/district clicks and supports Browser Back/Forward", () => {
     render(
       <MemoryRouter initialEntries={["/"]}>
@@ -71,7 +84,7 @@ describe("URL Query State Sync (?tab=...&district=...)", () => {
       </MemoryRouter>
     );
 
-    expect(screen.getByTestId("active-tab").textContent).toBe("genel");
+    expect(screen.getByTestId("active-tab").textContent).toBe("sosyal");
     expect(screen.getByTestId("active-district").textContent).toBe("all");
 
     fireEvent.click(screen.getByText("Tab Cevre"));

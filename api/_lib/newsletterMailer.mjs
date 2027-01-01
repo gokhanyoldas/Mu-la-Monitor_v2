@@ -38,6 +38,15 @@ import {
   stripMarkdownPlain,
   truncateAtBoundary,
 } from "./telegramDigestFormatter.mjs";
+import {
+  buildMediaDigest,
+  countVerifiedDigestItemsFromContent,
+  renderMediaDigestHtml,
+  renderMediaDigestSectionsHtml,
+  renderMediaDigestSectionsText,
+  renderMediaDigestText,
+} from "../../scripts/mediaDigestEngine.mjs";
+import { isEmergencyText } from "../../scripts/mediaWatchlist.mjs";
 
 export const NEWSLETTER_SUBJECT = "Muğla Monitör — Günlük Şehir Bülteni";
 export const NEWSLETTER_DEDUP_CACHE_KEY = "newsletter_digest_last_sent";
@@ -256,71 +265,10 @@ function buildYarinVeYaklasanlarEmailHtml(items) {
  * Kriter: öğe metni ≥15 karakter VE (sourceUrl varsa geçerli http/https) VE yasaklı telemetri kalıbı YOK.
  */
 export function countVerifiedDigestItems(emailContent) {
-  const bannedPatterns = [
-    /ortalama duygu/i,
-    /baseline\s*~?\s*[\d.,]+\s*\/?\s*(?:sa|saat)/i,
-    /[×x]\s*[\d.,]+\s*art[iı][şs]/i,
-    /\bspike[ _-]?scan(?:ner)?\b/i,
-    /\bşehir\s+nabz[ıi]\b/i,
-    /\bani\s+yo[ğg]unluk\s+s[ıi][çc]ramas[ıi]/i,
-    /\bprotocol\s+change:/i,
-    /\bprotokol\s+değişikliği\b/i,
-    /\bDEMO\b/i,
-    /\bgenel\b(?=\s*:)/i, // "Genel:" gibi ham kategori etiketi
-    /\b\d+\s+(?:kayıt|sinyal|gönderi|gelişme|başlık)\s+(?:işlendi|incelendi|analiz\s+edildi)/i,
-    /\bolumlu\s+\d+\s*\/\s*olumsuz\s+\d+\s*\/\s*n[oö]tr\s+\d+/i,
-  ];
-
-  function isBanned(text) {
-    return bannedPatterns.some((re) => re.test(text));
-  }
-
-  function hasValidSourceUrl(text) {
-    // sourceUrl varsa (Kaynak ↗ linki) geçerli mi kontrol et
-    const urlMatch = text.match(/href=["'](https?:\/\/[^"']+)["']/i);
-    if (!urlMatch) return false;
-    try {
-      const u = new URL(urlMatch[1]);
-      return u.protocol === "http:" || u.protocol === "https:";
-    } catch {
-      return false;
-    }
-  }
-
-  // Hem HTML hem text versiyonundan öğe metinlerini çıkar
-  const combinedText = (emailContent.html || "") + "\n" + (emailContent.text || "");
-  let count = 0;
-
-  // Bullet maddelerini ara (• veya - ile başlayan satırlar)
-  const bulletLines = combinedText.split("\n").filter((line) => {
-    const trimmed = line.trim();
-    return /^[•\-\*]/.test(trimmed) || /^<li[^>]*>/.test(trimmed) || /^•\s/.test(trimmed);
+  return countVerifiedDigestItemsFromContent({
+    html: emailContent?.html ?? "",
+    text: emailContent?.text ?? "",
   });
-
-  for (const line of bulletLines) {
-    // HTML etiketlerini temizle
-    const cleanText = line.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
-    if (cleanText.length < 15) continue;
-    if (isBanned(cleanText)) continue;
-    // Source URL kontrolü: ya link varsa geçerli olmalı, yoksa da say (RSS fallback olabilir)
-    const hasSource = /Kaynak\s*↗|href=["']https?:\/\//i.test(line);
-    if (hasSource && !hasValidSourceUrl(line)) continue;
-    count += 1;
-  }
-
-  // Ayrıca Günün Özeti bölümündeki anlamlı paragrafları da say (bullet yoksa)
-  if (count === 0) {
-    const summarySection = combinedText.split(/Günün Özeti|GÜNÜN ÖZETİ/i)[1];
-    if (summarySection) {
-      const paras = summarySection
-        .split(/<\/p>|\n\n|\.\s+/)
-        .map((p) => p.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim())
-        .filter((p) => p.length >= 20 && !isBanned(p));
-      count = Math.min(paras.length, 3);
-    }
-  }
-
-  return count;
 }
 
 /**
@@ -335,6 +283,9 @@ export function buildNewsletterEmailContent({
   protocolMembers = [],
   protocolChanges = [],
   aiSummaries = [],
+  socialPosts = [],
+  mediaItems = [],
+  mediaMode = false,
   subscriberDistricts = [],
   unsubscribeToken = "",
   siteUrl,
@@ -388,6 +339,50 @@ export function buildNewsletterEmailContent({
   const dunItems = buildDunMuğlaItems(freshMonitorData, freshAlerts, now, sharedTitles);
   const bugunItems = buildBugunSokagaCikamadanItems(freshAlerts, protocolMembers, protocolChanges, freshAiSummaries, freshMonitorData, now, sharedTitles);
   const varinItems = buildYarinVeYaklasanlarItems(freshAlerts, freshMonitorData, now);
+
+  // 4-bölümlük medya izleme bülteni: social_posts/monitor_data/alerts/protocol_changes
+  // bir araya getirilir, deterministik olarak kümelenir ve 4 bölüme yazılır.
+  // socialPosts boşsa ve mediaMode açılmadısa mevcut Dün/Bugün/Yarın akışı korunur.
+  const socialPostsList = Array.isArray(socialPosts) ? socialPosts : [];
+  const mediaItemsList = Array.isArray(mediaItems) ? mediaItems : [];
+  const useMediaDigest = mediaMode === true || socialPostsList.length > 0 || mediaItemsList.length > 0;
+  let mediaDigest = null;
+  if (useMediaDigest) {
+    try {
+      mediaDigest = buildMediaDigest({
+        socialPosts: socialPostsList,
+        mediaItems: mediaItemsList,
+        monitorData: freshMonitorData,
+        alerts: freshAlerts,
+        protocolChanges,
+        now,
+        siteUrl: safeSiteUrl,
+      });
+    } catch (error) {
+      // Kirli/bozuk girdi bülteni durdurmasın: legacy akışa düşülür.
+      console.warn("[Bülten] Medya bülteni oluşturulamadı, legacy akışa düşülüyor");
+      mediaDigest = null;
+    }
+  }
+
+  // Google Alerts / Talkwalker tarzı düz akış: tek beyaz e-posta, bölüm başlığı yok.
+  if (mediaDigest) {
+    return {
+      subject: NEWSLETTER_SUBJECT,
+      html: renderMediaDigestHtml(mediaDigest, {
+        now,
+        siteUrl: safeSiteUrl,
+        unsubscribeUrl,
+      }),
+      text: renderMediaDigestText(mediaDigest, {
+        now,
+        siteUrl: safeSiteUrl,
+        unsubscribeUrl,
+      }),
+      counts: mediaDigest.counts,
+      gateDiagnostics: mediaDigest.gateDiagnostics,
+    };
+  }
 
   const scopeLabel = hasSelectedDistricts
     ? `Öncelikli İlçeler: ${selectedDistricts.join(" · ")}`
@@ -577,9 +572,14 @@ export function buildNewsletterEmailContent({
             </tr>
 
             ${districtHighlightSection}
-            ${buildDunMuğlaEmailHtml(dunItems)}
+            ${mediaDigest
+              ? renderMediaDigestSectionsHtml(mediaDigest, {
+                  now,
+                  siteUrl: safeSiteUrl,
+                })
+              : `${buildDunMuğlaEmailHtml(dunItems)}
             ${buildBugunSokagaCikamadanEmailHtml(bugunItems)}
-            ${buildYarinVeYaklasanlarEmailHtml(varinItems)}
+            ${buildYarinVeYaklasanlarEmailHtml(varinItems)}`}
 
             <!-- Topluluk & Organik Paylaşım Daveti (ortak DIGEST_COMMUNITY_FOOTER, kaçışlanmış) -->
             <tr>
@@ -629,29 +629,37 @@ export function buildNewsletterEmailContent({
     resolvedDateHeader,
     "",
   ];
-  if (dunItems.length > 0) {
-    textParts.push("DÜN MUĞLA'DA");
-    for (const item of dunItems) {
-      const src = item.sourceUrl ? ` — ${item.sourceUrl}` : "";
-      textParts.push(`- ${item.text}${src}`);
+  if (mediaDigest) {
+    const summaryPlain = summaryRendered.plain ? summaryRendered.plain : "";
+    textParts.push(
+      ...(summaryPlain ? ["GÜNÜN ÖZETİ", summaryPlain, ""] : [])
+    );
+    textParts.push(renderMediaDigestSectionsText(mediaDigest, { now, siteUrl: safeSiteUrl }));
+  } else {
+    if (dunItems.length > 0) {
+      textParts.push("DÜN MUĞLA'DA");
+      for (const item of dunItems) {
+        const src = item.sourceUrl ? ` — ${item.sourceUrl}` : "";
+        textParts.push(`- ${item.text}${src}`);
+      }
+      textParts.push("");
     }
-    textParts.push("");
-  }
-  if (bugunItems.length > 0) {
-    textParts.push("BÜĞÜN SOKAĞA ÇIKAMADAN");
-    for (const item of bugunItems) {
-      const src = item.sourceUrl ? ` — ${item.sourceUrl}` : "";
-      textParts.push(`- ${item.text}${src}`);
+    if (bugunItems.length > 0) {
+      textParts.push("BÜĞÜN SOKAĞA ÇIKAMADAN");
+      for (const item of bugunItems) {
+        const src = item.sourceUrl ? ` — ${item.sourceUrl}` : "";
+        textParts.push(`- ${item.text}${src}`);
+      }
+      textParts.push("");
     }
-    textParts.push("");
-  }
-  if (varinItems.length > 0) {
-    textParts.push("YARIN VE YAKLASANLAR");
-    for (const item of varinItems) {
-      const src = item.sourceUrl ? ` — ${item.sourceUrl}` : "";
-      textParts.push(`- ${item.text}${src}`);
+    if (varinItems.length > 0) {
+      textParts.push("YARIN VE YAKLASANLAR");
+      for (const item of varinItems) {
+        const src = item.sourceUrl ? ` — ${item.sourceUrl}` : "";
+        textParts.push(`- ${item.text}${src}`);
+      }
+      textParts.push("");
     }
-    textParts.push("");
   }
   textParts.push(
     `Canlı Panel: ${safeSiteUrl}`,
@@ -671,6 +679,9 @@ export function buildNewsletterEmailContent({
       alerts: sortedAlerts.length,
       monitorItems: monitorItems.length,
       activeProtocol: activeProtocolCount,
+      mediaItems: mediaDigest?.counts?.total ?? 0,
+      mediaDuplicatesMerged: mediaDigest?.counts?.duplicatesMerged ?? 0,
+      mediaSources: mediaDigest?.counts?.sources ?? 0,
     },
   };
 }
@@ -882,6 +893,7 @@ export async function dispatchDailyNewsletterDigest({
   fallbackAlerts = [],
   fallbackProtocolMembers = [],
   fallbackAiSummaries = [],
+  fallbackSocialPosts = [],
   logger = console,
   recordWarning = () => {},
 } = {}) {
@@ -971,7 +983,8 @@ export async function dispatchDailyNewsletterDigest({
 
     // 3. Güncel bülten verilerini Supabase'den topla (yalnızca son 48 saat)
     const freshnessCutoff = getFreshnessCutoffIso(now);
-    const [monitorRes, alertRes, protocolRes, protocolChangeRes, summaryRes] = await Promise.all([
+    const [monitorRes, alertRes, protocolRes, protocolChangeRes, summaryRes, socialRes] =
+      await Promise.all([
       selectTable(
         "monitor_data",
         `select=source,district_name,content,sentiment,category,created_at&created_at=gte.${freshnessCutoff}&order=created_at.desc&limit=30`
@@ -991,6 +1004,10 @@ export async function dispatchDailyNewsletterDigest({
       selectTable(
         "ai_summaries",
         `select=*&generated_at=gte.${freshnessCutoff}&order=date.desc&limit=5`
+      ).catch(() => ({ data: [] })),
+      selectTable(
+        "social_posts",
+        `select=id,platform,author,content,sentiment,region,url,keywords_matched,raw_metadata,published_at,collected_at&or=(published_at.gte.${freshnessCutoff},collected_at.gte.${freshnessCutoff})&order=collected_at.desc&limit=100`
       ).catch(() => ({ data: [] })),
     ]);
 
@@ -1012,6 +1029,21 @@ export async function dispatchDailyNewsletterDigest({
       Array.isArray(summaryRes?.data) && summaryRes.data.length > 0
         ? summaryRes.data
         : fallbackAiSummaries;
+    const socialPosts =
+      Array.isArray(socialRes?.data) && socialRes.data.length > 0
+        ? socialRes.data
+        : fallbackSocialPosts;
+
+    // 4-bölümlük medya modu: sosyal gönderiler varsa veya acil/afet uyarısı
+    // varsa e-postayı 4 bölümlük medya izleme bülteniyle yazdır.
+    const emergencySignal =
+      (Array.isArray(alerts) ? alerts : []).some((alert) =>
+        isEmergencyText(`${alert?.title || ""} ${alert?.body || ""} ${alert?.description || ""}`)
+      ) ||
+      (Array.isArray(monitorData) ? monitorData : []).some((row) =>
+        isEmergencyText(`${row?.content || ""} ${row?.source || ""}`)
+      );
+    const mediaMode = socialPosts.length > 0 || emergencySignal;
 
     const resolvedSiteUrl = env?.PUBLIC_APP_URL
       ? String(env.PUBLIC_APP_URL)
@@ -1020,7 +1052,8 @@ export async function dispatchDailyNewsletterDigest({
         : undefined;
 
     // QUALITY GATE: Önce genel bir bülten içeriği oluşturup doğrulanmış öğe sayısını kontrol et
-    // (abone spesifik kişiselleştirme öncesi). Eğer < 2 gerçek öğe varsa gönderimi iptal et.
+    // (abone spesifik kişiselleştirme öncesi). Eğer 0 gerçek öğe varsa gönderimi iptal et;
+    // tek bir geçerli öğe bile bülten olarak yeterli sayılır.
     const qualityCheckContent = buildNewsletterEmailContent({
       now,
       monitorData,
@@ -1028,14 +1061,20 @@ export async function dispatchDailyNewsletterDigest({
       protocolMembers,
       protocolChanges,
       aiSummaries,
+      socialPosts,
+      mediaMode,
       subscriberDistricts: [], // genel kontrol için boş
       unsubscribeToken: "",
       siteUrl: resolvedSiteUrl,
     });
     const verifiedItemCount = countVerifiedDigestItems(qualityCheckContent);
-    if (verifiedItemCount < 2) {
+    if (verifiedItemCount < 1) {
       const warnMsg = `Quality gate failed: only ${verifiedItemCount} verified item(s) in digest; aborting dispatch.`;
       logger?.warn?.(`[Bülten] ${warnMsg}`);
+      console.warn("[Bülten] quality gate rejected", {
+        verified: verifiedItemCount,
+        ...(qualityCheckContent?.gateDiagnostics || {}),
+      });
       recordWarning("E-posta günlük bülten quality gate", warnMsg);
       return {
         ok: true,
@@ -1084,6 +1123,8 @@ export async function dispatchDailyNewsletterDigest({
           protocolMembers,
           protocolChanges,
           aiSummaries,
+          socialPosts,
+          mediaMode,
           subscriberDistricts: subscriber.districts,
           unsubscribeToken: subscriber.unsubscribe_token,
           siteUrl: resolvedSiteUrl,

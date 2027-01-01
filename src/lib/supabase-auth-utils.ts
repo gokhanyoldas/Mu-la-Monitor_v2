@@ -4,6 +4,9 @@
 export const AUTH_CONFIG_FALLBACK_MESSAGE =
   "Bağlantı adresi yapılandırması eksik — şimdilik Misafir Olarak Devam Et seçeneğini kullanabilirsiniz";
 
+export const NETWORK_ERROR_MESSAGE =
+  "Bağlantı hatası. İnternet bağlantınızı kontrol edip tekrar deneyin.";
+
 /**
  * `supabase.auth.signUp` için yalnızca temiz `window.location.origin` döndürür.
  * Hatalı alt yol, geçersiz karakter veya desteklenmeyen protokol üretilmesini engeller.
@@ -33,6 +36,14 @@ export function getSafeEmailRedirectOrigin(originInput?: string): string | undef
 }
 
 /**
+ * Basit ama güvenli e-posta doğrulaması: boşluk/@/tüm nokta kontrolü.
+ * Supabase'in validateEmail hatasını kullanıcıya göndermeden önce erken yakalar.
+ */
+export function isValidEmailAddress(value: string): boolean {
+  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value.trim());
+}
+
+/**
  * Supabase Auth hatalarını anlaşılır Türkçe mesajlara dönüştürür.
  * URL/yol veya bağlantı kaynaklı ham İngilizce hataları kullanıcı dostu açıklamaya çevirir.
  */
@@ -54,12 +65,36 @@ export function formatAuthErrorMessage(err: unknown): string {
     return "E-posta veya şifre hatalı";
   }
 
+  if (message === "Email not confirmed" || /email not confirmed/i.test(message)) {
+    return "E-posta adresiniz henüz doğrulanmamış. Lütfen e-posta adresinize gelen doğrulama bağlantısına tıklayın.";
+  }
+
+  if (message === "User already registered" || /user already registered/i.test(message)) {
+    return "Bu e-posta adresiyle bir hesap zaten var. Giriş yapmayı deneyin.";
+  }
+
+  if (/unable to validate email address|invalid email|email address is invalid|invalid signupemail/i.test(message)) {
+    return "Geçerli bir e-posta adresi girin.";
+  }
+
+  if (/auth weak password|password should be at least|password length/i.test(message)) {
+    return "Şifre en az 6 karakter olmalıdır.";
+  }
+
+  if (/database error saving new user|signup is disabled/i.test(message)) {
+    return "Kayıt oluşturulamadı. Lütfen tekrar deneyin.";
+  }
+
   if (
-    /invalid path specified in request url|invalid path|invalid request url|invalid url|err_invalid_url|failed to fetch|networkerror|fetch failed|load failed|enotfound|econnrefused/i.test(
+    /invalid path specified in request url|invalid path|invalid request url|invalid url|err_invalid_url/i.test(
       message
     )
   ) {
     return AUTH_CONFIG_FALLBACK_MESSAGE;
+  }
+
+  if (/failed to fetch|networkerror|fetch failed|load failed|enotfound|econnrefused/i.test(message)) {
+    return NETWORK_ERROR_MESSAGE;
   }
 
   return message;

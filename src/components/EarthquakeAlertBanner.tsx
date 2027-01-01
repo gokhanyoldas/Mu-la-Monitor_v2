@@ -5,12 +5,15 @@ import { formatQuakeLocation } from "@/hooks/useAISummary";
 import { formatRelativeTime } from "@/lib/time-utils";
 import { useMonitorStore } from "@/store/useMonitorStore";
 import { calculateDistanceKm } from "@/lib/geoUtils";
+import { formatMagnitude } from "@/lib/format";
+import { decodeHtmlEntities, inMuglaBBox, MUGLA_BBOX } from "@/lib/muglaRelevance";
 import { useUsgsEarthquakesQuery } from "@/queries/dashboardQueries";
 
 // Muğla merkez koordinatları
 const MUGLA_LAT = 37.2153;
 const MUGLA_LNG = 28.3636;
 const RADIUS_KM = 300; // 300km yarıçap (Ege + yakın çevre)
+const QUAKE_WINDOW_MS = 24 * 60 * 60 * 1000; // son 24 saat
 
 function distanceKm(lat1: number, lng1: number, lat2: number, lng2: number): number {
   return calculateDistanceKm({ lat: lat1, lng: lng1 }, { lat: lat2, lng: lng2 });
@@ -37,14 +40,24 @@ export const EarthquakeAlertBanner = () => {
   const [expanded, setExpanded] = useState(false);
 
   const { data } = useUsgsEarthquakesQuery({ radiusKm: RADIUS_KM, minMagnitude: 2.5 });
-  const quakes = useMemo(
-    () =>
-      (data?.quakes ?? []).map((q) => ({
+  const quakes = useMemo(() => {
+    const cutoff = Date.now() - QUAKE_WINDOW_MS;
+    return (data?.quakes ?? [])
+      .filter((q) => {
+        const t = new Date(q.time).getTime();
+        if (!Number.isFinite(t) || t < cutoff) return false;
+        // Strict Muğla bounding-box filter: exclude remote earthquakes
+        // (e.g. Chignik Alaska, Lluta Peru, Aktash Russia, Atka Alaska,
+        // Neiafu Tonga, Quebradillas Puerto Rico, Guaymate Dominican Republic)
+        if (!inMuglaBBox(q.lat, q.lng)) return false;
+        return true;
+      })
+      .map((q) => ({
         ...q,
-        place: q.place || (isEn ? "Unknown" : "Bilinmiyor"),
-      })),
-    [data?.quakes, isEn]
-  );
+        sourceName: "USGS",
+        place: decodeHtmlEntities(q.place || (isEn ? "Unknown" : "Bilinmiyor")),
+      }));
+  }, [data?.quakes, isEn]);
   const lastFetch = useMemo(
     () => (data?.fetchedAt ? new Date(data.fetchedAt) : null),
     [data?.fetchedAt]
@@ -52,8 +65,15 @@ export const EarthquakeAlertBanner = () => {
 
   useEffect(() => {
     if (!data?.quakes?.length) return;
-    useMonitorStore.getState().setEarthquakes(
-      data.quakes.map((f) => ({
+    const quakeItems = data.quakes
+      .filter((f) => {
+        const t = new Date(f.time).getTime();
+        if (!Number.isFinite(t) || t < Date.now() - QUAKE_WINDOW_MS || t > Date.now()) return false;
+        // Store yalnızca Muğla bounding-box içindeki depremleri içersin; uzaktaki
+        // coğrafyalara (Kalkan vb.) ait eski kayıtlarla KPI / Bildirim Merkezi açışmasın.
+        return inMuglaBBox(f.lat, f.lng);
+      })
+      .map((f) => ({
         id: f.id,
         magnitude: f.mag,
         location: f.place || (isEn ? "Unknown" : "Bilinmiyor"),
@@ -63,10 +83,30 @@ export const EarthquakeAlertBanner = () => {
         lng: f.lng,
         url: f.url,
         sourceName: "USGS",
-      })),
-      data.fetchedAt
-    );
-  }, [data, isEn]);
+      }));
+    useMonitorStore.getState().setEarthquakes(quakeItems, data.fetchedAt);
+
+    // Bildirim Merkezi ile deprem banner'ı aynı USGS kaynağını ve aynı kayıtları kullanır:
+    // kritik (M4+) son 24 saatlik depremler bir kez olarak merkezimize yazılır.
+    // Aynı Strict Muğla bounding-box filtresi uygulanır: uzak coğrafyalar (Carahue, Tonga,
+    // New Mexico, Perryville, Adak, Atka, Elfin Cove, Indonesia, Izu Islands vb.)
+    // bildirim merkezi'ne sızıp gelmez.
+    const cutoff = Date.now() - QUAKE_WINDOW_MS;
+    for (const q of data.quakes) {
+      if (!inMuglaBBox(q.lat, q.lng)) continue;
+      const occurredAt = new Date(q.time).getTime();
+      if (!Number.isFinite(occurredAt) || occurredAt < cutoff || occurredAt > Date.now()) continue;
+      if (q.mag < 4.0) continue;
+      useMonitorStore.getState().addCitizenAlert({
+        message: `Deprem: ${formatMagnitude(q.mag, lang)} - ${decodeHtmlEntities(q.place || "Bilinmiyor").replace(/,\s*Turkey$/i, ", Türkiye")}`,
+        severity: q.mag >= 5 ? "critical" : "warning",
+        timestamp: occurredAt,
+        sourceUrl: q.url,
+        sourceLabel: "USGS",
+        refId: `quake:${q.id}`,
+      });
+    }
+  }, [data, lang, isEn]);
 
   const visible = quakes.filter((q) => !dismissed.has(q.id));
   if (visible.length === 0) return null;
@@ -148,8 +188,11 @@ export const EarthquakeAlertBanner = () => {
               </span>
               <div className="flex-1 min-w-0">
                 <div className="flex items-center gap-2">
-                  <span className="text-[12px] font-mono font-bold tabular-nums-stat">M{q.mag.toFixed(1)}</span>
+                  <span className="text-[12px] font-mono font-bold tabular-nums-stat">{formatMagnitude(q.mag, lang)}</span>
                   <span className="text-[10px] font-mono opacity-85 truncate">{formattedPlace}</span>
+                  <span className="text-[9px] font-mono px-1 py-0.5 rounded border border-current/30 text-current/80">
+                    {q.sourceName || "USGS"}
+                  </span>
                 </div>
                 <div className="flex gap-2 text-[9px] font-mono opacity-70">
                   <span>

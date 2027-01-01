@@ -72,7 +72,7 @@ export const EnergyConsumptionPanel = () => {
   const resolvedConsumptionGwh =
     dailyConsumptionGwh ?? tabDailyConsumption ?? OFFICIAL_ENERGY_REFERENCE.dailyConsumptionGwh;
   const resolvedOutageCount =
-    activeOutageCount ?? tabActiveOutageCount ?? OFFICIAL_ENERGY_REFERENCE.activeOutageCount;
+    activeOutageCount ?? tabActiveOutageCount ?? (hasVerifiedLiveData ? OFFICIAL_ENERGY_REFERENCE.activeOutageCount : null);
 
   return (
     <DashboardPanel
@@ -109,8 +109,8 @@ export const EnergyConsumptionPanel = () => {
         />
         <StatCard
           label="Aktif Kesinti"
-          value={String(resolvedOutageCount)}
-          variant={resolvedOutageCount > 0 ? "destructive" : "primary"}
+          value={resolvedOutageCount === null ? "—" : String(resolvedOutageCount)}
+          variant={resolvedOutageCount === null ? "default" : resolvedOutageCount > 0 ? "destructive" : "primary"}
           info={
             activeOutageCount !== null
               ? isEn

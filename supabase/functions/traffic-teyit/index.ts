@@ -6,7 +6,8 @@
 // (type='traffic_verification') içine kaydedilir; kritik eşleşmeler alert_events'e gider.
 
 import { authorizeRequest, checkRateLimit, buildRateLimitResponse } from "../_shared/auth.ts";
-import { getServiceClient } from "../_shared/cache.ts";
+import { getServiceClient, saveRowIfChanged } from "../_shared/cache.ts";
+import { logCron, logError } from "../_shared/log.ts";
 import {
   isValidDistrictTrafficCorroboration,
   toTrafficNewsItem,
@@ -71,10 +72,25 @@ CANLI TIKANIKLIK:\n${expected}\n\nHABERLER:\n${headlines}`;
   if (!text) return false;
 
   const today = new Date().toISOString().split("T")[0];
-  await sb.from("ai_summaries").upsert(
-    { type: "traffic_verification", summary: text, generated_at: new Date().toISOString(), date: today },
-    { onConflict: "type,date" },
-  );
+  const saved = await saveRowIfChanged({
+    table: "ai_summaries",
+    match: { type: "traffic_verification", date: today },
+    row: {
+      type: "traffic_verification",
+      summary: text,
+      generated_at: new Date().toISOString(),
+      date: today,
+    },
+    hashInput: (row: any) => ({ type: row.type, summary: row.summary, date: row.date }),
+  });
+  if (saved.reason === "error") {
+    logError("traffic-teyit", new Error(saved.error ?? "ai_summaries write failed"), { type: "traffic_verification" });
+  }
+  logCron("traffic-teyit", saved.reason === "error" ? "partial" : "ok", {
+    type: "traffic_verification",
+    written: saved.written ? 1 : 0,
+    skipped: saved.skipped ? 1 : 0,
+  });
   return true;
 }
 

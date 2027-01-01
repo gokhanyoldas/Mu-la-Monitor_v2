@@ -154,7 +154,8 @@ describe("DataFreshnessBadge", () => {
       <DataFreshnessBadge source="TomTom" lastUpdated={null} mode="Canlı" />
     );
 
-    expect(screen.getByText("CANLI")).toBeInTheDocument();
+    // Timestamp yok ⇒ CANLI iddiası yapılamaz, Önbellek gösterilir.
+    expect(screen.getByText("ÖNBELLEK")).toBeInTheDocument();
     expect(screen.getByText("TomTom")).toBeInTheDocument();
     // Should not render "Invalid Date" or "NaN"
     expect(screen.queryByText(/Invalid Date/i)).not.toBeInTheDocument();
@@ -176,7 +177,8 @@ describe("DataFreshnessBadge", () => {
       <DataFreshnessBadge source="AFAD" lastUpdated={undefined} mode="Canlı" />
     );
 
-    expect(screen.getByText("CANLI")).toBeInTheDocument();
+    // Timestamp yok ⇒ CANLI iddiası yapılamaz, Önbellek gösterilir.
+    expect(screen.getByText("ÖNBELLEK")).toBeInTheDocument();
     expect(screen.getByText("AFAD")).toBeInTheDocument();
   });
 });

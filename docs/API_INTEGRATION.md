@@ -125,20 +125,23 @@ pg_cron ──► Edge Functions ──► live_data_cache ──► Realtime �
 `live_data_cache`, `alert_events`, `anomaly_alerts` ve `ai_summaries` tabloları
 `supabase_realtime` publication'ına eklenir (migration bunu idempotent yapar).
 
-### Gerekli Supabase Ayarları
+### Zamanlayıcı (pg_cron)
 
-```sql
--- pg_cron job'larının edge function'ları çağırabilmesi için (bir kez):
-alter database postgres set app.supabase_url = 'https://<proje-ref>.supabase.co';
-alter database postgres set app.anon_key = '<anon-public-key>';
-```
+Tüm tetikleyiciler Supabase `pg_cron` job'larından gelir
+(`supabase/migrations/*cron*.sql`; hardcoded proje URL + Vault secret
+`INTERNAL_FUNCTION_SECRET` deseni — `app.*` GUC deseni kaldırıldı).
 
-Edge function secret'ları:
-```bash
-supabase secrets set GEMINI_API_KEY=<gemini-key>   # ai-summary için
-```
+Özet (sınırlı, ücretsiz):
 
-### Yedek Zamanlayıcı (GitHub Actions)
+- `news-scrape` a/b/c/d: her 15 dk (staggered 0/3/7/11)
+- `data-scrape` hızlı katman: her 10 dk (weather, air_quality, earthquakes)
+- `data-scrape` orta katman: her 30 dk (economy, news, trends, road_works, energy_outages)
+- `data-scrape` yavaş katman: her 6 saat (dams, tourism, energy, real_estate)
+- `reference-data` trafik yoğunluğu: her 5 dk; sosyal toplama: her 15 dk
+- `transport-scrape` bus: her 30 dk; uçuşlar (adsb): her 15 dk
+- `spike-scan` / `anomaly-scan` / `traffic-verify` / `job-worker`: ayrı
+  dakika dilimleri; `executive-report` 07:00, `protocol-scrape` 05:17
 
-pg_cron kullanılamıyorsa `.github/workflows/data-pipeline.yml` aynı yenileme
-çağrılarını 30 dakikada bir yapar. Repo secrets: `SUPABASE_URL`, `SUPABASE_ANON_KEY`.
+Not: Bu doküman, pg_cron yok iken çalışan bir GitHub Actions
+`data-pipeline.yml` workflow'ı varsayar; repo'da böyle bir workflow
+mevcut değildir (yalnızca test ve güvenlik workflow'ları vardır).

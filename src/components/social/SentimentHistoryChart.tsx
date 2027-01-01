@@ -32,7 +32,7 @@ interface AnalysisForChart {
 }
 
 export function buildSentimentHistory(analyses: AnalysisForChart[]) {
-  const dayMap: Record<string, DayBucket> = {};
+  const dayMap: Record<string, DayBucket & { _ts: number }> = {};
   const platformMap: Record<string, PlatformBucket> = {};
 
   for (const item of analyses) {
@@ -41,14 +41,16 @@ export function buildSentimentHistory(analyses: AnalysisForChart[]) {
       : "neutral") as "positive" | "negative" | "neutral";
     const timestamp = item.published_at || item.collected_at || item.analyzed_at;
     if (timestamp && Number.isFinite(Date.parse(timestamp))) {
-      const day = new Date(timestamp).toLocaleDateString("tr-TR", {
+      const ts = Date.parse(timestamp);
+      const day = new Date(ts).toLocaleDateString("tr-TR", {
         timeZone: "Europe/Istanbul",
         day: "2-digit",
         month: "2-digit",
       });
-      if (!dayMap[day]) dayMap[day] = { date: day, positive: 0, negative: 0, neutral: 0, total: 0 };
+      if (!dayMap[day]) dayMap[day] = { date: day, positive: 0, negative: 0, neutral: 0, total: 0, _ts: ts };
       dayMap[day][sentiment]++;
       dayMap[day].total++;
+      dayMap[day]._ts = Math.min(dayMap[day]._ts, ts);
     }
 
     const platform = item.platform || "other";
@@ -58,7 +60,7 @@ export function buildSentimentHistory(analyses: AnalysisForChart[]) {
   }
 
   return {
-    daily: Object.values(dayMap),
+    daily: Object.values(dayMap).sort((a, b) => a._ts - b._ts).map(({ _ts, ...rest }) => rest),
     platforms: Object.values(platformMap).sort((a, b) => b.total - a.total),
   };
 }

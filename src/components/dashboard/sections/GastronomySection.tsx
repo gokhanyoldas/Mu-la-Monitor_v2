@@ -51,10 +51,14 @@ export const GastronomySection = () => {
   return (
     <div className="space-y-3">
       <DashboardPanel title="Gastronomi" icon={<UtensilsCrossed size={14} />} badge={isLive ? "CANLI" : "VERİ YOK"} badgeVariant={isLive ? "live" : "info"}>
-        {isLoading && !isLive && <Loader2 size={10} className="animate-spin text-muted-foreground mb-1" />}
+        {isLoading && !isLive && (
+          <div className="flex items-center justify-center py-4 text-[10px] font-mono text-muted-foreground/60">
+            Gastronomi verisi güncelleniyor…
+          </div>
+        )}
         {!isLive && !isLoading && (
           <div className="flex items-center justify-center py-4 text-[10px] font-mono text-muted-foreground/70">
-            Canlı gastronomi verisi bekleniyor
+            Canlı gastronomi verisi mevcut değil (VERİ YOK)
           </div>
         )}
         {!isLoading && isLive && (

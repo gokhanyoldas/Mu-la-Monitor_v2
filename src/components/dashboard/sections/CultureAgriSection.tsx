@@ -79,7 +79,7 @@ const HeritageAccordion = () => {
       </button>
       {open === id && (
         <div
-          className="px-2 pb-2 pt-1 space-y-1 bg-background/30 max-h-[140px] overflow-y-auto"
+          className="px-2 pb-2 pt-1 space-y-1 bg-background/30 max-h-[140px] overflow-y-auto scrollbar-thin"
           tabIndex={0}
           role="region"
           aria-label={t(label)}
@@ -92,7 +92,7 @@ const HeritageAccordion = () => {
 
   return (
     <div
-      className="space-y-1.5 max-h-[250px] overflow-y-auto pr-1"
+      className="space-y-1.5 max-h-[250px] overflow-y-auto pr-1 scrollbar-thin"
       tabIndex={0}
       role="region"
       aria-label={t("Kültür ve turizm alanları listesi")}
@@ -218,11 +218,76 @@ export const AgriculturePanel = () => {
   );
 };
 
+const TR_MONTHS: Record<string, number> = {
+  ocak: 1, oca: 1,
+  şubat: 2, şub: 2,
+  mart: 3, mar: 3,
+  nisan: 4, nis: 4,
+  mayıs: 5, may: 5,
+  haziran: 6, haz: 6,
+  temmuz: 7, tem: 7,
+  ağustos: 8, ağu: 8,
+  eylül: 9, eyl: 9,
+  ekim: 10, eki: 10,
+  kasım: 11, kas: 11,
+  aralık: 12, ara: 12,
+  jan: 1, feb: 2, apr: 4, jun: 6, jul: 7,
+  aug: 8, sep: 9, oct: 10, nov: 11, dec: 12,
+};
+
+/** "15 Ağu 2025", "Kas 2025", "15 Tem" biçimlerini tarih olarak ayıklar. */
+const parseEventDate = (value: string): Date | null => {
+  const raw = String(value ?? "").trim();
+  if (!raw || /can[lı]i|live/i.test(raw)) return null;
+
+  const full = raw.match(/^(\d{1,2})\s+([A-Za-zÇĞİÖŞÜÜöçğİ]+)\s+(\d{4})$/);
+  if (full) {
+    const day = Number(full[1]);
+    const month = TR_MONTHS[full[2].toLocaleLowerCase("tr-TR")];
+    if (!month) return null;
+    const date = new Date(Number(full[3]), month - 1, day);
+    return Number.isNaN(date.getTime()) ? null : date;
+  }
+
+  const monthYear = raw.match(/^([A-Za-zÇĞİÖŞÜÜöçğİ]+)\s+(\d{4})$/);
+  if (monthYear) {
+    const month = TR_MONTHS[monthYear[1].toLocaleLowerCase("tr-TR")];
+    if (!month) return null;
+    return new Date(Number(monthYear[2]), month - 1, 1);
+  }
+
+  const dayMonth = raw.match(/^(\d{1,2})\s+([A-Za-zÇĞİÖŞÜÜöçğİ]+)$/);
+  if (dayMonth) {
+    const day = Number(dayMonth[1]);
+    const month = TR_MONTHS[dayMonth[2].toLocaleLowerCase("tr-TR")];
+    if (!month) return null;
+    const now = new Date();
+    // Yıl belirtilmemiş etkinlikler geçerli yıl üzerinden hesaplanır. Geçmiş bir tarihse
+    // gelecek yıla taşınmaz (o zaman "geçmiş" olarak sınıflandırılır, "yaklaşan" olmaz).
+    const date = new Date(now.getFullYear(), month - 1, day);
+    return Number.isNaN(date.getTime()) ? null : date;
+  }
+
+  return null;
+};
+
 export const CultureEventsPanel = () => {
   const { lang, translate, t } = useTranslation();
   const isEn = lang === "en";
   const { data: cultureData, isLoading } = useLiveData<any>("culture", { refetchInterval: 24 * 60 * 60 * 1000 });
   const culture = cultureData || {};
+
+  const rawEvents: any[] = Array.isArray(culture.upcoming_events) ? culture.upcoming_events : [];
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+
+  const upcoming: any[] = [];
+  const past: any[] = [];
+  for (const event of rawEvents) {
+    const parsed = parseEventDate(event?.date);
+    if (parsed && parsed.getTime() < today.getTime()) past.push(event);
+    else upcoming.push(event);
+  }
 
   return (
     <DashboardPanel title="Kültür & Etkinlikler" icon={<Palette size={14} />} badge="Kültür-Turizm Bk. 2024" badgeVariant="info">
@@ -230,9 +295,9 @@ export const CultureEventsPanel = () => {
       <div className="grid grid-cols-2 gap-2 mb-2.5">
         <StatCard
           label="Aktif Etkinlik"
-          value={String(culture.active_events ?? 24)}
+          value={String(upcoming.length)}
           variant="accent"
-          info={isEn ? "Registered active cultural events across Muğla." : "Kültür ve Turizm Bakanlığı 2024 — şu an aktif/kayıtlı etkinlik sayısı."}
+          info={isEn ? "Upcoming cultural events only (past events moved to archive)." : "Yaklaşan etkinlik sayısı (geçmiş etkinlikler arşive alındı)."}
         />
         <StatCard
           label="Festival (Yıl)"
@@ -241,26 +306,43 @@ export const CultureEventsPanel = () => {
         />
       </div>
       <div
-        className="max-h-[160px] overflow-y-auto pr-0.5"
+        className="max-h-[160px] overflow-y-auto pr-0.5 scrollbar-thin"
         tabIndex={0}
         role="region"
         aria-label={t("Yaklaşan etkinlikler listesi")}
       >
-        <StatusList
-          items={(
-            culture.upcoming_events || [
-              { name: "Bodrum Bale Festivali", date: "15 Tem" },
-              { name: "Fethiye Müzik Fest.", date: "22 Tem" },
-              { name: "Marmaris Uluslar. Yarış", date: "3 Ağu" },
-              { name: "Milas Zeytin Festivali", date: "12 Kas" },
-            ]
-          ).map((e: any) => ({
-            label: translate(e.name),
-            value: translate(e.date),
-            status: "info" as const,
-          }))}
-        />
+        {upcoming.length > 0 ? (
+          <StatusList
+            items={upcoming.map((e: any) => ({
+              label: translate(e.name),
+              value: translate(e.date),
+              status: "info" as const,
+            }))}
+          />
+        ) : (
+          <p className="px-1 py-2 text-[10px] font-mono text-muted-foreground">
+            {isEn
+              ? "No upcoming cultural events loaded yet."
+              : "Yaklaşan etkinlik bilgisi henüz güncellenmedi."}
+          </p>
+        )}
       </div>
+      {past.length > 0 && (
+        <div className="mt-2 border-t border-border/30 pt-1.5">
+          <div className="mb-1 text-[8px] font-mono uppercase tracking-wider text-muted-foreground/70">
+            {isEn ? `Past events (${past.length})` : `Geçmiş etkinlikler (${past.length})`}
+          </div>
+          <div className="max-h-[72px] overflow-y-auto pr-0.5 opacity-70 scrollbar-thin">
+            <StatusList
+              items={past.map((e: any) => ({
+                label: translate(e.name),
+                value: translate(e.date),
+                status: "info" as const,
+              }))}
+            />
+          </div>
+        </div>
+      )}
       {culture.source && (
         <div className="tech-meta-only text-[8px] font-mono text-muted-foreground mt-1.5 text-right">
           {isEn ? "Source" : "Kaynak"}: {translate(String(culture.source))}

@@ -6,6 +6,7 @@ import { DashboardPanel } from "@/components/dashboard/DashboardPanel";
 import { useAuth } from "@/hooks/useAuth";
 import { useTranslation } from "@/hooks/useTranslation";
 import { SmartCard } from "@/components/intelligence/SmartCard";
+import { formatCompact, formatNumber } from "@/lib/format";
 import { Button } from "@/components/ui/button";
 import { AISummaryCard } from "@/components/AISummaryCard";
 import { RealtimeAlertBanner } from "@/components/RealtimeAlertBanner";
@@ -16,6 +17,9 @@ import { CityMap } from "@/components/map/CityMap";
 // Lazy-loaded admin-specific panels
 const AdminMetricsPanel = React.lazy(
   () => import("@/components/admin/AdminMetricsPanel").then((m) => ({ default: m.AdminMetricsPanel }))
+);
+const MetricFreshnessPanel = React.lazy(
+  () => import("@/components/dashboard/sections/MetricFreshnessPanel").then((m) => ({ default: m.MetricFreshnessPanel }))
 );
 const SystemHealthPanel = React.lazy(
   () => import("@/components/admin/SystemHealthPanel").then((m) => ({ default: m.SystemHealthPanel }))
@@ -181,7 +185,9 @@ export default function ManagementDashboard() {
                 <div className="p-3">
                   <div className="text-[9px] font-mono text-muted-foreground">{t("NÜFUS")}</div>
                   <div className="text-2xl font-mono font-bold tabular-nums-stat text-foreground mt-1">
-                    {demoData?.population ?? "1.07M"}
+                    {demoData?.population != null
+                      ? formatNumber(demoData.population, lang)
+                      : formatCompact(1_070_000, lang)}
                   </div>
                   <div className="text-[8px] font-mono text-muted-foreground/60 mt-1">{t("TÜİK 2024 ADNKS")}</div>
                 </div>
@@ -232,6 +238,9 @@ export default function ManagementDashboard() {
             {/* Admin-specific operational panels */}
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-5 items-start">
               <div className="flex flex-col space-y-5">
+                <Suspense fallback={<div className="h-64 animate-pulse bg-muted/40 rounded-lg" />}>
+                  <MetricFreshnessPanel collapsible defaultOpen={false} />
+                </Suspense>
                 <Suspense fallback={<div className="h-64 animate-pulse bg-muted/40 rounded-lg" />}>
                   <AdminMetricsPanel />
                 </Suspense>

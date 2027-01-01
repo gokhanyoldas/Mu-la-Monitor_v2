@@ -111,7 +111,7 @@ export function AdminMetricsPanel() {
 
   useEffect(() => {
     fetchMetrics();
-    const interval = setInterval(fetchMetrics, 60 * 1000); // Refresh every minute
+    const interval = setInterval(fetchMetrics, 5 * 60 * 1000); // Refresh every 5 minutes
     return () => clearInterval(interval);
   }, [fetchMetrics]);
 

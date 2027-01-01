@@ -44,8 +44,12 @@ export function isOriginAllowed(origin: string | null): boolean {
   const allowed = getAllowedOrigins();
   if (allowed.includes(clean)) return true;
 
-  // Vercel preview/prod alt alan adları (yalnızca proje ön ekine sahip güvenli HTTPS)
-  if (/^https:\/\/mu-la-monitor[-a-z0-9]*\.vercel\.app$/i.test(clean)) {
+  // İzin verilen Vercel origin'leri (yalnızca bu proje):
+  //   - üretim: https://muglamonitor.vercel.app
+  //   - preview: https://muglamonitor-<suffix>-gokhanyoldas48-7273s-projects.vercel.app
+  // Başka origin'lere (diğer projeler, rastgele *.vercel.app) izin verilmez.
+  if (clean === "https://muglamonitor.vercel.app") return true;
+  if (/^https:\/\/muglamonitor-[a-z0-9-]+-gokhanyoldas48-7273s-projects\.vercel\.app$/i.test(clean)) {
     return true;
   }
   return false;

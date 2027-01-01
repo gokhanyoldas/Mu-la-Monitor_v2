@@ -24,7 +24,7 @@ export const IntelligenceFeed = () => {
 
   useEffect(() => {
     loadIntelligence();
-    const interval = setInterval(loadIntelligence, 30000);
+    const interval = setInterval(loadIntelligence, 5 * 60 * 1000);
     return () => clearInterval(interval);
   }, []);
 

@@ -3,6 +3,7 @@
 // Kaynak: Google Places API (ücretsiz 28K req/ay) + OpenStreetMap Overpass (ücretsiz)
 
 import { getCorsHeaders, handleCorsPreflight } from '../_shared/cors.ts';
+import { logError } from '../_shared/log.ts';
 
 const MUGLA_LAT = 37.2153;
 const MUGLA_LON = 28.3636;
@@ -141,7 +142,7 @@ Deno.serve(async (req: Request) => {
       { headers: { ...cors, 'Content-Type': 'application/json' } }
     );
   } catch (error: any) {
-    console.error('venue-occupancy error:', error);
+    logError('venue-occupancy', error, { phase: 'handler' });
     return new Response(
       JSON.stringify({ success: false, error: error.message, venues: [] }),
       { status: 500, headers: { ...cors, 'Content-Type': 'application/json' } }

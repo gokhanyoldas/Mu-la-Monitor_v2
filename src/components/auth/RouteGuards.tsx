@@ -1,4 +1,4 @@
-import { Navigate, useLocation, Outlet } from "react-router-dom";
+import { Navigate, useLocation, useNavigate, Outlet } from "react-router-dom";
 import { useAuth } from "@/hooks/useAuth";
 import { Loader2, Lock, ArrowLeft, Home } from "lucide-react";
 import { useTranslation } from "@/hooks/useTranslation";
@@ -52,6 +52,7 @@ export function ProtectedRoute({
 }: ProtectedRouteProps) {
   const { role, isLoading, isAuthenticated, isGuest } = useAuth();
   const location = useLocation();
+  const navigate = useNavigate();
   const { t } = useTranslation();
 
   if (isLoading) {
@@ -79,11 +80,11 @@ export function ProtectedRoute({
             {t("Bu sayfayı görüntülemek için giriş yapmanız veya yetkili bir rolle (yönetici/analist) oturum açmanız gerekir.")}
           </p>
           <div className="flex flex-col sm:flex-row gap-3 justify-center">
-            <Button onClick={() => window.location.href = `/auth?redirect=${encodeURIComponent(location.pathname)}`} className="gap-2">
+            <Button onClick={() => navigate(`/auth?redirect=${encodeURIComponent(location.pathname)}`, { replace: true })} className="gap-2">
               <Lock className="w-4 h-4" />
               {t("Giriş Yap")}
             </Button>
-            <Button variant="outline" onClick={() => window.location.href = "/"} className="gap-2">
+            <Button variant="outline" onClick={() => navigate("/")} className="gap-2">
               <ArrowLeft className="w-4 h-4" />
               {t("Ana Sayfaya Dön")}
             </Button>
@@ -106,7 +107,7 @@ export function ProtectedRoute({
           <p className="text-sm text-muted-foreground mb-6">
             {t("Bu alana erişim yetkiniz bulunmuyor. Sadece yönetici ve analist rolleri bu alana girebilir.")}
           </p>
-          <Button variant="outline" onClick={() => window.location.href = "/"} className="gap-2">
+          <Button variant="outline" onClick={() => navigate("/")} className="gap-2">
             <Home className="w-4 h-4" />
             {t("Vatandaş Görünümüne Dön")}
           </Button>

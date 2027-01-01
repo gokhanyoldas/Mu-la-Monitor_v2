@@ -78,10 +78,11 @@ describe("Sectoral Grounding v2: Ekonomi (Bütçe/MUSKİ), Turizm (Doluluk/Yolcu
 
   it("matches the exact required queries across frontend service and autonomous agent", () => {
     expect(TOPIC_GROUNDING_QUERIES.economy_budget.query).toContain('"MUSKİ"');
-    expect(TOPIC_GROUNDING_QUERIES.economy_budget.query).toContain("bütçe milyar TL OR ihale 2026 OR 2027");
+    const year = new Date().getFullYear();
+    expect(TOPIC_GROUNDING_QUERIES.economy_budget.query).toContain(`bütçe milyar TL OR ihale ${year} OR ${year + 1}`);
     expect(SECTOR_TOPIC_QUERIES.economy_budget).toBe(TOPIC_GROUNDING_QUERIES.economy_budget.query);
 
-    expect(TOPIC_GROUNDING_QUERIES.tourism_occupancy.query).toContain("Dalaman Havalimanı yolcu 2026");
+    expect(TOPIC_GROUNDING_QUERIES.tourism_occupancy.query).toContain(`Dalaman Havalimanı yolcu ${year}`);
     expect(SECTOR_TOPIC_QUERIES.tourism_occupancy).toBe(TOPIC_GROUNDING_QUERIES.tourism_occupancy.query);
 
     expect(TOPIC_GROUNDING_QUERIES.security_quakes.query).toContain("trafik kazası");
@@ -264,6 +265,7 @@ describe("Sectoral Grounding v2: Ekonomi (Bütçe/MUSKİ), Turizm (Doluluk/Yolcu
   });
 
   it("3. Güvenlik: ingests daily asayiş, trafik kazası, Sahil Güvenlik, and yangın incidents and updates SecurityOverviewPanel & EmergencyPanel with zero static 485/128", async () => {
+    const todayIso = new Date().toISOString().slice(0, 10);
     const apiPayload = await executeTopicGrounding("security_quakes", "test-key", {
       spacingMs: 0,
       generateContent: async () => ({
@@ -276,7 +278,7 @@ describe("Sectoral Grounding v2: Ekonomi (Bütçe/MUSKİ), Turizm (Doluluk/Yolcu
               severity: "yuksek",
               sourceName: "OGM / AA",
               sourceUrl: "https://www.aa.com.tr/milas-yangin",
-              publishedDate: "2026-11-25",
+              publishedDate: todayIso,
               confidence: "high",
             },
             {
@@ -286,7 +288,7 @@ describe("Sectoral Grounding v2: Ekonomi (Bütçe/MUSKİ), Turizm (Doluluk/Yolcu
               severity: "normal",
               sourceName: "Yerel Basın",
               sourceUrl: "https://muglagazetesi.com.tr/sakar-kaza",
-              publishedDate: "2026-11-25",
+              publishedDate: todayIso,
               confidence: "high",
             },
             {
@@ -296,7 +298,7 @@ describe("Sectoral Grounding v2: Ekonomi (Bütçe/MUSKİ), Turizm (Doluluk/Yolcu
               severity: "normal",
               sourceName: "Sahil Güvenlik",
               sourceUrl: "https://www.sg.gov.tr/datca-kurtarma",
-              publishedDate: "2026-11-25",
+              publishedDate: todayIso,
               confidence: "high",
             },
           ],

@@ -24,6 +24,17 @@ export const AGENT_MODEL = "gemini-3.5-flash-lite";
 export const AGENT_SOURCE = "autonomous-intel-agent";
 export const MONTHLY_FREE_GROUNDING_QUOTA = 1500;
 
+// Gemini free-tier HTTP 429 model fallback chain.
+// Ücretsiz kota (RESOURCE_EXHAUSTED) tükendiğinde bu listedeki sıradaki modele geçilir.
+// `GEMINI_MODEL_FALLBACK_CHAIN` ortam değişkeni ile virgülle ayrılmış özel liste
+// tanımlanabilir (örn. "gemini-3.5-flash-lite,gemini-3.1-flash-lite,gemini-3.8-flash").
+export const GEMINI_MODEL_FALLBACK_CHAIN = [
+  "gemini-3.5-flash-lite",
+  "gemini-3.1-flash-lite",
+  "gemini-3.8-flash",
+  "gemini-4-hydrogen",
+];
+
 // Günün Özeti'nin kullandığı görünür uyarı sınırı: bültenin `Güncel Uyarılar (6)` bölümüyle
 // birebir hizalıdır; özet asla daha fazla uyarı sayıp listeden fazla gösteremez.
 export const SUMMARY_VISIBLE_ALERT_LIMIT = 6;

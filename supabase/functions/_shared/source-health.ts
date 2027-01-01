@@ -41,8 +41,8 @@ export async function loadOpenCircuitNames(
         open.add(row.source_name);
       }
     }
-  } catch (err) {
-    console.debug("[source-health] loadOpenCircuitNames atlandı:", err);
+  } catch {
+    // Sağlık kaydı okunamazsa açık devre kesici olmadan devam et.
   }
   return open;
 }
@@ -64,7 +64,7 @@ export async function recordSourceHealth(
       p_error: input.error ?? null,
       p_latency_ms: input.latencyMs ?? null,
     });
-  } catch (err) {
-    console.debug(`[source-health] kayıt başarısız (${input.name}):`, err);
+  } catch {
+    // Kayıt başarısızsa heartbeat yalnızca kaçar; yanıtı bozmasın.
   }
 }

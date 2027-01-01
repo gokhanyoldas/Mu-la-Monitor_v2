@@ -3,11 +3,11 @@ import { StatCard } from "../StatCard";
 import { MiniChart } from "../MiniChart";
 import { StatusList } from "../StatusList";
 import { Gauge } from "../Gauge";
+import { DataOriginBadge } from "../DataOriginBadge";
 import { Plane, Hotel, UtensilsCrossed, Loader2 } from "lucide-react";
 import { useOptionalUnifiedIntelligence } from "@/contexts/UnifiedIntelligenceContext";
 import { useTranslation } from "@/hooks/useTranslation";
 import { useTourismIntelligence, formatShortTurkishDate } from "@/services/topicGroundingService";
-import { DataOriginBadge } from "../DataOriginBadge";
 import { useMonitorStore, selectTourismOverride, selectMonitorTabs } from "@/store/useMonitorStore";
 import { formatRelativeTime } from "@/lib/time-utils";
 import {
@@ -15,6 +15,12 @@ import {
   readMonitorTabMetricNumber,
   readMonitorTabMetricString,
 } from "@/data/officialReferenceData";
+
+const isWithinLastHours = (iso: string | undefined, hours: number): boolean => {
+  if (!iso) return false;
+  const ts = new Date(iso).getTime();
+  return Number.isFinite(ts) && Date.now() - ts <= hours * 60 * 60 * 1000;
+};
 
 const touristDataTr = [
   { name: "Oca", value: 45 }, { name: "Şub", value: 52 }, { name: "Mar", value: 78 },
@@ -78,16 +84,18 @@ export const TourismMovementPanel = () => {
   const resolvedCruiseShips =
     cruiseShips ?? tabCruiseShips ?? OFFICIAL_TOURISM_REFERENCE.cruiseShips;
 
+  const tourismIsLive =
+    hasVerifiedLiveData && isWithinLastHours(latestMeasuredAt, 24);
+
   return (
     <DashboardPanel
       title="Turizm"
       icon={<Plane size={14} />}
-      badge={hasVerifiedLiveData ? "GÜNCEL" : "REFERANS VERİ"}
-      badgeVariant={hasVerifiedLiveData ? "active" : "info"}
+      badge={tourismIsLive ? "GÜNCEL" : "REFERANS VERİ"}
+      badgeVariant={tourismIsLive ? "active" : "info"}
       count={headlines.length > 0 ? headlines.length : undefined}
     >
-      <DataOriginBadge origin="reference" className="mb-2" />
-      {isLoading && !hasVerifiedLiveData && (
+      {isLoading && !tourismIsLive && (
         <Loader2 size={10} className="animate-spin text-muted-foreground mb-1" />
       )}
       {tourismRisks.length > 0 && (
@@ -98,6 +106,7 @@ export const TourismMovementPanel = () => {
           <div className="text-foreground/90 mt-0.5">{translate(tourismRisks[0].detail)}</div>
         </div>
       )}
+      <DataOriginBadge origin="reference" className="mb-2" />
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 mb-3">
         <StatCard
           label="Yıllık Turist"
@@ -220,35 +229,51 @@ export const AccommodationPanel = () => {
   const resolvedTotalBeds =
     totalBedsK ?? tabTotalBeds ?? OFFICIAL_TOURISM_REFERENCE.totalBedsK;
 
+  const occupancyIsLive =
+    hasVerifiedOccupancy && isWithinLastHours(latestMeasuredAt, 24);
+
   return (
     <DashboardPanel
       title="Konaklama"
       icon={<Hotel size={14} />}
-      badge={tourismRisks.length > 0 ? "ŞANTİYE RİSKİ" : hasVerifiedOccupancy ? "GÜNCEL" : "REFERANS VERİ"}
-      badgeVariant={tourismRisks.length > 0 ? "warning" : hasVerifiedOccupancy ? "active" : "info"}
+      badge={tourismRisks.length > 0 ? "ŞANTİYE RİSKİ" : occupancyIsLive ? "GÜNCEL" : "REFERANS VERİ"}
+      badgeVariant={tourismRisks.length > 0 ? "warning" : occupancyIsLive ? "active" : "info"}
     >
-      <DataOriginBadge origin="reference" className="mb-2" />
-      {isLoading && !hasVerifiedOccupancy && (
+      {isLoading && !occupancyIsLive && (
         <Loader2 size={10} className="animate-spin text-muted-foreground mb-1" />
       )}
-      <div className="flex items-center justify-around gap-3 mb-3">
-        <Gauge value={resolvedOccupancy} max={100} label="Otel Doluluk" variant="accent" />
-        <div className="min-w-[120px] flex-1 max-w-[180px]">
-          <StatCard
-            label="Toplam Yatak"
-            value={resolvedTotalBeds}
-            info={
-              totalBedsK
-                ? isEn
-                  ? "Ministry of Culture & Tourism registered bed capacity."
-                  : "Kültür ve Turizm Bakanlığı kayıtlı yatak kapasitesi."
-                : isEn
-                ? `Reference data · ${OFFICIAL_TOURISM_REFERENCE.totalBedsSource}.`
-                : `REFERANS VERİ · ${OFFICIAL_TOURISM_REFERENCE.totalBedsSource}.`
-            }
-          />
+      {resolvedOccupancy === null && resolvedTotalBeds === null ? (
+        <div
+          className="mb-3 rounded border border-dashed border-border/70 bg-muted/10 px-3 py-4 text-center"
+          data-testid="tourism-occupancy-unavailable"
+        >
+          <div className="text-[10px] font-mono font-bold text-muted-foreground">
+            {isEn ? "Live hotel occupancy unavailable" : "Canlı otel doluluk ölçümü yok"}
+          </div>
+          <div className="mt-1 text-[9px] font-mono text-muted-foreground/80">
+            {translate(occupancySourceSummary)}
+          </div>
         </div>
-      </div>
+      ) : (
+        <div className="flex items-center justify-around gap-3 mb-3">
+          <Gauge value={resolvedOccupancy ?? 0} max={100} label="Otel Doluluk" variant="accent" />
+          <div className="min-w-[120px] flex-1 max-w-[180px]">
+            <StatCard
+              label="Toplam Yatak"
+              value={resolvedTotalBeds ?? "—"}
+              info={
+                totalBedsK
+                  ? isEn
+                    ? "Ministry of Culture & Tourism registered bed capacity."
+                    : "Kültür ve Turizm Bakanlığı kayıtlı yatak kapasitesi."
+                  : isEn
+                  ? `Reference data · ${OFFICIAL_TOURISM_REFERENCE.totalBedsSource}.`
+                  : `REFERANS VERİ · ${OFFICIAL_TOURISM_REFERENCE.totalBedsSource}.`
+              }
+            />
+          </div>
+        </div>
+      )}
       {districtRates.length > 0 && (
         <div className="grid grid-cols-2 gap-1.5 mb-2">
           {districtRates.map((r) => (

@@ -43,7 +43,7 @@ export const DISTRICTS: District[] = [
     slug: "fethiye",
     name: "Fethiye",
     lat: 36.622, lng: 29.126, type: "coastal", emoji: "🧿",
-    aliases: ["fethiye", "göcek", "ölüdeniz", "olüdeniz", "hisarönü", "ovacık", "çalış", "babadağ", "kayaköy"],
+    aliases: ["fethiye", "göcek", "ölüdeniz", "hisarönü", "ovacık", "çalış", "babadağ", "kayaköy"],
     population: 165000, area_km2: 3062,
     description: "Mavi yolculuğun kalbi, tarihi Likya yolu başlangıcıdır.",
     tags: ["turizm", "doğa", "tarih", "deniz", "yamaç paraşütü"],
@@ -59,7 +59,7 @@ export const DISTRICTS: District[] = [
   },
   {
     slug: "merkez",
-    name: "Muğla Merkez",
+    name: "Menteşe",
     lat: 37.215, lng: 28.364, type: "inland", emoji: "🏢",
     aliases: ["muğla", "mugla", "merkez", "menteşe", "mentese", "kötekli", "yeniköy", "bayır"],
     population: 110000, area_km2: 3197,
@@ -131,7 +131,7 @@ export const DISTRICTS: District[] = [
   },
   {
     slug: "kavaklidere",
-    name: "Kavaklidere",
+    name: "Kavaklıdere",
     lat: 37.450, lng: 28.366, type: "inland", emoji: "🌳",
     aliases: ["kavaklidere", "kavaklıdere", "menteşe mahallesi", "çayboyu", "salkım"],
     population: 11000, area_km2: 632,

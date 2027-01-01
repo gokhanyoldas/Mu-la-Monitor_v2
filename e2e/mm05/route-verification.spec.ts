@@ -57,4 +57,9 @@ test('Fethiye → Bodrum rotası geçerli rota sonucu verir, hata banner görün
 
   // Rota özeti içinde Fethiye → Bodrum bilgisi geçmeli
   await expect(page.locator('body')).toContainText('Fethiye → Bodrum');
+
+  // Otomatik keşfedilen transfer alternatifleri görünmeli (Fethiye → Bodrum
+  // için en az bir aktarma noktası içeren alternatifler, adım ayrıştırılmış).
+  await expect(page.getByTestId('transfer-alternatives')).toBeVisible({ timeout: 20_000 });
+  await expect(page.locator('body')).toContainText('Aktarma:');
 });

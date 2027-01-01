@@ -58,12 +58,14 @@ export interface TrafficDensitySnapshot {
   isReference?: boolean;
   fetched_at?: string;
   updated_at?: string;
+  last_checked_at?: string;
 }
 
 // Map reference data types to their edge function
 const REFERENCE_TYPES = new Set<DataType>([
   "demographics", "education", "health", "agriculture",
   "traffic_density", "gastronomy", "budget", "culture", "life_quality",
+  "air_quality",
 ]);
 
 async function fetchWithTimeout(
@@ -236,19 +238,173 @@ async function fetchDirectPublicFallback<T>(
 // Last-known-good value from the persistent live_data_cache table.
 // Used when the edge function is unreachable, so the dashboard
 // still renders the latest snapshot instead of going blank.
+function parseTime(value: unknown): number {
+  if (typeof value !== "string" || value.trim() === "") return Number.NaN;
+  const ms = Date.parse(value);
+  return Number.isFinite(ms) ? ms : Number.NaN;
+}
+
+/**
+ * Combine the live Edge Function response with the persistent cache row without
+ * letting an older cache row overwrite a newer payload. Freshness is derived
+ * from fetched_at/expires_at, never from a `stale:false` flag inside a payload
+ * that may be old (the write-before bug that froze traffic_density at 2026-12-16).
+ */
+export function mergeLivePayload<T>(
+  payload: T | null,
+  cacheRow: {
+    data?: unknown;
+    fetched_at?: string | null;
+    expires_at?: string | null;
+    last_checked_at?: string | null;
+    error?: string | null;
+    stale?: boolean | null;
+} | null,
+  type: DataType,
+): T | null {
+  if (!payload) return null;
+  const payloadObj = payload as Record<string, unknown>;
+  const cacheData = (cacheRow?.data ?? {}) as Record<string, unknown>;
+  const payloadFetchedAt =
+    typeof payloadObj.fetched_at === "string" ? payloadObj.fetched_at : null;
+  const cacheFetchedAt = cacheRow?.fetched_at ?? null;
+  const cacheLastCheckedAt = cacheRow?.last_checked_at ?? null;
+  const payloadMs = parseTime(payloadFetchedAt);
+  const cacheMs = parseTime(cacheFetchedAt);
+  const usePayloadFresh =
+    Number.isFinite(payloadMs) && (!Number.isFinite(cacheMs) || payloadMs >= cacheMs);
+  const chosenFetchedAt = usePayloadFresh ? payloadFetchedAt : cacheFetchedAt ?? payloadFetchedAt;
+
+  // Cache supplies fields the live handler may omit; live fields always win.
+  const merged: Record<string, unknown> = { ...cacheData, ...payloadObj };
+  const ttlMs =
+    type === "traffic_density"
+      ? 10 * 60 * 1000
+      : REFERENCE_TYPES.has(type)
+        ? 30 * 60 * 1000
+        : 5 * 60 * 1000;
+
+  // Tazelik için last_checked_at (son başarılı poll) öncekidir; sütun henüz
+  // yoksa (migration henüz uygulanmamışsa) fetched_at'e düşülür. Son kullanma
+  // zamanı last_checked_at + TTL'dir; cacheRow.expires_at okunmaz.
+  const checkedMs = parseTime(cacheLastCheckedAt ?? (usePayloadFresh ? payloadFetchedAt : cacheFetchedAt ?? payloadFetchedAt));
+  const expiresMs = Number.isFinite(checkedMs) ? checkedMs + ttlMs : Number.NaN;
+  const chosenExpiresAt = Number.isFinite(expiresMs) ? new Date(expiresMs).toISOString() : null;
+  const ageMs = Number.isFinite(checkedMs) ? Date.now() - checkedMs : Number.POSITIVE_INFINITY;
+  // Hata / stale bayrağı cacheRow üzerinden de gelir (data içeriğinde değil).
+  const cacheError = (cacheRow as { error?: string | null })?.error;
+  const cacheStaleFlag = (cacheRow as { stale?: boolean })?.stale;
+  const stale =
+    !Number.isFinite(checkedMs) ||
+    ageMs > ttlMs ||
+    (Number.isFinite(expiresMs) && Date.now() >= expiresMs) ||
+    cacheStaleFlag === true ||
+    merged.stale === true ||
+    cacheError != null ||
+    merged.error != null;
+  const isRealTime =
+    !stale && merged.is_real_time !== false && merged.isReference !== true && merged.is_reference !== true;
+
+  // Kartlardaki ölçüm tarihi (fetched_at) değişmez: sadece tazelik hesaplaması
+  // last_checked_at üzerinden yapılır.
+  return {
+    ...merged,
+    fetched_at: chosenFetchedAt ?? null,
+    expires_at: chosenExpiresAt ?? null,
+    stale: stale,
+    is_real_time: isRealTime,
+  } as T;
+}
+function cacheTtlMs(type: DataType): number {
+  if (type === "traffic_density") return 10 * 60 * 1000;
+  return REFERENCE_TYPES.has(type) ? 30 * 60 * 1000 : 5 * 60 * 1000;
+}
+
 async function readPersistentCache<T>(type: DataType): Promise<T | null> {
   if (!isSupabaseRuntimeAvailable(isSupabaseClientConfigured)) return null;
-  const { data, error } = await supabase
-    .from("live_data_cache")
-    .select("data, fetched_at")
-    .eq("data_type", type)
-    .maybeSingle();
-  if (error) {
-    markSupabaseUnavailableIfFatal(error, `live_data_cache:${type}`);
+
+  const cacheRow = await selectLiveCacheRow(type);
+  if (cacheRow == null || !cacheRow.data) {
+    markSupabaseUnavailableIfFatal(null, `live_data_cache:${type}`);
     return null;
   }
-  if (!data?.data) return null;
-  return { ...(data.data as object), stale: true, fetched_at: data.fetched_at } as T;
+
+  // Tazelik: last_checked_at (son başarılı poll) öncekidir; yoksa fetched_at.
+  const checkedMs = parseTime(cacheRow.last_checked_at ?? cacheRow.fetched_at);
+  const ttlMs = cacheTtlMs(type);
+  const expiresMs = Number.isFinite(checkedMs) ? checkedMs + ttlMs : Number.NaN;
+  const ageMs = Number.isFinite(checkedMs) ? Date.now() - checkedMs : Number.POSITIVE_INFINITY;
+  const cachedData = cacheRow.data as { error?: unknown; stale?: boolean; is_real_time?: boolean; isReference?: boolean; is_reference?: boolean } | null;
+  const dataError = cachedData?.error;
+  const dataStale = cachedData?.stale === true;
+  const stale =
+    !Number.isFinite(checkedMs) ||
+    ageMs > ttlMs ||
+    (Number.isFinite(expiresMs) && Date.now() >= expiresMs) ||
+    cacheRow.error != null ||
+    dataError != null ||
+    dataStale;
+  // Son kullanma zamanı last_checked_at + TTL; eski expires_at stale yapmaz.
+  const chosenExpiresAt = Number.isFinite(expiresMs) ? new Date(expiresMs).toISOString() : null;
+  const isReference = cachedData?.isReference === true || cachedData?.is_reference === true;
+  const isRealTime = !stale && !isReference && cachedData?.is_real_time !== false;
+  return {
+    ...(cacheRow.data as object),
+    stale,
+    fetched_at: cacheRow.fetched_at,
+    expires_at: chosenExpiresAt,
+    is_real_time: isRealTime,
+  } as T;
+}
+
+/**
+ * `live_data_cache` tek satırını okur. `last_checked_at` sütunu migration
+ * henüz uygulanmamışsa olmayabilir; bu durumda sütunsuz bir select'e düşülür
+ * (sorgu kırılmaz).
+ */
+async function selectLiveCacheRow(type: DataType): Promise<{
+  data?: unknown;
+  fetched_at?: string | null;
+  expires_at?: string | null;
+  last_checked_at?: string | null;
+  error?: string | null;
+} | null> {
+  let error: { message: string } | null = null;
+  const { data: firstData, error: firstError } = await supabase
+    .from("live_data_cache")
+    .select("data, fetched_at, expires_at, last_checked_at, error")
+    .eq("data_type", type)
+    .maybeSingle();
+
+  if (!firstError && firstData) {
+    return firstData as {
+      data?: unknown;
+      fetched_at?: string | null;
+      expires_at?: string | null;
+      last_checked_at?: string | null;
+      error?: string | null;
+    };
+  }
+
+  error = firstError ?? null;
+  if (error && String(error.message).includes("last_checked_at")) {
+    const { data: secondData, error: secondError } = await supabase
+      .from("live_data_cache")
+      .select("data, fetched_at, expires_at, error")
+      .eq("data_type", type)
+      .maybeSingle();
+    if (!secondError && secondData) {
+      return secondData as {
+        data?: unknown;
+        fetched_at?: string | null;
+        expires_at?: string | null;
+        last_checked_at?: string | null;
+        error?: string | null;
+      };
+    }
+    error = secondError ?? error;
+  }
+  return null;
 }
 
 export function liveDataQueryKey(type: DataType, extraBody?: Record<string, unknown>) {
@@ -291,7 +447,17 @@ export function liveDataQueryOptions<T = any>(
               resolved = await readPersistentCache<T>(type);
             }
           } else {
-            resolved = (data?.data as T) ?? null;
+            const payload = (data?.data as T) ?? null;
+            if (payload) {
+              // Merge the persistent row without letting an older fetched_at win.
+              // The old code spread cache data over the live payload and forced
+              // the old cache fetched_at, so an unchanged-write (frozen) row was
+              // displayed as current even though the handler returned fresh data.
+              const cacheRow = await selectLiveCacheRow(type);
+              resolved = mergeLivePayload<T>(payload, cacheRow, type) ?? payload;
+            } else {
+              resolved = null;
+            }
           }
         }
       }
@@ -309,7 +475,11 @@ export function liveDataQueryOptions<T = any>(
       (type === "traffic_density"
         ? 10 * 60 * 1000
         : REFERENCE_TYPES.has(type)
-          ? 60 * 60 * 1000
+          // air_quality TTL'i (30 dk) ile cron yenileme aralığı (refresh-live-fast, 10 dk)
+          // uyumlu: refetch, veri TTL'den dolayı expire olmadan önce çalışmalıdır.
+          // Eski değer 60 dk idi → 30–60 dk arası veri expire olur ama refetch olmaz,
+          // böylece taze AQI "REFERANS" gibi görünürdü.
+          ? 30 * 60 * 1000
           : 10 * 60 * 1000),
     refetchIntervalInBackground: false,
     enabled: options?.enabled ?? true,
@@ -340,11 +510,21 @@ export function useLiveData<T = any>(
     if (!isEnabled || !isSupabaseClientConfigured) return;
 
     return subscribeToRealtimeTable("live_data_cache", (payload) => {
-      const row = payload.new as { data_type?: string; data?: T } | undefined;
+      const row = payload.new as {
+        data_type?: string;
+        data?: T;
+        fetched_at?: string | null;
+        last_checked_at?: string | null;
+      } | undefined;
       if (!row || row.data_type !== type || row.data == null) return;
+      // Realtime satırı live_data_cache tablosunun gerçek kaydını taşır;
+      // fetched_at (ölçüm tarihi) değişmez; last_checked_at tazelik bayrağı olarak kullanılır.
+      const merged = { ...(row.data as object) } as Record<string, unknown>;
+      if (row.fetched_at) merged.fetched_at = row.fetched_at;
+      if (row.last_checked_at) merged.last_checked_at = row.last_checked_at;
       queryClientRef.current.setQueryData(
         liveDataQueryKey(type, extraBodyRef.current),
-        row.data
+        merged as T
       );
     });
   }, [type, isEnabled]);

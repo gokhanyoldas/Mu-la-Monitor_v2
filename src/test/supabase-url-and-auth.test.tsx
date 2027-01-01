@@ -7,6 +7,7 @@ import {
 } from "@/config/env";
 import {
   AUTH_CONFIG_FALLBACK_MESSAGE,
+  NETWORK_ERROR_MESSAGE,
   formatAuthErrorMessage,
   getSafeEmailRedirectOrigin,
 } from "@/lib/supabase-auth-utils";
@@ -131,13 +132,24 @@ describe("normalizeSupabaseUrl & Supabase Auth Güvenliği", () => {
       AUTH_CONFIG_FALLBACK_MESSAGE
     );
     expect(formatAuthErrorMessage({ message: "Failed to fetch" })).toBe(
-      AUTH_CONFIG_FALLBACK_MESSAGE
+      NETWORK_ERROR_MESSAGE
     );
     expect(formatAuthErrorMessage({ message: "Invalid login credentials" })).toBe(
       "E-posta veya şifre hatalı"
     );
     expect(formatAuthErrorMessage({ message: "User already registered" })).toBe(
-      "User already registered"
+      "Bu e-posta adresiyle bir hesap zaten var. Giriş yapmayı deneyin."
+    );
+    expect(
+      formatAuthErrorMessage({ message: "Email not confirmed" })
+    ).toBe(
+      "E-posta adresiniz henüz doğrulanmamış. Lütfen e-posta adresinize gelen doğrulama bağlantısına tıklayın."
+    );
+    expect(formatAuthErrorMessage({ message: "Auth weak password" })).toBe(
+      "Şifre en az 6 karakter olmalıdır."
+    );
+    expect(formatAuthErrorMessage({ message: "Unable to validate email address" })).toBe(
+      "Geçerli bir e-posta adresi girin."
     );
   });
 
@@ -146,7 +158,6 @@ describe("normalizeSupabaseUrl & Supabase Auth Güvenliği", () => {
       data: { user: null, session: null },
       error: { message: "Invalid path specified in request URL" },
     });
-    const toastMock = vi.fn();
 
     vi.resetModules();
     vi.doMock("@/integrations/supabase/client", () => ({
@@ -157,9 +168,6 @@ describe("normalizeSupabaseUrl & Supabase Auth Güvenliği", () => {
         },
       },
       isSupabaseClientConfigured: true,
-    }));
-    vi.doMock("@/hooks/use-toast", () => ({
-      useToast: () => ({ toast: toastMock }),
     }));
 
     try {
@@ -191,17 +199,10 @@ describe("normalizeSupabaseUrl & Supabase Auth Güvenliği", () => {
       });
 
       await waitFor(() => {
-        expect(toastMock).toHaveBeenCalledWith(
-          expect.objectContaining({
-            title: "Hata",
-            description: AUTH_CONFIG_FALLBACK_MESSAGE,
-            variant: "destructive",
-          })
-        );
+        expect(screen.getByRole("alert")).toHaveTextContent(AUTH_CONFIG_FALLBACK_MESSAGE);
       });
     } finally {
       vi.doUnmock("@/integrations/supabase/client");
-      vi.doUnmock("@/hooks/use-toast");
     }
   });
 

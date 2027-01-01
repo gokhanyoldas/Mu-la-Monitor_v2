@@ -17,6 +17,8 @@ import {
 } from "@/data/districtSocialBaselines";
 import { extractLexiconMatches } from "@/services/livingLexiconService";
 import { formatRelativeTime } from "@/lib/time-utils";
+import { formatNumber } from "@/lib/format";
+import { decodeHtmlEntities, stripRepeatedTitleHalf, wholeWordMatch } from "@/lib/muglaRelevance";
 import {
   useMonitorStore,
   selectProtocolOverride,
@@ -96,6 +98,16 @@ const DistrictPage = () => {
     setGroundingSources([]);
   }, [district]);
 
+// Türkçe kelime sınırı eşleşmesi: "ula" alt dizesi "ulaşım"/"pusula" içinde
+// false positive üretmez. Kelime karakteri = [a-zçğıöşü0-9], sınır = dışında bir karakter veya dizin başı/sonu.
+function wholeWordMatch(text: string, word: string): boolean {
+  const lower = text.toLocaleLowerCase("tr-TR");
+  const target = word.toLocaleLowerCase("tr-TR");
+  const escaped = target.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const regex = new RegExp(`(^|[^a-zçğıöşü0-9])${escaped}([^a-zçğıöşü0-9]|$)`);
+  return regex.test(lower);
+}
+
   const dbPosts = useMemo<PostItem[]>(() => {
     if (!district || !Array.isArray(rawSocialPosts) || rawSocialPosts.length === 0) return [];
     const districtLexiconTerms = lexicon
@@ -112,12 +124,19 @@ const DistrictPage = () => {
         ...districtLexiconTerms,
       ])
     );
+
+    // "bodrum katı" ('Analogue bir bodrum katında doğdu') gibi ortak-isim
+    // kullanımları, Bodrum ilçesi akışında false positive üretmemesi için
+    // negatif bağlam filtresi (kelime sınırlı, "bodrum" + "kat" ailesi).
+    const bodrumCommonNoun = /\bbodrum\s+kat(ı|i|ında|ta|da|ların|lık|ları)?\b/;
+
     return rawSocialPosts
       .filter(
         (p) =>
           typeof p.content === "string" &&
           p.content.length > 0 &&
-          aliases.some((a) => p.content!.toLocaleLowerCase("tr-TR").includes(a))
+          aliases.some((a) => wholeWordMatch(p.content!, a)) &&
+          !(district.slug === "bodrum" && bodrumCommonNoun.test(p.content!.toLocaleLowerCase("tr-TR")))
       )
       .slice(0, 50)
       .map((m, idx) => ({
@@ -205,8 +224,11 @@ const DistrictPage = () => {
     const seen = new Set<string>();
     const deduped: PostItem[] = [];
     for (const item of combined) {
-      // Tekrar eden başlıklar (first line) deduplike edilir
-      const title = (item.content.split("\n")[0] ?? "").trim();
+      // Tekrar eden başlıklar (first line) deduplike edilir.
+      // stripRepeatedTitleHalf ile kaynak etiketiyle birleşmiş tekil başlıklar
+      // (örn. "X - Gazetesi X") tekilleştirilmeden önce normalize edilir.
+      const rawTitle = (item.content.split("\n")[0] ?? "").trim();
+      const title = stripRepeatedTitleHalf(rawTitle);
       const key = title.length > 0 ? title.toLocaleLowerCase("tr-TR") : item.content.slice(0, 80).toLocaleLowerCase("tr-TR");
       if (seen.has(key)) continue;
       seen.add(key);
@@ -222,12 +244,17 @@ const DistrictPage = () => {
     return deduped;
   }, [district, districtOverrides, ingestedDistrictPosts, groundedPosts, dbPosts, lexicon]);
 
+  // Örnek (curated) baseline gönderiler duygu sayımına ve canlı sayaçlara dahil edilmez.
+  const baselinePosts = posts.filter((p) => p.sourceKind === "baseline");
+  const livePosts = posts.filter((p) => p.sourceKind !== "baseline");
+  const hasLivePosts = livePosts.length > 0;
+
   const stats = useMemo(() => {
-    const positive = posts.filter((p) => p.sentiment === "positive").length;
-    const negative = posts.filter((p) => p.sentiment === "negative").length;
-    const neutral = posts.filter((p) => p.sentiment === "neutral").length;
-    return { positive, negative, neutral, total: posts.length };
-  }, [posts]);
+    const positive = livePosts.filter((p) => p.sentiment === "positive").length;
+    const negative = livePosts.filter((p) => p.sentiment === "negative").length;
+    const neutral = livePosts.filter((p) => p.sentiment === "neutral").length;
+    return { positive, negative, neutral, total: livePosts.length };
+  }, [livePosts]);
 
   if (!district) {
     return (
@@ -265,7 +292,7 @@ const DistrictPage = () => {
           title="← Ana Panele Dön"
         >
           <ArrowLeft size={14} className="text-muted-foreground" />
-          <span className="text-[8px] font-mono text-muted-foreground">← Ana Panele Dön</span>
+          <span className="text-[8px] font-mono text-muted-foreground">Ana Panele Dön</span>
         </button>
         <div className="flex items-center gap-2">
           <span className="text-lg">{district.emoji}</span>
@@ -310,44 +337,64 @@ const DistrictPage = () => {
         <div className="space-y-3">
           <DashboardPanel title="İlçe Bilgileri" icon={<MapPin size={14} />}>
             <div className="grid grid-cols-2 gap-2 mb-3">
-              <StatCard label="Nüfus" value={district.population.toLocaleString(lang === "en" ? "en-US" : lang === "de" ? "de-DE" : "tr-TR")} variant="primary" />
-              <StatCard label="Yüzölçümü" value={district.area_km2.toLocaleString(lang === "en" ? "en-US" : lang === "de" ? "de-DE" : "tr-TR")} unit="km²" />
-              <StatCard label="Tür" value={district.type === "coastal" ? t("Kıyı", "Kıyı") : t("İç Kesimleri", "İç Kesimleri")} />
+              <StatCard label="Nüfus" value={formatNumber(district.population, lang)} variant="primary" />
+              <StatCard label="Yüzölçümü" value={formatNumber(district.area_km2, lang)} unit="km²" />
+              <StatCard label="Tür" value={district.type === "coastal" ? t("Kıyı", "Kıyı") : t("İç Kesim", "İç Kesim")} />
               <StatCard label="Koordinat" value={`${district.lat.toFixed(2)}, ${district.lng.toFixed(2)}`} />
             </div>
             <StatusList items={[
-              { label: "Toplam Gönderi", value: String(stats.total), status: stats.total > 2 ? "ok" : "warning" },
-              { label: "Pozitif Oran", value: `${sentimentRatio}%`, status: sentimentRatio >= 40 ? "ok" : "warning" },
+              { label: "Toplam Gönderi", value: hasLivePosts ? String(stats.total) : "veri yok", status: !hasLivePosts ? "info" : stats.total > 2 ? "ok" : "warning" },
+              { label: "Pozitif Oran", value: hasLivePosts ? (lang === "tr" ? `%${sentimentRatio}` : `${sentimentRatio}%`) : "veri yok", status: !hasLivePosts ? "info" : sentimentRatio >= 40 ? "ok" : "warning" },
+              ...(baselinePosts.length > 0
+                ? [{ label: "Örnek İçerik", value: String(baselinePosts.length), status: "info" as const }]
+                : []),
               ...(district.tags.map(tTag => ({ label: "Etiket", value: t(tTag, tTag), status: "info" as const }))).slice(0, 3),
             ]} />
           </DashboardPanel>
 
-          <DashboardPanel title="Sosyal Duygu Özeti" icon={<TrendingUp size={14} />} badge="CANLI" badgeVariant="live">
+          <DashboardPanel
+            title="Sosyal Duygu Özeti"
+            icon={<TrendingUp size={14} />}
+            badge={hasLivePosts ? "CANLI" : baselinePosts.length > 0 ? "ÖRNEK İÇERİK" : "VERİ YOK"}
+            badgeVariant={hasLivePosts ? "live" : "info"}
+          >
+            {!hasLivePosts && (
+              <p
+                className="mb-2 rounded border border-amber-500/30 bg-amber-950/15 px-2 py-1.5 text-[9px] font-mono text-amber-200/90"
+                data-testid="district-no-live-sentiment"
+              >
+                {baselinePosts.length > 0
+                  ? "Güncel sosyal veri yok — yalnızca örnek içerik listeleniyor ve duygu sayımına dahil edilmemiştir."
+                  : "Güncel sosyal veri yok — duygu sayımı henüz üretilemiyor."}
+              </p>
+            )}
             <div className="grid grid-cols-3 gap-2 mb-2">
               <div className="text-center">
-                <div className="text-base font-mono font-bold text-green-500">{stats.positive}</div>
+                <div className="text-base font-mono font-bold text-green-500" data-testid="district-sentiment-positive">{stats.positive}</div>
                 <div className="text-[8px] font-mono text-muted-foreground">{t("Pozitif", "Pozitif")}</div>
               </div>
               <div className="text-center">
-                <div className="text-base font-mono font-bold text-gray-400">{stats.neutral}</div>
+                <div className="text-base font-mono font-bold text-gray-400" data-testid="district-sentiment-neutral">{stats.neutral}</div>
                 <div className="text-[8px] font-mono text-muted-foreground">{t("Nötr", "Nötr")}</div>
               </div>
               <div className="text-center">
-                <div className="text-base font-mono font-bold text-red-500">{stats.negative}</div>
+                <div className="text-base font-mono font-bold text-red-500" data-testid="district-sentiment-negative">{stats.negative}</div>
                 <div className="text-[8px] font-mono text-muted-foreground">{t("Negatif", "Negatif")}</div>
               </div>
             </div>
-            {/* Sentiment bar */}
-            <div className="w-full h-2 rounded-full bg-muted/30 overflow-hidden flex mt-1">
-              <div className="bg-green-500 h-full" style={{ width: `${stats.total > 0 ? (stats.positive / stats.total) * 100 : 0}%` }} />
-              <div className="bg-gray-400 h-full" style={{ width: `${stats.total > 0 ? (stats.neutral / stats.total) * 100 : 0}%` }} />
-              <div className="bg-red-500 h-full" style={{ width: `${stats.total > 0 ? (stats.negative / stats.total) * 100 : 0}%` }} />
-            </div>
+            {/* Sentiment bar — yalnızca doğrulanmış canlı gönderiler hesaplanır */}
+            {hasLivePosts && (
+              <div className="w-full h-2 rounded-full bg-muted/30 overflow-hidden flex mt-1">
+                <div className="bg-green-500 h-full" style={{ width: `${stats.total > 0 ? (stats.positive / stats.total) * 100 : 0}%` }} />
+                <div className="bg-gray-400 h-full" style={{ width: `${stats.total > 0 ? (stats.neutral / stats.total) * 100 : 0}%` }} />
+                <div className="bg-red-500 h-full" style={{ width: `${stats.total > 0 ? (stats.negative / stats.total) * 100 : 0}%` }} />
+              </div>
+            )}
           </DashboardPanel>
 
           {/* Protokol — Kaymakam & Belediye Başkanı (valilik listesi + Aktif Saha Gündemi bağlantısı) */}
           {(() => {
-            const lookupName = district.name === "Kavaklidere" ? "Kavaklıdere" : district.name === "Muğla Merkez" ? "Menteşe" : district.name;
+            const lookupName = district.name === "Muğla Merkez" ? "Menteşe" : district.name;
             const liveProtocolList = resolveProtocolMembers(
               PROTOCOL_DATA,
               protocolOverride.roleOverrides
@@ -406,9 +453,17 @@ const DistrictPage = () => {
             title={`${district.name} Sosyal Medya Akışı`}
             subtitle="Yerel Basın ve Sosyal Medya Akışı"
             icon={<Newspaper size={14} />}
-            badge={isLoading ? "YÜKLENİYOR" : `${posts.length} POST`}
-            badgeVariant="live"
+            badge={isLoading ? "YÜKLENİYOR" : hasLivePosts ? `${livePosts.length} POST` : "ÖRNEK İÇERİK"}
+            badgeVariant={isLoading ? "warning" : hasLivePosts ? "live" : "info"}
           >
+            {baselinePosts.length > 0 && (
+              <div
+                className="mb-2 rounded border border-amber-500/30 bg-amber-950/15 px-2 py-1.5 text-[9px] font-mono text-amber-200/90"
+                data-testid="district-baseline-note"
+              >
+                {baselinePosts.length} örnek içerik duygu sayımına dahil edilmemiştir.
+              </div>
+            )}
             {/* Canlı Tarama Araç Çubuğu */}
             <div className="flex flex-wrap items-center justify-between gap-2 mb-2.5 pb-2 border-b border-border/40">
               <div className="text-[10px] font-mono text-muted-foreground flex items-center gap-1.5">
@@ -439,9 +494,13 @@ const DistrictPage = () => {
                 role="region"
                 aria-label={t("Sosyal gönderiler listesi")}
               >
-                {posts.map(p => (
+                {posts.map(p => {
+                  const isBaseline = p.sourceKind === "baseline";
+                  return (
                   <div key={p.id} className={`px-3 py-2 rounded border transition-colors ${
-                    p.sourceKind === "field-ingested"
+                    isBaseline
+                      ? "bg-amber-950/15 border-amber-500/30 border-dashed"
+                      : p.sourceKind === "field-ingested"
                       ? "bg-rose-950/20 border-rose-500/40"
                       : p.sourceKind === "search-grounding"
                       ? "bg-emerald-950/20 border-emerald-500/40"
@@ -451,6 +510,11 @@ const DistrictPage = () => {
                       <span className="text-[8px] font-mono px-1.5 py-0.5 rounded bg-primary/10 text-primary uppercase">
                         {p.platform}
                       </span>
+                      {isBaseline && (
+                        <span className="text-[8px] font-mono px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-500/40">
+                          ÖRNEK
+                        </span>
+                      )}
                       {p.author && (
                         <span className="text-[9px] font-mono text-muted-foreground">
                           {p.author}
@@ -474,7 +538,7 @@ const DistrictPage = () => {
                       </span>
                     </div>
                     <p className="text-[11px] font-sans text-foreground/90 leading-relaxed">
-                      {p.content}
+                      {stripRepeatedTitleHalf(decodeHtmlEntities(p.content))}
                     </p>
                     {p.matchedTerms && p.matchedTerms.length > 0 && (
                       <div className="flex flex-wrap gap-1 mt-1.5">
@@ -489,15 +553,13 @@ const DistrictPage = () => {
                       <span className="text-muted-foreground truncate">
                         Kaynak: {cleanSourceName(p.url)}
                       </span>
-                      <span className="text-muted-foreground shrink-0">
-                        {formatRelativeTime(p.published_at, lang)}
-                      </span>
                     </div>
                     <p className="text-[8px] font-mono text-muted-foreground mt-0.5">
                       Resmî duyuru değildir
                     </p>
                   </div>
-                ))}
+                  );
+                })}
 
                 {groundingSources.length > 0 && (
                   <div className="p-2 rounded border border-emerald-500/30 bg-emerald-950/15 mt-2">
@@ -513,7 +575,7 @@ const DistrictPage = () => {
                           rel="noopener noreferrer"
                           className="block text-[9px] font-mono text-emerald-200/80 hover:underline truncate"
                         >
-                          ↗ {src.title || cleanSourceName(src.uri)}
+                          ↗ {stripRepeatedTitleHalf(decodeHtmlEntities(src.title || cleanSourceName(src.uri)))}
                         </a>
                       ))}
                     </div>

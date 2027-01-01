@@ -132,6 +132,7 @@ export const NewsSourceManager = ({ onSourcesChange }: NewsSourceManagerProps) =
     <div className="space-y-3">
       {/* Stats bar */}
       <div className="flex items-center justify-between">
+        <div className={sources.length === 0 ? "invisible" : undefined}>
         <div className="flex items-center gap-3 text-[9px] font-mono text-muted-foreground">
           <span className="flex items-center gap-1">
             <Newspaper size={9} />
@@ -141,6 +142,7 @@ export const NewsSourceManager = ({ onSourcesChange }: NewsSourceManagerProps) =
             <Rss size={9} className="text-orange-400" />
             {rssCount} RSS beslemesi
           </span>
+        </div>
         </div>
         <div className="flex gap-1 items-center">
           <button
@@ -235,7 +237,7 @@ export const NewsSourceManager = ({ onSourcesChange }: NewsSourceManagerProps) =
       <div className="space-y-1 max-h-52 overflow-y-auto">
         {sources.length === 0 && (
           <div className="text-[10px] font-mono text-muted-foreground/60 text-center py-3">
-            Henüz kaynak yok
+            Henüz özel kaynak eklenmedi. Haberler sistemin yerleşik kaynaklarından toplanıyor.
           </div>
         )}
         {sources.map(src => (

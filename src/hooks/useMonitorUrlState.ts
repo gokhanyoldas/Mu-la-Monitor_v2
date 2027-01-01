@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useMemo } from "react";
 import { useSearchParams } from "react-router-dom";
 import type { DashboardTab } from "@/components/dashboard/DashboardHeader";
-import type { InvestigationHubView } from "@/components/investigation/InvestigationHub";
 import { DISTRICTS } from "@/data/districts";
 import { useMonitorStore } from "@/store/useMonitorStore";
 
@@ -22,23 +21,23 @@ const VALID_DISTRICT_SLUGS = new Set(DISTRICTS.map((d) => d.slug.toLowerCase()))
 
 export function parseTabFromParams(params: URLSearchParams): {
   tab: DashboardTab;
-  hubView: InvestigationHubView;
 } {
   const rawTab = (params.get("tab") || "").trim().toLowerCase();
-  const rawView = (params.get("view") || "").trim().toLowerCase();
 
   if (rawTab === "ag_grafigi") {
-    return { tab: "diyagram", hubView: "protocol_network" };
+    return { tab: "diyagram" };
+  }
+
+  // Eski "genel bakış" linkleri Sosyal sekmesine yönlenir (birleştirme)
+  if (rawTab === "genel") {
+    return { tab: "sosyal" };
   }
 
   if ((VALID_DASHBOARD_TABS as readonly string[]).includes(rawTab)) {
-    return {
-      tab: rawTab as DashboardTab,
-      hubView: rawTab === "diyagram" && rawView === "network" ? "protocol_network" : "verification",
-    };
+    return { tab: rawTab as DashboardTab };
   }
 
-  return { tab: "genel", hubView: "verification" };
+  return { tab: "sosyal" };
 }
 
 export function parseDistrictFromParams(params: URLSearchParams): string | null {
@@ -60,7 +59,7 @@ export function useMonitorUrlState() {
   const [searchParams, setSearchParams] = useSearchParams();
   const setStoreDistrict = useMonitorStore((s) => s.setActiveDistrict);
 
-  const { tab: activeTab, hubView: hubInitialView } = useMemo(
+  const { tab: activeTab } = useMemo(
     () => parseTabFromParams(searchParams),
     [searchParams]
   );
@@ -75,21 +74,23 @@ export function useMonitorUrlState() {
     setStoreDistrict(activeDistrict);
   }, [activeDistrict, setStoreDistrict]);
 
+  useEffect(() => {
+    if (!searchParams.has("view")) return;
+    if (searchParams.get("tab") === "diyagram" && searchParams.get("view") === "studio") return;
+    const next = new URLSearchParams(searchParams);
+    next.delete("view");
+    setSearchParams(next, { replace: true });
+  }, [searchParams, setSearchParams]);
+
   const setActiveTab = useCallback(
     (nextTab: DashboardTab) => {
-      const normalized: DashboardTab = nextTab === "ag_grafigi" ? "diyagram" : nextTab;
       const next = new URLSearchParams(searchParams);
+      next.delete("view");
 
-      if (normalized === "genel") {
+      if (nextTab === "genel" || nextTab === "sosyal") {
         next.delete("tab");
-        next.delete("view");
       } else {
-        next.set("tab", normalized);
-        if (nextTab === "ag_grafigi") {
-          next.set("view", "network");
-        } else if (normalized !== "diyagram") {
-          next.delete("view");
-        }
+        next.set("tab", nextTab);
       }
 
       if (next.toString() === searchParams.toString()) return;
@@ -121,7 +122,6 @@ export function useMonitorUrlState() {
 
   return {
     activeTab,
-    hubInitialView,
     activeDistrict,
     setActiveTab,
     setActiveDistrict,

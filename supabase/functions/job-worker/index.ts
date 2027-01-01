@@ -41,9 +41,26 @@ Deno.serve(async (req) => {
   const serviceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
 
   const results: { id: number; status: string }[] = [];
+  // Free-tier gate: twitter-collect cron'a bağlı değil ve TWITTER_LIVE_ENABLED=1
+  // olmadan çalışmıyor. Bu yüzden twitter_fetch kuyruğu boşuna 429/retry dönmemeli;
+  // işler "skipped" olarak kapanır ve aktif job'lar görünür şekilde bozulmaz.
+  const twitterLiveEnabled = Deno.env.get("TWITTER_LIVE_ENABLED") === "1";
+
   for (const job of jobs ?? []) {
     try {
       if (job.job_type === "twitter_fetch") {
+        if (!twitterLiveEnabled) {
+          await sb
+            .from("job_queue")
+            .update({
+              status: "skipped",
+              last_error: "twitter_fetch disabled: TWITTER_LIVE_ENABLED != 1",
+              processed_at: new Date().toISOString(),
+            })
+            .eq("id", job.id);
+          results.push({ id: job.id, status: "skipped" });
+          continue;
+        }
         const url = `${Deno.env.get("SUPABASE_URL")}/functions/v1/twitter-collect`;
         const resp = await fetch(url, {
           method: "POST",

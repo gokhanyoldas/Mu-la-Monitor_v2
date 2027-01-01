@@ -5,6 +5,7 @@ import { formatRelativeTime } from "@/lib/time-utils";
 import { toIstanbul } from "@/lib/istanbulTime";
 import { Bell, BellRing, X, Settings, RefreshCw, Zap, ExternalLink } from "lucide-react";
 import { useState, useRef, useEffect } from "react";
+import { useAnchoredPopover } from "@/components/ui/useAnchoredPopover";
 
 export const AlertPanel = () => {
   const { items: citizenAlerts, unreadCount, dismissCitizenAlert, markAllRead } = useMonitorStore(selectCitizenAlerts);
@@ -17,6 +18,8 @@ export const AlertPanel = () => {
   const [showSettings, setShowSettings] = useState(false);
   const [expanded, setExpanded] = useState(false);
   const panelRef = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const popoverPos = useAnchoredPopover(expanded, triggerRef, { width: 320, smWidth: 384 });
 
   useEffect(() => {
     const handleOutside = (e: MouseEvent) => {
@@ -87,6 +90,8 @@ export const AlertPanel = () => {
         aria-haspopup="dialog"
         aria-label={buttonAria}
         title={buttonAria}
+        data-testid="alert-center-button"
+        ref={triggerRef}
         className={`relative p-1.5 rounded-md border transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary ${
           hasAlerts
             ? "border-destructive/50 bg-destructive/10 text-destructive animate-pulse"
@@ -106,7 +111,10 @@ export const AlertPanel = () => {
         <div
           role="dialog"
           aria-label={isEn ? "Alert Center" : "Bildirim Merkezi"}
-          className="absolute top-full right-0 mt-2 w-80 sm:w-96 bg-background border border-border rounded-lg shadow-2xl z-50 overflow-hidden"
+          className={`${
+            expanded ? "block" : "hidden"
+          } ${popoverPos ? "fixed" : "absolute"} top-full right-0 mt-2 w-80 max-w-[calc(100vw-1rem)] sm:w-96 bg-background border border-border rounded-lg shadow-2xl z-50 overflow-hidden`}
+          style={popoverPos ? { top: popoverPos.top, left: popoverPos.left, width: popoverPos.width } : undefined}
         >
           {/* Header */}
           <div className="flex items-center justify-between p-3 border-b border-border/50">

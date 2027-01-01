@@ -1,8 +1,8 @@
 import { DashboardPanel } from "../DashboardPanel";
 import { StatCard } from "../StatCard";
 import { Gauge } from "../Gauge";
-import { DataFreshnessIndicator } from "@/components/DataFreshnessIndicator";
 import { DataFreshnessBadge } from "@/components/common/DataFreshnessBadge";
+import { DataFreshnessIndicator } from "@/components/DataFreshnessIndicator";
 import { Droplets, Wind, Loader as Loader2 } from "lucide-react";
 import { useLiveData } from "@/hooks/useLiveData";
 import { useTranslation } from "@/hooks/useTranslation";
@@ -16,13 +16,17 @@ import {
   selectDams,
   selectActiveDistrict,
 } from "@/store/useMonitorStore";
-import { DataOriginBadge } from "../DataOriginBadge";
 import {
   DEFAULT_WEATHER_SNAPSHOT,
   DEFAULT_AQI_SNAPSHOT,
   OFFICIAL_DAM_REFERENCE_OCCUPANCY,
-  eaqiToTurkishLabel,
+  eaqiToBand,
 } from "@/data/officialReferenceData";
+import {
+  formatNumber,
+  formatPercent,
+  formatTemperature,
+} from "@/lib/format";
 
 // Safe display value: returns String(v) if defined/non-null, else fallback
 const sv = (v: any, fallback: number | string) =>
@@ -43,7 +47,8 @@ export const WeatherClimatePanel = () => {
   const isEn = lang === "en";
   const { data: weatherData } = useLiveData<any>("weather", { refetchInterval: 15 * 60 * 1000 });
   const w = weatherData || DEFAULT_WEATHER_SNAPSHOT;
-  const isLiveWeather = Boolean(weatherData && !weatherData.isReference);
+  // stale bayrağı veya isReference snapshot (fallback) CANLI sayılmaz.
+  const isLiveWeather = Boolean(weatherData && !weatherData.isReference && !weatherData.stale);
 
   return (
     <div className="relative">
@@ -53,9 +58,6 @@ export const WeatherClimatePanel = () => {
         badge={isLiveWeather ? "CANLI" : "REFERANS VERİ"}
         badgeVariant={isLiveWeather ? "live" : "info"}
       >
-        <div className="absolute top-2 right-12 opacity-75">
-          <DataFreshnessIndicator category="weather" size="sm" />
-        </div>
         <div className="flex items-center justify-end mb-2">
           <DataFreshnessBadge
             source="Meteoroloji"
@@ -66,26 +68,26 @@ export const WeatherClimatePanel = () => {
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 mb-3">
           <StatCard
             label="Sıcaklık"
-            value={sv(w.temperature, DEFAULT_WEATHER_SNAPSHOT.temperature)}
-            unit="°C"
+            value={formatTemperature(sv(w.temperature, DEFAULT_WEATHER_SNAPSHOT.temperature), isEn ? "en" : "tr")}
+            unit=""
             variant="primary"
             info={isEn ? "Open-Meteo live weather station (Muğla center). Updated every 15 min." : "Open-Meteo güncel hava istasyonu (Muğla merkez). 15 dakikada bir güncellenir."}
           />
           <StatCard
             label="Nem"
-            value={sv(w.humidity, DEFAULT_WEATHER_SNAPSHOT.humidity)}
-            unit="%"
+            value={formatPercent(sv(w.humidity, DEFAULT_WEATHER_SNAPSHOT.humidity), isEn ? "en" : "tr", 0)}
+            unit=""
             info={isEn ? "Open-Meteo relative humidity. Updated every 15 min." : "Open-Meteo bağıl nem. 15 dakikada bir güncellenir."}
           />
           <StatCard
             label="Rüzgar"
-            value={sv(w.windspeed ?? w.wind_speed, DEFAULT_WEATHER_SNAPSHOT.windspeed)}
+            value={formatNumber(sv(w.windspeed ?? w.wind_speed, DEFAULT_WEATHER_SNAPSHOT.windspeed), isEn ? "en" : "tr")}
             unit={isEn ? "km/h" : "km/sa"}
             info={isEn ? "Open-Meteo 10m wind speed. Updated every 15 min." : "Open-Meteo 10m rüzgar hızı. 15 dakikada bir güncellenir."}
           />
           <StatCard
             label="UV İndeksi"
-            value={sv(w.uv_index, DEFAULT_WEATHER_SNAPSHOT.uv_index)}
+            value={formatNumber(sv(w.uv_index, DEFAULT_WEATHER_SNAPSHOT.uv_index), isEn ? "en" : "tr")}
             variant="accent"
             info={isEn ? "Open-Meteo UV index (0-11+). Daily maximum." : "Open-Meteo UV indeksi (0-11+). Günlük maksimum."}
           />
@@ -93,8 +95,8 @@ export const WeatherClimatePanel = () => {
         <div className="grid grid-cols-2 gap-2 mb-3">
           <StatCard
             label="Deniz Suyu"
-            value={sv(w.sea_temp, DEFAULT_WEATHER_SNAPSHOT.sea_temp)}
-            unit="°C"
+            value={formatTemperature(sv(w.sea_temp, DEFAULT_WEATHER_SNAPSHOT.sea_temp), isEn ? "en" : "tr")}
+            unit=""
             variant="accent"
             info={isEn ? "Open-Meteo sea surface temperature (Aegean). Daily update." : "Open-Meteo deniz yüzey sıcaklığı (Ege). Günlük güncellenir."}
           />
@@ -114,7 +116,7 @@ export const WeatherClimatePanel = () => {
                 <div key={i} className="flex items-center justify-between px-2 py-1 rounded bg-muted/20">
                   <span className="text-[10px] font-mono text-foreground/80">{d.name}</span>
                   <span className="text-[10px] font-mono font-bold text-primary tabular-nums-stat">
-                    {d.temperature}°C
+                    {formatTemperature(d.temperature, isEn ? "en" : "tr")}
                   </span>
                 </div>
               ))}
@@ -132,26 +134,31 @@ export const AirQualityPanel = () => {
   const { data: airData } = useLiveData<any>("air_quality", { refetchInterval: 30 * 60 * 1000 });
   const aq = airData || DEFAULT_AQI_SNAPSHOT;
   const aqiVal = Number(aq.aqi ?? DEFAULT_AQI_SNAPSHOT.aqi);
-  const resolvedLabel = aq.aqi_label ?? aq.quality_label ?? eaqiToTurkishLabel(aqiVal);
-  const isLiveAqi = Boolean(airData && !airData.isReference);
+  // Tek doğru kaynak: EAQI etiket + renk aynı helper'dan gelir (gauge halkası ile rozet çelişmez).
+  const eaqiBand = eaqiToBand(aqiVal);
+  const resolvedLabel = eaqiBand.label;
+  const isLiveAqi = Boolean(airData && !airData.isReference && !airData.stale);
 
   return (
     <div className="relative">
       <DashboardPanel
         title="Hava Kalitesi"
         badge={isLiveAqi ? resolvedLabel : "REFERANS VERİ"}
-        badgeVariant={isLiveAqi ? (aqiVal <= 40 ? "active" : aqiVal <= 60 ? "warning" : "alert") : "info"}
+        badgeVariant={isLiveAqi ? eaqiBand.badgeVariant : "info"}
       >
-        <div className="absolute top-2 right-12 opacity-75">
+        <div className="flex items-center justify-end mb-2">
           <DataFreshnessIndicator category="air_quality" size="sm" />
         </div>
-        <div className="flex items-center justify-end mb-2">
-          <DataOriginBadge origin={isLiveAqi ? "live" : "reference"} />
-        </div>
         <div className="flex justify-around">
-          <Gauge value={aqiVal} max={100} label="AQI" variant="primary" />
-          <Gauge value={Number(aq.pm25 ?? DEFAULT_AQI_SNAPSHOT.pm25)} max={50} label="PM2.5" variant="primary" />
-          <Gauge value={Number(aq.pm10 ?? DEFAULT_AQI_SNAPSHOT.pm10)} max={100} label="PM10" variant="primary" />
+          <Gauge
+            value={aqiVal}
+            max={100}
+            label="AQI"
+            unit=""
+            variant={eaqiBand.gaugeVariant}
+          />
+          <Gauge value={Number(aq.pm25 ?? DEFAULT_AQI_SNAPSHOT.pm25)} max={50} label="PM2.5" unit=" µg/m³" variant="primary" />
+          <Gauge value={Number(aq.pm10 ?? DEFAULT_AQI_SNAPSHOT.pm10)} max={100} label="PM10" unit=" µg/m³" variant="primary" />
         </div>
         <p className="tech-meta-only text-[8px] font-mono text-muted-foreground/75 mt-2 text-center">
           {isEn
@@ -195,7 +202,6 @@ export const WaterDamsPanel = () => {
         badge={hasVerifiedLiveData ? "GÜNCEL" : "REFERANS VERİ"}
         badgeVariant={hasVerifiedLiveData ? "active" : "info"}
       >
-        <DataOriginBadge origin={hasVerifiedLiveData ? "live" : "reference"} className="mb-2" />
         <div className="flex items-center justify-end mb-2">
           <DataFreshnessBadge
             source="ADM / MUSKİ"
@@ -209,6 +215,16 @@ export const WaterDamsPanel = () => {
         </div>
         {isLoading && !hasVerifiedLiveData && (
           <Loader2 size={10} className="animate-spin text-muted-foreground mb-1" />
+        )}
+        {!hasVerifiedLiveData && !isLoading && (
+          <div
+            className="mb-2 rounded border border-dashed border-border/70 bg-muted/10 px-2.5 py-2 text-[9px] font-mono text-muted-foreground"
+            data-testid="dam-live-unavailable"
+          >
+            {isEn
+              ? "No live official dam measurement · DSİ / MUSKİ 2024 reference levels are shown below (8 verified dams)."
+              : "Canlı baraj ölçümü yok · aşağıda DSİ / MUSKİ 2024 referans doluluk seviyeleri gösteriliyor (8 doğrulanmış baraj)"}
+          </div>
         )}
         <div className="space-y-1.5 mb-3">
           {dams.map((dam) => {
