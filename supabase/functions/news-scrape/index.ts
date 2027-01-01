@@ -13,7 +13,8 @@ import { authorizeRequest } from "../_shared/auth.ts";
 import { getServiceClient } from "../_shared/cache.ts";
 import { analyzeText } from "../_shared/nlp.ts";
 import { canonicalizeUrl } from "../_shared/url.ts";
-import { fetchWithRetry, mapWithConcurrency } from "../_shared/fetch.ts";
+import { fetchWithRetry, mapWithConcurrency, type FetchOutcome } from "../_shared/fetch.ts";
+import { resilientSource, describeSourceFailure } from "../_shared/source-endpoints.ts";
 import { loadOpenCircuitNames, recordSourceHealth } from "../_shared/source-health.ts";
 import { logCron, logWarn } from "../_shared/log.ts";
 
@@ -37,21 +38,46 @@ const MAX_ITEM_AGE_DAYS = 14;
 
 import { isInEmergencyScope } from "../_shared/emergency-scope.ts";
 
-interface FeedSource { name: string; url: string; type: "rss" | "html"; platform: "news" | "emergency"; }
+interface FeedSource {
+  name: string;
+  url: string;
+  type: "rss" | "html";
+  platform: "news" | "emergency";
+  /** Resmi alternatif adres (ör. RSS). Ana adres başarısız/boşsa denenir. */
+  fallback?: { url: string; type: "rss" | "html" };
+}
+
+/** Çok-adresli (RSS + HTML) kaynakları RESILIENT_SOURCES tanımlarından kurar. */
+function resilientFeedSource(name: string, platform: "news" | "emergency"): FeedSource {
+  const r = resilientSource(name);
+  if (!r) throw new Error(`unknown resilient source: ${name}`);
+  return {
+    name,
+    platform,
+    url: r.primary.url,
+    type: r.primary.type,
+    fallback: r.fallback,
+  };
+}
 
 // 13 ilçeyi kapsayan Google News RSS sorguları (NLP NER ilçe etiketlemesi yapar)
 const GN = (q: string) => `https://news.google.com/rss/search?q=${q}&hl=tr&gl=TR&ceid=TR:tr`;
 
 const SOURCES: FeedSource[] = [
   // ── Acil durum & kamu kaynakları ──
-  { name: "AFAD Duyurular", type: "html", platform: "emergency", url: "https://www.afad.gov.tr/haberler" },
+  // AFAD: resmî RSS'e öncelik ver, HTML sayfasına düş. TLS doğrulaması hiçbir
+  // koşulda kapatılmaz; sertifika zinciri eksikse (UnknownIssuer/526) kaynak
+  // hata olarak kaydedilir ve sahte veri üretilmez.
+  { ...resilientFeedSource("AFAD Duyurular", "emergency") },
   {
     name: "Deprem İzleme (USGS)",
     type: "rss", platform: "emergency",
     url: "https://earthquake.usgs.gov/earthquakes/feed/v1.0/summary/2.5_day.atom",
   },
   // ── Muğla Büyükşehir & 13 İlçe Belediyesi Resmi Siteleri (14 Kaynak) ──
-  { name: "Muğla Büyükşehir Belediyesi", type: "html", platform: "news", url: "https://www.mugla.bel.tr/haberler" },
+  // Büyükşehir: yurt dışı/sunucu IP engeli olabilir; tek başına zaman aşımı
+  // uzatmak çözüm değil. Resmi RSS'e öncelik ver, HTML sayfasına düş.
+  { ...resilientFeedSource("Muğla Büyükşehir Belediyesi", "news") },
   { name: "Bodrum Belediyesi", type: "html", platform: "news", url: "https://www.bodrum.bel.tr/haberler" },
   // DISABLED 2026-12-27: /haberler 404 and the candidate URL
   // https://www.fethiye.bel.tr/Fethiye-Belediyesi-Haberler returns 200 but parseHtmlTitles
@@ -168,6 +194,80 @@ async function fetchDetailPage(url: string): Promise<string | null> {
   return outcome.ok ? outcome.body : null;
 }
 
+interface SourcePayload {
+  ok: boolean;
+  url: string;
+  type: "rss" | "html";
+  rawItems: RawItem[];
+  outcome: FetchOutcome;
+}
+
+/** Kaynağın ana adresini (varsa resmî RSS) dener; boş/başarısızsa HTML'e düşer. */
+async function fetchSourcePayload(src: FeedSource): Promise<SourcePayload> {
+  const endpoints: Array<{ url: string; type: "rss" | "html" }> = [
+    { url: src.url, type: src.type },
+    ...(src.fallback ? [src.fallback] : []),
+  ];
+  let last: FetchOutcome | null = null;
+  let firstOkEmpty: SourcePayload | null = null;
+
+  for (const ep of endpoints) {
+    const outcome = await fetchWithRetry(ep.url, {
+      headers: {
+        "User-Agent": nextUA(),
+        Accept: ep.type === "rss"
+          ? "application/rss+xml,application/xml,text/xml"
+          : "text/html,application/xhtml+xml",
+      },
+      timeoutMs: 12_000,
+      retries: 1,
+    });
+
+    if (!outcome.ok) {
+      last = outcome;
+      continue;
+    }
+
+    const rawItems: RawItem[] = ep.type === "rss"
+      ? parseRssItems(outcome.body).map((i) => ({
+          title: i.title,
+          link: i.link,
+          text: `${i.title} ${i.description}`,
+          description: i.description,
+          publishedAt: i.pubDate,
+        }))
+      : parseHtmlListItems(outcome.body).map((i) => ({
+          title: i.title,
+          link: i.link,
+          text: i.title,
+          description: "",
+          publishedAt: null,
+        }));
+
+    if (rawItems.length > 0) {
+      return { ok: true, url: ep.url, type: ep.type, rawItems, outcome };
+    }
+    // HTTP 200 ama öğe yok: son uçuş değilse diğer adresi dene.
+    firstOkEmpty ??= { ok: true, url: ep.url, type: ep.type, rawItems, outcome };
+  }
+
+  if (firstOkEmpty) return firstOkEmpty;
+  return {
+    ok: false,
+    url: src.url,
+    type: src.type,
+    rawItems: [],
+    outcome: last ?? {
+      ok: false,
+      status: 0,
+      body: "",
+      attempts: 0,
+      latencyMs: 0,
+      error: "no endpoint available",
+    },
+  };
+}
+
 Deno.serve(async (req) => {
   const preflight = handleCorsPreflight(req, false);
   if (preflight) return preflight;
@@ -208,26 +308,17 @@ Deno.serve(async (req) => {
       return;
     }
 
-    const outcome = await fetchWithRetry(src.url, {
-      headers: {
-        "User-Agent": nextUA(),
-        Accept: src.type === "rss"
-          ? "application/rss+xml,application/xml,text/xml"
-          : "text/html,application/xhtml+xml",
-      },
-      timeoutMs: 12000,
-      retries: 1,
-    });
+    const payload = await fetchSourcePayload(src);
 
-    if (!outcome.ok) {
+    if (!payload.ok) {
       stats[src.name].status = "error";
       await recordSourceHealth(sb, {
         name: src.name,
-        url: src.url,
+        url: payload.url,
         ok: false,
-        httpStatus: outcome.status,
-        error: outcome.error ?? "fetch failed",
-        latencyMs: outcome.latencyMs,
+        httpStatus: payload.outcome.status,
+        error: describeSourceFailure(payload.outcome),
+        latencyMs: payload.outcome.latencyMs,
       });
       return;
     }
@@ -236,34 +327,12 @@ Deno.serve(async (req) => {
       const now = new Date();
       const cutoff = now.getTime() - MAX_ITEM_AGE_DAYS * 86_400_000;
 
-      const rawItems: RawItem[] = [];
-      if (src.type === "rss") {
-        for (const i of parseRssItems(outcome.body)) {
-          rawItems.push({
-            title: i.title,
-            link: i.link,
-            text: `${i.title} ${i.description}`,
-            description: i.description,
-            publishedAt: i.pubDate,
-          });
-        }
-      } else {
-        for (const i of parseHtmlListItems(outcome.body)) {
-          rawItems.push({
-            title: i.title,
-            link: i.link,
-            text: i.title,
-            description: "",
-            publishedAt: null,
-          });
-        }
-      }
-
+      const rawItems = payload.rawItems;
       stats[src.name].fetched = rawItems.length;
 
       // URL'leri çöz + kanonikleştir (sendikasyon/parametre tekrarlarını yakala)
       const resolved = rawItems.map(item => {
-        const url = item.link.startsWith("http") ? item.link : new URL(item.link, src.url).href;
+        const url = item.link.startsWith("http") ? item.link : new URL(item.link, payload.url).href;
         return { ...item, url, canonical: canonicalizeUrl(url) };
       });
 
@@ -285,7 +354,7 @@ Deno.serve(async (req) => {
 
       let candidates: Array<RawItem & { url: string; canonical: string | null; publishedAt: string }>;
 
-      if (src.type === "html") {
+      if (payload.type === "html") {
         // HTML: gerçek tarih yalnızca detay sayfasından gelir; tarih yoksa veya
         // 14 günden eskiyse öğe atlanır (collection_time as published_at asla).
         const enrichment = await enrichHtmlItems(
@@ -356,20 +425,20 @@ Deno.serve(async (req) => {
 
       await recordSourceHealth(sb, {
         name: src.name,
-        url: src.url,
+        url: payload.url,
         ok: true,
-        httpStatus: outcome.status,
-        latencyMs: outcome.latencyMs,
+        httpStatus: payload.outcome.status,
+        latencyMs: payload.outcome.latencyMs,
       });
     } catch (err) {
       stats[src.name].status = "error";
       await recordSourceHealth(sb, {
         name: src.name,
-        url: src.url,
+        url: payload.url,
         ok: false,
-        httpStatus: outcome.status,
+        httpStatus: payload.outcome.status,
         error: err instanceof Error ? err.message : String(err),
-        latencyMs: outcome.latencyMs,
+        latencyMs: payload.outcome.latencyMs,
       });
     }
   });
