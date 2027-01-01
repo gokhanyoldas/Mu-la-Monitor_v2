@@ -72,6 +72,7 @@ function buildDb(dryRun: boolean) {
         .from("bus_schedule")
         .select("content_hash")
         .eq("source_url", sourceUrl)
+        .limit(1)
         .maybeSingle();
       return (data as { content_hash?: string } | null)?.content_hash ?? null;
     },
@@ -142,9 +143,13 @@ function buildDb(dryRun: boolean) {
             content_hash: r.content_hash,
             fetched_at: r.fetched_at,
           })),
-          { onConflict: "line_code, direction, day_type" }
+          { onConflict: "line_code,direction,day_type" }
         );
-      if (error) throw error;
+      if (error) {
+        throw new Error(
+          `${error.code ? `[${error.code}] ` : ""}${error.message ?? JSON.stringify(error)}`
+        );
+      }
     },
   };
 }

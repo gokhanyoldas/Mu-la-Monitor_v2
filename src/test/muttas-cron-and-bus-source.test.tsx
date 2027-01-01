@@ -24,13 +24,15 @@ describe("PR 1 — MUTTAŞ ESM cron & BusScheduleSection source attribution", ()
     mockUseBusScheduleQuery.mockReset();
   });
 
-  it("scripts/muttas-transit-scrape.ts uses ESM import instead of CommonJS require()", () => {
+  it("scripts/muttas-transit-scrape.ts uses ESM import, space-free PostgREST onConflict, and limit(1)", () => {
     const src = readFileSync(
       path.resolve(process.cwd(), "scripts/muttas-transit-scrape.ts"),
       "utf8"
     );
     expect(src).toMatch(/import\s+\{\s*createClient\s*\}\s+from\s+["']@supabase\/supabase-js["']/);
     expect(src).not.toMatch(/\brequire\s*\(/);
+    expect(src).toContain('onConflict: "line_code,direction,day_type"');
+    expect(src).toMatch(/\.limit\(1\)\s*\.maybeSingle\(\)/);
   });
 
   it("mapStructuredBusScheduleRows maps public.bus_schedule rows into outbound/return district routes", () => {
