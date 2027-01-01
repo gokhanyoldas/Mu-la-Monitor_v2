@@ -47,8 +47,25 @@ export const BusScheduleSection = () => {
   // zıklamamak için sorgu çözülene kadar iskelet gösterilir.
   const isInitial = loading && !busData;
 
-  const cleanSource = routes.find((r) => r.source)?.source;
-  const isRawUrl = cleanSource && /^https?:\/\//i.test(cleanSource);
+  const activeSourceList = filtered.length > 0 ? filtered : routes;
+  const cleanSource = activeSourceList.find((r) => r.source)?.source;
+  const isRawUrl = Boolean(cleanSource && /^https?:\/\//i.test(cleanSource));
+  const sourceLabel = (() => {
+    if (!cleanSource) {
+      return dataMode === "reference"
+        ? (isEn ? "Reference schedule" : "Referans sefer planı")
+        : "MUTTAŞ";
+    }
+    if (!isRawUrl) return cleanSource;
+    try {
+      const host = new URL(cleanSource).hostname.replace(/^www\./, "").toLowerCase();
+      if (host.includes("muttas.com.tr")) return "MUTTAŞ";
+      if (host.includes("obilet.com")) return "Obilet";
+      return host;
+    } catch {
+      return isEn ? "Official source" : "Resmi kaynak";
+    }
+  })();
 
   const skeletonNodes = [1, 2, 3, 4, 5].map((k) => (
     <div key={k} className="px-2.5 py-2 rounded bg-muted/10 animate-pulse">
@@ -134,17 +151,17 @@ export const BusScheduleSection = () => {
         </div>
       )}
       <p className="text-[8px] font-mono text-muted-foreground mb-2">
-        {isEn ? "Source" : "Kaynak"}: {isRawUrl ? (
+        {isEn ? "Source" : "Kaynak"}: {isRawUrl && cleanSource ? (
           <a
             href={cleanSource}
             target="_blank"
             rel="noopener noreferrer"
             className="text-primary underline hover:text-primary/90"
           >
-            MUTTAŞ
+            {sourceLabel}
           </a>
         ) : (
-          cleanSource ?? (dataMode === "reference" ? (isEn ? "Reference schedule" : "Referans sefer planı") : "MUTTAŞ")
+          sourceLabel
         )}
       </p>
       {/* Filters + Direction toggle */}
@@ -208,7 +225,17 @@ export const BusScheduleSection = () => {
         role="region"
         aria-label={t("Otobüs hatları listesi")}
       >
-        {isInitial ? skeletonNodes : routeNodes}
+        {isInitial ? (
+          skeletonNodes
+        ) : routeNodes.length > 0 ? (
+          routeNodes
+        ) : (
+          <div className="px-3 py-4 text-center text-[10px] font-mono text-muted-foreground rounded border border-dashed border-border/50">
+            {isEn
+              ? "No scheduled routes available for this filter yet."
+              : "Bu filtre için henüz kayıtlı sefer bulunamadı."}
+          </div>
+        )}
       </div>
 
       {/* Summary */}

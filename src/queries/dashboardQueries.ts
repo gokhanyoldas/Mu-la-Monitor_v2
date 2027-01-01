@@ -941,6 +941,119 @@ function normalizeBusRoutes(
   });
 }
 
+interface StructuredBusScheduleRow {
+  line_code?: string | null;
+  route_name?: string | null;
+  operator?: string | null;
+  direction?: number | null;
+  day_type?: string | null;
+  departures?: unknown;
+  source_url?: string | null;
+  fetched_at?: string | null;
+}
+
+function parseRouteEndpoints(routeName: string): { from: string; to: string } {
+  const cleaned = routeName.replace(/\s+/g, " ").trim();
+  const parts = cleaned.split(/\s*(?:→|->|–|—|-)\s*/).filter(Boolean);
+  if (parts.length >= 2) {
+    return { from: parts[0], to: parts[parts.length - 1] };
+  }
+  return { from: "Menteşe", to: cleaned || "Muğla" };
+}
+
+export function mapStructuredBusScheduleRows(
+  rows: StructuredBusScheduleRow[],
+  mode: DataOrigin | "partial" = "cached"
+): { routes: BusRoute[]; latestFetchedAt: string | null } {
+  const grouped = new Map<string, StructuredBusScheduleRow[]>();
+  let latestFetchedAt: string | null = null;
+  let latestMs = Number.NEGATIVE_INFINITY;
+
+  for (const row of rows) {
+    const code = String(row.line_code ?? "").trim();
+    const routeName = String(row.route_name ?? "").trim();
+    if (!code && !routeName) continue;
+    const key = code || routeName;
+    const list = grouped.get(key) ?? [];
+    list.push(row);
+    grouped.set(key, list);
+
+    if (row.fetched_at) {
+      const ms = Date.parse(row.fetched_at);
+      if (Number.isFinite(ms) && ms > latestMs) {
+        latestMs = ms;
+        latestFetchedAt = row.fetched_at;
+      }
+    }
+  }
+
+  const routes: BusRoute[] = [];
+  for (const [key, lineRows] of grouped.entries()) {
+    const first = lineRows[0];
+    const routeName = String(first.route_name ?? key).trim();
+    const { from, to } = parseRouteEndpoints(routeName);
+    const extractTimes = (dir: number, dayType: "weekday" | "weekend"): string[] => {
+      const match = lineRows.find(
+        (r) => Number(r.direction ?? 0) === dir && String(r.day_type ?? "weekday") === dayType
+      );
+      if (!match || !Array.isArray(match.departures)) return [];
+      return match.departures
+        .map((item) => (typeof item === "string" ? item.trim() : ""))
+        .filter(Boolean);
+    };
+
+    const outboundWeekday = extractTimes(0, "weekday");
+    const outboundWeekend = extractTimes(0, "weekend");
+    const returnWeekday = extractTimes(1, "weekday");
+    const returnWeekend = extractTimes(1, "weekend");
+    const primaryDepartures =
+      outboundWeekday.length > 0
+        ? outboundWeekday
+        : outboundWeekend.length > 0
+          ? outboundWeekend
+          : returnWeekday.length > 0
+            ? returnWeekday
+            : ["—"];
+
+    routes.push({
+      carrier: String(first.operator ?? "MUTTAŞ"),
+      from,
+      to,
+      departures: primaryDepartures,
+      duration: "—",
+      price: "—",
+      type: "ilçe",
+      line: String(first.line_code ?? "").trim() || undefined,
+      weekday: outboundWeekday,
+      saturday: outboundWeekend,
+      sunday: outboundWeekend,
+      outbound_weekday: outboundWeekday.length > 0 ? outboundWeekday : primaryDepartures,
+      outbound_saturday: outboundWeekend.length > 0 ? outboundWeekend : primaryDepartures,
+      outbound_sunday: outboundWeekend.length > 0 ? outboundWeekend : primaryDepartures,
+      return_weekday: returnWeekday,
+      return_saturday: returnWeekend,
+      return_sunday: returnWeekend,
+      source: String(first.source_url ?? "https://ulasim.muttas.com.tr"),
+      dataMode: mode,
+    });
+  }
+
+  return { routes, latestFetchedAt };
+}
+
+function ensureBothBusTypes(routes: BusRoute[]): BusRoute[] {
+  const hasDistrict = routes.some((r) => r.type === "ilçe");
+  const hasIntercity = routes.some((r) => r.type === "şehirlerarası");
+  const merged = [...routes];
+  if (!hasDistrict) {
+    merged.unshift(...REFERENCE_BUS_ROUTES.filter((r) => r.type === "ilçe"));
+  }
+  if (!hasIntercity) {
+    merged.push(...REFERENCE_BUS_ROUTES.filter((r) => r.type === "şehirlerarası"));
+  }
+  return merged;
+}
+
 export function busScheduleQueryOptions() {
   return queryOptions<BusSchedulePayload>({
     queryKey: dashboardQueryKeys.busSchedule(),
@@ -968,12 +1081,8 @@ export function busScheduleQueryOptions() {
             mode,
             "MUTTAŞ canlı veri"
           );
-          const hasIntercity = normalized.some((r) => r.type === "şehirlerarası");
-          const merged = hasIntercity
-            ? normalized
-            : [...normalized, ...REFERENCE_BUS_ROUTES.filter((r) => r.type === "şehirlerarası")];
           return {
-            routes: merged,
+            routes: ensureBothBusTypes(normalized),
             dataMode: mode,
             lastFetchedAt:
               typeof data.fetched_at === "string"
@@ -984,25 +1093,45 @@ export function busScheduleQueryOptions() {
           };
         }
 
-        const { data: cache } = await supabase
-          .from("live_data_cache")
-          .select("data, fetched_at")
-          .eq("data_type", "bus_schedule")
-          .maybeSingle();
+        const [structuredRes, cacheRes] = await Promise.all([
+          supabase
+            .from("bus_schedule" as never)
+            .select("line_code, route_name, operator, direction, day_type, departures, source_url, fetched_at")
+            .limit(200),
+          supabase
+            .from("live_data_cache")
+            .select("data, fetched_at")
+            .eq("data_type", "bus_schedule")
+            .maybeSingle(),
+        ]);
+
+        const structuredRows = Array.isArray(structuredRes.data)
+          ? (structuredRes.data as StructuredBusScheduleRow[])
+          : [];
+        const structured = mapStructuredBusScheduleRows(structuredRows, "cached");
+
+        const cache = cacheRes.data;
         const cached = cache?.data as { routes?: Record<string, unknown>[] } | null;
-        if (cached?.routes?.length) {
-          const normalized = normalizeBusRoutes(
-            cached.routes,
-            "cached",
-            "Önbellekteki son MUTTAŞ verisi"
-          );
-          if (normalized.length > 0) {
-            return {
-              routes: normalized,
-              dataMode: "cached",
-              lastFetchedAt: cache?.fetched_at ?? null,
-            };
-          }
+        const cachedNormalized = cached?.routes?.length
+          ? normalizeBusRoutes(cached.routes, "cached", "Önbellekteki son sefer verisi")
+          : [];
+
+        // Yapılandırılmış MUTTAŞ ilçe satırları varsa önbellekteki şehirlerarası hatlarla birleştir
+        const combined: BusRoute[] =
+          structured.routes.length > 0
+            ? [
+                ...structured.routes,
+                ...cachedNormalized.filter((r) => r.type === "şehirlerarası"),
+              ]
+            : cachedNormalized;
+
+        if (combined.length > 0) {
+          const lastFetchedAt = structured.latestFetchedAt ?? cache?.fetched_at ?? null;
+          return {
+            routes: ensureBothBusTypes(combined),
+            dataMode: "cached",
+            lastFetchedAt,
+          };
         }
       } catch {
         // Fallback to reference routes

@@ -7,6 +7,7 @@
 // --dry-run: veriyi parse eder, diff yazdırır, Supabase'e yazmaz.
 // DB yazımı için SUPABASE_URL + SUPABASE_SERVICE_ROLE_KEY gerekir (.env, git'ten hariç).
 
+import { createClient } from "@supabase/supabase-js";
 import {
   runMuttasScrape,
   type BusScheduleRow,
@@ -63,7 +64,6 @@ function requireEnv(name: string): string {
 
 function buildDb(dryRun: boolean) {
   if (dryRun) return null;
-  const { createClient } = require("@supabase/supabase-js");
   const supabase = createClient(requireEnv("SUPABASE_URL"), requireEnv("SUPABASE_SERVICE_ROLE_KEY"));
 
   return {
