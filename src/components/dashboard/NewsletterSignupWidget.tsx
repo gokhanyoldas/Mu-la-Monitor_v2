@@ -196,7 +196,7 @@ export const NewsletterSignupWidget = () => {
           <Checkbox
             checked={consent}
             onCheckedChange={(v) => setConsent(v === true)}
-            className="mt-0.5 shrink-0 h-4 w-4"
+            className="mt-0.5 shrink-0 !min-h-0 h-4 w-4"
             aria-label={t("KVKK/İYS onayı")}
           />
           <span className="text-[10px] text-muted-foreground leading-snug">

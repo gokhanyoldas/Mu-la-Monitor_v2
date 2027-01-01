@@ -348,30 +348,34 @@ export const MapLibreMap = forwardRef<MapLibreMapRef, MapLibreMapProps>(
             scrollZoom: true,
           });
 
-          map.on("style.load", () => {
-            if (showAttribution) {
-              const att = map.getContainer().querySelector(".maplibregl-ctrl-attrib") as HTMLElement | null;
-              if (att) {
-                att.classList.remove("maplibregl-compact-show");
-                // Reposition default attribution to bottom-left so it does not
-                // peek behind the custom bottom-right zoom/refresh buttons.
-                const container = att.parentElement;
-                att.style.position = "absolute";
-                att.style.left = "8px";
-                att.style.bottom = "8px";
-                att.style.right = "auto";
-                att.style.top = "auto";
-                att.style.margin = "0";
-                if (container) {
-                  container.style.right = "auto";
-                  container.style.left = "0";
-                }
-                att.className = cn(
-                  "maplibregl-ctrl-attrib",
-                  "text-[9px] font-mono text-zinc-400/70 bg-zinc-900/60 backdrop-blur border border-white/10 rounded-md px-1.5 py-0.5",
-                );
-              }
+          const styleCollapsedAttribution = () => {
+            if (!showAttribution) return;
+            const att = map.getContainer().querySelector(".maplibregl-ctrl-attrib") as HTMLElement | null;
+            if (!att) return;
+            const container = att.parentElement;
+            att.style.position = "absolute";
+            att.style.left = "8px";
+            att.style.bottom = "8px";
+            att.style.right = "auto";
+            att.style.top = "auto";
+            att.style.margin = "0";
+            if (container) {
+              container.style.right = "auto";
+              container.style.left = "0";
             }
+            att.className = cn(
+              "maplibregl-ctrl",
+              "maplibregl-ctrl-attrib",
+              "maplibregl-compact",
+              "text-[9px] font-mono text-zinc-400/70 bg-zinc-900/60 backdrop-blur border border-white/10 rounded-md",
+            );
+            att.classList.remove("maplibregl-compact-show");
+            att.removeAttribute("open");
+          };
+
+          map.on("style.load", () => {
+            styleCollapsedAttribution();
+            setTimeout(styleCollapsedAttribution, 0);
 
             drawDistricts(map, districts ?? [], selectedDistrictId, localHoverId);
             drawMarkers(map, markers, onMarkerClickCb, markersRef.current);
@@ -390,6 +394,7 @@ export const MapLibreMap = forwardRef<MapLibreMapRef, MapLibreMapProps>(
               }
             }
           });
+          map.once("load", styleCollapsedAttribution);
 
           map.on("error", (e) => {
             console.error("[MapLibreMap] map error:", e);
