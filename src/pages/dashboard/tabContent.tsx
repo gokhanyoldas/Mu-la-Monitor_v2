@@ -106,6 +106,11 @@ const SectorSocialPulseCard = lazyPanel(() =>
     default: m.SectorSocialPulseCard,
   }))
 );
+const CivicSquarePanel = lazyPanel(() =>
+  import("../../components/social/CivicSquarePanel").then((m) => ({
+    default: m.CivicSquarePanel,
+  }))
+);
 const DemographicsPanel = lazyPanel(() =>
   import("../../components/dashboard/sections/SocialSection").then((m) => ({ default: m.DemographicsPanel }))
 );
@@ -307,6 +312,11 @@ export function getTwoColumnTabContent(tab: TwoColumnDashboardTab): TwoColumnTab
           <React.Fragment key="soc-feed">
             <SmartCard category="social">
               <SocialPostFeed />
+            </SmartCard>
+          </React.Fragment>,
+          <React.Fragment key="soc-civic-square">
+            <SmartCard category="social">
+              <CivicSquarePanel />
             </SmartCard>
           </React.Fragment>,
         ],
