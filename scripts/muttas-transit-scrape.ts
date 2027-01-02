@@ -8,6 +8,7 @@
 // DB yazımı için SUPABASE_URL + SUPABASE_SERVICE_ROLE_KEY gerekir (.env, git'ten hariç).
 
 import { createClient } from "@supabase/supabase-js";
+import { normalizeSupabaseUrl, sanitizeSupabaseKey } from "../src/config/supabase-env-utils";
 import {
   runMuttasScrape,
   type BusScheduleRow,
@@ -64,7 +65,12 @@ function requireEnv(name: string): string {
 
 function buildDb(dryRun: boolean) {
   if (dryRun) return null;
-  const supabase = createClient(requireEnv("SUPABASE_URL"), requireEnv("SUPABASE_SERVICE_ROLE_KEY"));
+  const supabaseUrl = normalizeSupabaseUrl(requireEnv("SUPABASE_URL"));
+  if (!supabaseUrl) {
+    throw new Error("Invalid SUPABASE_URL after normalization (expected https://<ref>.supabase.co)");
+  }
+  const serviceKey = sanitizeSupabaseKey(requireEnv("SUPABASE_SERVICE_ROLE_KEY"));
+  const supabase = createClient(supabaseUrl, serviceKey);
 
   return {
     async getContentHash(sourceUrl: string): Promise<string | null> {
@@ -189,9 +195,16 @@ async function main() {
   }
   if (dryRun) console.log("[dry-run] Veritabanına yazım yapılmadı.");
 
+  const dbErrors = summary.failures.filter((f) => f.reason.startsWith("db error:")).length;
+
   if (districts.length > 0 && summary.linesDiscovered === 0) {
     console.error(
       "muttas-transit-scrape: Hiçbir ilçeden hat keşfedilemedi (IP engeli, kaynak değişikliği veya boş yanıt)."
+    );
+    process.exitCode = 1;
+  } else if (!dryRun && dbErrors > 0 && dbErrors > summary.linesWritten) {
+    console.error(
+      `muttas-transit-scrape: DB yazım hataları baskın (${dbErrors} hata, ${summary.linesWritten} yazıldı).`
     );
     process.exitCode = 1;
   } else if (summary.failures.length === summary.linesFetched && summary.linesFetched > 0) {
