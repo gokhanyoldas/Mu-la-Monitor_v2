@@ -16,6 +16,11 @@ on:
         required: false
         type: boolean
         default: false
+      rebuild_persons:
+        description: 'Clear and rebuild person rows (after matcher rule updates)'
+        required: false
+        type: boolean
+        default: false
 
 concurrency:
   group: protocol-mention-rollup
@@ -48,5 +53,8 @@ jobs:
           ARGS="--days=${DAYS}"
           if [ "${{ github.event.inputs.dry_run }}" = "true" ]; then
             ARGS="$ARGS --dry-run"
+          fi
+          if [ "${{ github.event.inputs.rebuild_persons }}" = "true" ]; then
+            ARGS="$ARGS --rebuild-persons"
           fi
           npx tsx scripts/protocol-mention-rollup.ts $ARGS

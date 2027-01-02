@@ -79,10 +79,14 @@ describe("protocolStatsMatcher — PR 2 institution aliases, strict person match
     expect(mbbEv[0].source_url).toBe("https://example.com/1");
   });
 
-  it("matchesStrictPerson works for Vali Yavuz but rejects Belediye Başkanı Acar Ünlü as Murat ACAR", () => {
-    expect(matchesStrictPerson("Vali Yavuz Menteşe'de inceleme yaptı.", "Seddar YAVUZ")).toBe(true);
+  it("matchesStrictPerson enforces role-title compatibility so Vali Yavuz never leaks to other Yavuz members", () => {
+    expect(matchesStrictPerson("Vali Yavuz Menteşe'de inceleme yaptı.", "Seddar YAVUZ", "Muğla Valisi")).toBe(true);
+    expect(matchesStrictPerson("Vali Yavuz Menteşe'de inceleme yaptı.", "Özlem YAVUZ", "Büyükşehir Belediye Meclisi Üyesi")).toBe(false);
+    expect(matchesStrictPerson("Vali Yavuz Menteşe'de inceleme yaptı.", "Ayşe YAVUZ", "2.Ağır Ceza Mahkeme Hakimi")).toBe(false);
+    expect(matchesStrictPerson("Kaymakam Kaya vatandaşlarla buluştu.", "Nurullah KAYA", "Marmaris Kaymakamı")).toBe(true);
+    expect(matchesStrictPerson("Kaymakam Kaya vatandaşlarla buluştu.", "Ozan KAYA", "Dalaman MYO Müdürü")).toBe(false);
     expect(
-      matchesStrictPerson("Marmaris Belediye Başkanı Acar Ünlü konuştu.", "Murat ACAR")
+      matchesStrictPerson("Marmaris Belediye Başkanı Acar Ünlü konuştu.", "Murat ACAR", "2. İdare Mahkemesi Başkanı")
     ).toBe(false);
   });
 });

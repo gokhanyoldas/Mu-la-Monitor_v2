@@ -15,12 +15,14 @@ import {
   type RollupSocialPostInput,
 } from "../src/lib/protocolStatsMatcher";
 
-function parseArgs(argv: string[]): { days: number; dryRun: boolean } {
+function parseArgs(argv: string[]): { days: number; dryRun: boolean; rebuildPersons: boolean } {
   let days = 7;
   let dryRun = false;
+  let rebuildPersons = false;
   for (let i = 2; i < argv.length; i++) {
     const a = argv[i];
     if (a === "--dry-run") dryRun = true;
+    else if (a === "--rebuild-persons") rebuildPersons = true;
     else if (a.startsWith("--days=")) {
       const n = Number(a.split("=")[1]);
       if (Number.isFinite(n) && n >= 1 && n <= 1095) days = Math.floor(n);
@@ -29,7 +31,7 @@ function parseArgs(argv: string[]): { days: number; dryRun: boolean } {
       if (Number.isFinite(n) && n >= 1 && n <= 1095) days = Math.floor(n);
     }
   }
-  return { days, dryRun };
+  return { days, dryRun, rebuildPersons };
 }
 
 function requireEnv(name: string): string {
@@ -39,14 +41,16 @@ function requireEnv(name: string): string {
 }
 
 async function main() {
-  const { days, dryRun } = parseArgs(process.argv);
+  const { days, dryRun, rebuildPersons } = parseArgs(process.argv);
   const supabaseUrl = normalizeSupabaseUrl(requireEnv("SUPABASE_URL"));
   if (!supabaseUrl) throw new Error("Invalid SUPABASE_URL after normalization");
   const serviceKey = sanitizeSupabaseKey(requireEnv("SUPABASE_SERVICE_ROLE_KEY"));
   const supabase = createClient(supabaseUrl, serviceKey);
 
   const sinceIso = new Date(Date.now() - days * 24 * 60 * 60 * 1000).toISOString();
-  console.log(`[protocol-rollup] Başlatıldı (days=${days}, since=${sinceIso}, dryRun=${dryRun})`);
+  console.log(
+    `[protocol-rollup] Başlatıldı (days=${days}, since=${sinceIso}, dryRun=${dryRun}, rebuildPersons=${rebuildPersons})`
+  );
 
   // 1. Protokol üyelerini yükle (yalnızca isim, unvan, kategori, district — KVKK uyumlu)
   const { data: memberRows, error: memberErr } = await supabase
@@ -86,6 +90,21 @@ async function main() {
   if (dryRun) {
     console.log("[protocol-rollup] dry-run aktif — DB yazımı atlandı.");
     return;
+  }
+
+  if (rebuildPersons) {
+    const { error: delEvErr } = await supabase
+      .from("protocol_mention_evidence")
+      .delete()
+      .eq("entity_kind", "person");
+    if (delEvErr) throw new Error(`person evidence cleanup failed: ${delEvErr.message}`);
+
+    const { error: delRollErr } = await supabase
+      .from("protocol_mention_daily_rollup")
+      .delete()
+      .eq("entity_kind", "person");
+    if (delRollErr) throw new Error(`person rollup cleanup failed: ${delRollErr.message}`);
+    console.log("[protocol-rollup] Eski 'person' özet/kanıt satırları temizlendi.");
   }
 
   // 4. Chunked upsert (idempotent)

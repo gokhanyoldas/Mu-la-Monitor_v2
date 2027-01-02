@@ -87,52 +87,24 @@ const AMBIGUOUS_SURNAMES = new Set([
   "kavaklidere", "kavaklıdere", "ula", "mugla", "muğla",
 ]);
 
+import { matchesStrictPerson } from "@/lib/protocolStatsMatcher";
+
 /**
  * Returns true if any part of the post content reliably mentions the protocol member.
- * Strategy:
- * 1. Full name match (e.g. "Cumhur Uzun", "Seddar Yavuz") with word boundary.
- * 2. If multi-word name, both first and last name present in content.
- * 3. Title + surname match (e.g. "Milletvekili Uzun", "Vali Yavuz", "Başkan Ünlü").
- * Standalone surnames (such as "Dalaman", "Büyük", "Acar", "Özkan") are REJECTED
- * for multi-word names to prevent false positives from district names, adjectives,
- * or another official's first name.
+ * Delegates multi-word matching to shared matchesStrictPerson (role-title compatible).
  */
-export function mentionsMember(content: string, searchName: string): boolean {
+export function mentionsMember(
+  content: string,
+  searchName: string,
+  memberTitle?: string | null
+): boolean {
   const haystack = turkishLower(content);
   const needle = turkishLower(searchName).trim();
   if (!needle || !haystack) return false;
 
-  // 1. Direct full name match with word boundary
-  if (containsExactPhrase(haystack, needle)) return true;
-
   const parts = needle.split(/\s+/).filter(Boolean);
   if (parts.length >= 2) {
-    const firstName = parts[0];
-    const lastName = parts[parts.length - 1];
-
-    // 2. Both first name and last name appear in the text
-    if (containsExactPhrase(haystack, firstName) && containsExactPhrase(haystack, lastName)) {
-      return true;
-    }
-
-    // 3. Official title + surname match (e.g. "Milletvekili Uzun", "Vali Yavuz", "Başkan Ünlü").
-    //    Exclude cases where the token after the title is followed by another capitalized word
-    //    (e.g. "Belediye Başkanı Acar Ünlü" has "Acar" as a given name, not surname "Murat ACAR").
-    const escapedLast = lastName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    const titleRegex = new RegExp(
-      `(?:^|[^a-z0-9çğıöşü])(?:milletvekili|vekil|vali|kaymakam|baskan|başkan|bşk|belediye başkanı|başsavcı|savcı|müdür|müdürü|komutan|komutanı|rektör|rektörü|müftü|müftüsü)\\s+${escapedLast}(?=[^a-z0-9çğıöşü]|$)`,
-      "gi"
-    );
-    let m: RegExpExecArray | null;
-    while ((m = titleRegex.exec(haystack)) !== null) {
-      const afterIdx = m.index + m[0].length;
-      const tailOriginal = content.slice(afterIdx);
-      if (!/^\s+[A-ZÇĞİÖŞÜ]/.test(tailOriginal)) {
-        return true;
-      }
-    }
-
-    return false;
+    return matchesStrictPerson(content, searchName, memberTitle);
   }
 
   // Single-word name (must be exact and not ambiguous)
@@ -247,7 +219,9 @@ export const ProtocolMentionPanel = ({ analyses, onMemberFilter }: Props) => {
         const nameKey = turkishLower(searchName);
         if (seenNames.has(nameKey)) return null;
         seenNames.add(nameKey);
-        const mentions = analyses.filter((a) => mentionsMember(a.content, searchName));
+        const mentions = analyses.filter((a) =>
+          mentionsMember(a.content, searchName, member.unvan)
+        );
         if (mentions.length === 0) return null;
         return {
           member,
