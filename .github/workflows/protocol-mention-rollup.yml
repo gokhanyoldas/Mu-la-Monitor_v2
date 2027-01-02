@@ -1,0 +1,52 @@
+name: Protocol & Institution Mention Rollup
+
+on:
+  schedule:
+    # 01:45 UTC = 04:45 Europe/Istanbul, once daily off-hour ($0/month).
+    - cron: '45 1 * * *'
+  workflow_dispatch:
+    inputs:
+      days:
+        description: 'Lookback window in days (default: 7, use 365 for yearly backfill)'
+        required: false
+        type: string
+        default: '7'
+      dry_run:
+        description: 'Compute stats without writing to Supabase'
+        required: false
+        type: boolean
+        default: false
+
+concurrency:
+  group: protocol-mention-rollup
+  cancel-in-progress: false
+
+jobs:
+  rollup:
+    name: Rollup protocol & institution mentions
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run protocol mention rollup
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+        run: |
+          DAYS="${{ github.event.inputs.days || '7' }}"
+          ARGS="--days=${DAYS}"
+          if [ "${{ github.event.inputs.dry_run }}" = "true" ]; then
+            ARGS="$ARGS --dry-run"
+          fi
+          npx tsx scripts/protocol-mention-rollup.ts $ARGS
