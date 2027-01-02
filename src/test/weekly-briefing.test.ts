@@ -63,7 +63,9 @@ describe("Faz C — buildWeeklyCivicBriefingMarkdown", () => {
     expect(md).toContain("| Datça |");
     expect(md).toContain("| Kavaklıdere |");
     expect(md).not.toContain("Muğla Merkez");
-    expect(md).toContain("## 3. Yönetici Özeti");
+    expect(md).toContain("## 3. En Çok Konuşulan Kurum & Protokol Başlıkları");
+    expect(md).toContain("| MUTTAŞ (Muğla Büyükşehir Ulaşım) | Kurum | 1 | 1 |");
+    expect(md).toContain("## 4. Yönetici Özeti");
     expect(md).toContain("MUTTAŞ");
   });
 
