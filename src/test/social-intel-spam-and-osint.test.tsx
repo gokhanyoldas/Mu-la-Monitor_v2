@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, fireEvent } from "@testing-library/react";
 import { filterSocialAnalyses, type AnalysisItem } from "@/pages/SocialIntel";
-import { MUGLA_DISTRICTS, OSINTCenter } from "@/components/social/OSINTCenter";
+import { MUGLA_DISTRICTS, OSINTCenter, detectCrisisLabels } from "@/components/social/OSINTCenter";
 
 const hoisted = vi.hoisted(() => ({
   selectCols: [] as string[],
@@ -141,5 +141,56 @@ describe("SocialIntel hashtag spam filter & OSINTCenter Geo/Crisis monitors", ()
 
     expect(await screen.findByText(/Menteşe'de orman yangını kontrol altına alındı/i)).toBeTruthy();
     expect(screen.queryByText(/#TimeWillTell/i)).toBeNull();
+  });
+
+  it("detectCrisisLabels uses Turkish word boundaries (Köyceğiz Gölü / Ölüdeniz / kültürsel are not crisis)", () => {
+    expect(detectCrisisLabels("Köyceğiz Gölü çevresinde kültürsel festival düzenlendi")).toEqual([]);
+    expect(detectCrisisLabels("Fethiye Ölüdeniz sahilinde güneşli hava")).toEqual([]);
+    expect(detectCrisisLabels("Selin ve Selçuk Datça konserine katıldı")).toEqual([]);
+    expect(detectCrisisLabels("Marmaris'te orman yangını ve sel baskını sonrası yaralılar kurtarıldı")).toEqual(
+      expect.arrayContaining(["🔥 Yangın", "🌊 Sel", "🩺 Yaralı"])
+    );
+    expect(detectCrisisLabels("Kazada 1 ölü, 2 yaralı olduğu bildirildi")).toEqual(
+      expect.arrayContaining(["💥 Kaza", "☠️ Kayıp", "🩺 Yaralı"])
+    );
+  });
+
+  it("filterSocialAnalyses excludes M < 3.0 micro-earthquakes while keeping M >= 3.0 in Muğla bbox", () => {
+    const items: AnalysisItem[] = [
+      {
+        id: "micro",
+        platform: "bluesky",
+        content: "🔔#Earthquake (#deprem) M1.2 strikes 28 km NE of Ortaca (Türkiye)",
+        sentiment: "neutral",
+        sentiment_score: 0,
+        sentiment_confidence: null,
+        lat: 36.9,
+        lon: 28.8,
+        entities: [],
+        source_author: "emsc",
+        engagement_count: 0,
+      },
+      {
+        id: "real-quake",
+        platform: "news",
+        content: "Ortaca açıklarında M 3.5 büyüklüğünde deprem kaydedildi.",
+        sentiment: "negative",
+        sentiment_score: -0.4,
+        sentiment_confidence: 0.9,
+        lat: 36.8,
+        lon: 28.7,
+        entities: [],
+        source_author: "afad",
+        engagement_count: 0,
+      },
+    ];
+
+    const res = filterSocialAnalyses(
+      items,
+      { platform: "all", sentiment: "all", region: "", dateRange: "all", keyword: "" },
+      null
+    );
+    expect(res).toHaveLength(1);
+    expect(res[0].id).toBe("real-quake");
   });
 });

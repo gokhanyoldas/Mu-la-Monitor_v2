@@ -4,8 +4,11 @@ import { I18nProvider } from "@/hooks/useTranslation";
 import { LOCAL_MARKETS, filterLocalMarkets } from "@/data/localMarkets";
 import { LocalMarketsEventsPanel } from "@/components/dashboard/sections/LocalMarketsEventsPanel";
 
+const marketMockState = { activeDistrict: null as string | null };
+
 vi.mock("@/store/useMonitorStore", () => ({
-  useMonitorStore: (selector: (s: unknown) => unknown) => selector({ activeDistrict: null }),
+  useMonitorStore: (selector: (s: unknown) => unknown) =>
+    selector({ activeDistrict: marketMockState.activeDistrict }),
   selectActiveDistrict: (s: { activeDistrict: string | null }) => s.activeDistrict,
 }));
 
@@ -29,6 +32,7 @@ describe("Faz B — 13-district village markets & local producers showcase", () 
   });
 
   it("renders LocalMarketsEventsPanel with ad-free badge and Open Today filter", () => {
+    marketMockState.activeDistrict = null;
     render(
       <I18nProvider>
         <LocalMarketsEventsPanel />
@@ -41,5 +45,17 @@ describe("Faz B — 13-district village markets & local producers showcase", () 
 
     fireEvent.click(screen.getByRole("button", { name: /Bugün Açık/i }));
     expect(screen.getByTestId("local-markets-panel")).toBeTruthy();
+  });
+
+  it("shows active district name in badge when filtered to Datça", () => {
+    marketMockState.activeDistrict = "datca";
+    render(
+      <I18nProvider>
+        <LocalMarketsEventsPanel />
+      </I18nProvider>
+    );
+
+    expect(screen.getByText("DATÇA · REKLAMSIZ")).toBeTruthy();
+    marketMockState.activeDistrict = null;
   });
 });

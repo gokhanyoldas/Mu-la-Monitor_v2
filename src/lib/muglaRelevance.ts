@@ -282,3 +282,17 @@ export function assessMuğlaRelevance(text: string): MuğlaRelevanceReport {
     : "Muğla ilişki yok";
   return { relevant, districts, hasAirport, hasInstitution, hasMuğlaToken, reason };
 }
+
+/**
+ * AGENTS.md kuralı: M 3.0 altındaki tek kaynaklı mikro-depremler gösterilmez.
+ * "M1.2 strikes 28 km NE of Ortaca", "M 2.4 deprem" gibi kayıtları yakalar.
+ */
+export function isMicroEarthquake(text: string | null | undefined): boolean {
+  const safe = String(text ?? "");
+  if (!/(?:deprem|earthquake|sismik)/i.test(safe)) return false;
+  const match = safe.match(/(?:^|[^a-z0-9çğıöşü])M\s*(\d+(?:[.,]\d+)?)\b/i);
+  if (!match) return false;
+  const mag = Number(match[1].replace(",", "."));
+  return Number.isFinite(mag) && mag < 3.0;
+}
+

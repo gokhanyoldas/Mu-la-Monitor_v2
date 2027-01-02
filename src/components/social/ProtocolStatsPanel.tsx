@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo, useCallback } from "react";
+import { useState, useEffect, useMemo, useCallback, useRef } from "react";
 import {
   BarChart3,
   Building2,
@@ -232,12 +232,26 @@ export function ProtocolStatsPanel() {
     [sinceDay]
   );
 
+  const scrolledHashRef = useRef(false);
+
   // Re-fetch open evidence drawer when period changes
   useEffect(() => {
     if (selectedKey) {
       void loadEvidenceForEntity(selectedKey);
     }
   }, [selectedKey, loadEvidenceForEntity]);
+
+  // /social-intel#protokol-istatistik ile gelindiğinde veriler yüklenince bölüme kaydır
+  useEffect(() => {
+    if (scrolledHashRef.current || loading) return;
+    if (typeof window !== "undefined" && window.location.hash === "#protokol-istatistik") {
+      scrolledHashRef.current = true;
+      const el = document.getElementById("protokol-istatistik");
+      if (el && typeof el.scrollIntoView === "function") {
+        el.scrollIntoView({ behavior: "smooth", block: "start" });
+      }
+    }
+  }, [loading]);
 
   const aggregated = useMemo(() => aggregateRollupRows(rows), [rows]);
 

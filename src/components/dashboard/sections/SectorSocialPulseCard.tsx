@@ -18,6 +18,8 @@ import {
   resolveSocialPostDistrict,
 } from "./SocialPostFeed";
 import { formatRelativeTime } from "@/lib/time-utils";
+import { isMicroEarthquake } from "@/lib/muglaRelevance";
+import { DISTRICTS } from "@/data/districts";
 
 export type SectorSignalKey =
   | "ekonomi"
@@ -75,15 +77,6 @@ export interface MatchedSectorPost {
   item: MonitorSocialItem;
   districtName?: string;
   content: string;
-}
-
-/** AGENTS.md kuralı: M 3.0 altındaki tek kaynaklı mikro-depremler gösterilmez. */
-function isMicroEarthquake(text: string): boolean {
-  if (!/(?:deprem|earthquake|sismik)/i.test(text)) return false;
-  const match = text.match(/(?:^|[^a-z0-9çğıöşü])M\s*(\d+(?:[.,]\d+)?)\b/i);
-  if (!match) return false;
-  const mag = Number(match[1].replace(",", "."));
-  return Number.isFinite(mag) && mag < 3.0;
 }
 
 /**
@@ -148,6 +141,11 @@ export function SectorSocialPulseCard({ sector }: { sector: SectorSignalKey }) {
   const feed = useMonitorStore(selectSocialFeed);
   const activeDistrict = useMonitorStore(selectActiveDistrict);
 
+  const activeDistrictName = useMemo(
+    () => (activeDistrict ? DISTRICTS.find((d) => d.slug === activeDistrict)?.name ?? activeDistrict : null),
+    [activeDistrict]
+  );
+
   const matched = useMemo(
     () => matchSectorSocialPosts(feed.items, sector, activeDistrict),
     [feed.items, sector, activeDistrict]
@@ -175,8 +173,12 @@ export function SectorSocialPulseCard({ sector }: { sector: SectorSignalKey }) {
         {matched.length === 0 ? (
           <p className="text-[10px] font-mono text-muted-foreground/80 py-2">
             {isEn
-              ? `No recent local press or social posts matched ${sectorLabel.toLowerCase()} yet.`
-              : `Son yerel basın ve sosyal akışta ${sectorLabel.toLowerCase()} konusunda eşleşen güncel kayıt yok.`}
+              ? activeDistrictName
+                ? `No recent local press or social posts matched ${sectorLabel.toLowerCase()} in ${activeDistrictName} yet.`
+                : `No recent local press or social posts matched ${sectorLabel.toLowerCase()} yet.`
+              : activeDistrictName
+                ? `${activeDistrictName} için son yerel basın ve sosyal akışta ${sectorLabel.toLowerCase()} konusunda eşleşen güncel kayıt yok.`
+                : `Son yerel basın ve sosyal akışta ${sectorLabel.toLowerCase()} konusunda eşleşen güncel kayıt yok.`}
           </p>
         ) : (
           <ul className="space-y-1.5">
@@ -218,8 +220,8 @@ export function SectorSocialPulseCard({ sector }: { sector: SectorSignalKey }) {
         <div className="pt-1 border-t border-border/20 flex items-center justify-between text-[9px] font-mono text-muted-foreground/75">
           <span>
             {isEn
-              ? "From live Muğla social & press stream"
-              : "Canlı Muğla sosyal & yerel basın akışından"}
+              ? `From live ${activeDistrictName ?? "Muğla"} social & press stream`
+              : `Canlı ${activeDistrictName ?? "Muğla"} yerel basın & sosyal akışından`}
           </span>
           <Link
             to="/social-intel"
