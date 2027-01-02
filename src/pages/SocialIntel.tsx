@@ -25,6 +25,7 @@ import { relativeTime } from "@/lib/time-utils";
 import { inMuglaBBox } from "@/lib/muglaRelevance";
 import { SocialRegionMap } from "@/components/social/SocialRegionMap";
 import { ProtocolMentionPanel, mentionsMember } from "@/components/social/ProtocolMentionPanel";
+import { ProtocolStatsPanel } from "@/components/social/ProtocolStatsPanel";
 import { MonitoredAccountsPanel } from "@/components/social/MonitoredAccountsPanel";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/hooks/useAuth";
@@ -514,6 +515,9 @@ const SocialIntel = () => {
             social_posts sorgusu başarılı, ancak tabloda gösterilecek kayıt yok.
           </div>
         )}
+
+        {/* Protokol, Kurum & Ünvan İstatistikleri (Günlük/Haftalık/Aylık/Yıllık + Kaynak Haberler) */}
+        <ProtocolStatsPanel />
 
         {/* Main grid */}
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 items-start">
