@@ -4,7 +4,11 @@ import { StatCard } from "../StatCard";
 import { StatusList } from "../StatusList";
 import { MiniChart } from "../MiniChart";
 import { Gauge } from "../Gauge";
-import { Radio, MessageCircle, Loader2, BarChart3 } from "lucide-react";
+import { Radio, MessageCircle, Loader2, BarChart3, Download } from "lucide-react";
+import {
+  buildWeeklyCivicBriefingMarkdown,
+  downloadWeeklyBriefingMarkdown,
+} from "@/lib/weeklyBriefing";
 import { cleanFeedText } from "./SocialPostFeed";
 import { latestPostLabel } from "@/lib/latestPostLabel";
 import { Link } from "react-router-dom";
@@ -174,13 +178,38 @@ export const SocialIntelSection = () => {
           </p>
         )}
 
-        <Link
-          to={activeDistrict ? `/ilce/${activeDistrict}` : "/social-intel"}
-          className="mt-3 flex items-center justify-center gap-1.5 text-[10px] font-mono text-primary hover:text-primary/90 transition-colors py-2 rounded-lg bg-primary/10 border border-primary/20 hover:bg-primary/20 font-semibold"
-        >
-          <BarChart3 size={13} />
-          SOSYAL MEDYA & KAMUOYU AKIŞINI GÖRÜNTÜLE →
-        </Link>
+        <div className="mt-3 flex flex-col sm:flex-row gap-2">
+          <Link
+            to={activeDistrict ? `/ilce/${activeDistrict}` : "/social-intel"}
+            className="flex-1 flex items-center justify-center gap-1.5 text-[10px] font-mono text-primary hover:text-primary/90 transition-colors py-2 px-2 rounded-lg bg-primary/10 border border-primary/20 hover:bg-primary/20 font-semibold"
+          >
+            <BarChart3 size={13} />
+            SOSYAL MEDYA & KAMUOYU AKIŞINI GÖRÜNTÜLE →
+          </Link>
+          <button
+            type="button"
+            data-testid="download-weekly-briefing-btn"
+            onClick={() => {
+              const md = buildWeeklyCivicBriefingMarkdown({
+                items: socialFeed.items,
+                activeDistrictSlug: activeDistrict,
+                positiveRatio: positiveRate,
+                negativeRatio: negativeRate,
+                lastUpdatedAt: socialFeed.lastUpdatedAt,
+              });
+              downloadWeeklyBriefingMarkdown(md, activeDistrict || "mugla");
+            }}
+            className="flex items-center justify-center gap-1.5 text-[10px] font-mono text-muted-foreground hover:text-foreground transition-colors py-2 px-3 rounded-lg bg-muted/20 border border-border/50 hover:bg-muted/40 whitespace-nowrap"
+            title={
+              isEn
+                ? "Download weekly open civic briefing (.md)"
+                : "Kurumlar, basın ve araştırmacılar için haftalık açık brifing indir (.md)"
+            }
+          >
+            <Download size={12} aria-hidden="true" />
+            {isEn ? "Briefing (.md)" : "Haftalık Brifing (.md)"}
+          </button>
+        </div>
       </DashboardPanel>
     </div>
   );
