@@ -7,6 +7,13 @@ import { useLiveData } from "@/hooks/useLiveData";
 import { useTranslation } from "@/hooks/useTranslation";
 import { formatNumber } from "@/lib/format";
 
+/** Kaynak metnindeki yıl/dönem bilgisini (ör. "2023-2024" veya "2023") rozetle hizalar. */
+export function extractSourceYear(source: unknown, fallback: string): string {
+  if (typeof source !== "string") return fallback;
+  const match = source.match(/\b(20\d{2}(?:\s*-\s*20\d{2})?)\b/);
+  return match ? match[1].replace(/\s+/g, "") : fallback;
+}
+
 export const DemographicsPanel = () => {
   const { lang, translate } = useTranslation();
   const isEn = lang === "en";
@@ -14,9 +21,10 @@ export const DemographicsPanel = () => {
     refetchInterval: 24 * 60 * 60 * 1000,
   });
   const demo = demoData || {};
+  const demoYear = extractSourceYear(demo.source, "2024");
 
   return (
-    <DashboardPanel title="Nüfus & Demografi" icon={<Users size={14} />} badge="TÜİK 2024" badgeVariant="info">
+    <DashboardPanel title="Nüfus & Demografi" icon={<Users size={14} />} badge={`TÜİK ${demoYear}`} badgeVariant="info">
       {dLoading && <Loader2 size={10} className="animate-spin text-muted-foreground mb-1" />}
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 mb-3">
         <StatCard
@@ -24,7 +32,7 @@ export const DemographicsPanel = () => {
           value={formatNumber(demo.population ?? 1066736, isEn ? "en" : "tr")}
           change={demo.population_growth ?? 1.5}
           variant="primary"
-          info={isEn ? "TurkStat 2024 official population register" : "TÜİK 2024 ADNKS Resmi Sonuçları"}
+          info={isEn ? `TurkStat ${demoYear} official population register` : `TÜİK ${demoYear} ADNKS Resmi Sonuçları`}
         />
         <StatCard
           label="Yoğunluk"
@@ -68,9 +76,10 @@ export const EducationPanel = () => {
     refetchInterval: 24 * 60 * 60 * 1000,
   });
   const edu = eduData || {};
+  const eduYear = extractSourceYear(edu.source, "2024");
 
   return (
-    <DashboardPanel title="Eğitim" icon={<GraduationCap size={14} />} badge="MEB / MSKÜ 2024" badgeVariant="info">
+    <DashboardPanel title="Eğitim" icon={<GraduationCap size={14} />} badge={`MEB / MSKÜ ${eduYear}`} badgeVariant="info">
       {eLoading && <Loader2 size={10} className="animate-spin text-muted-foreground mb-1" />}
       <div className="grid grid-cols-2 gap-2 mb-3">
         <StatCard label="Okullaşma Oranı" value={String(edu.schooling_rate ?? 98.4)} unit="%" variant="primary" />
@@ -105,9 +114,10 @@ export const HealthPanel = () => {
     refetchInterval: 24 * 60 * 60 * 1000,
   });
   const health = healthData || {};
+  const healthYear = extractSourceYear(health.source, "2024");
 
   return (
-    <DashboardPanel title="Sağlık" icon={<HeartPulse size={14} />} badge="İl Sağlık 2024" badgeVariant="info">
+    <DashboardPanel title="Sağlık" icon={<HeartPulse size={14} />} badge={`İl Sağlık ${healthYear}`} badgeVariant="info">
       {hLoading && <Loader2 size={10} className="animate-spin text-muted-foreground mb-1" />}
       <div className="grid grid-cols-2 gap-2 mb-3">
         <StatCard

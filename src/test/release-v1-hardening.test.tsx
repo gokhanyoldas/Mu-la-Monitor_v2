@@ -34,11 +34,11 @@ describe("Release v1 hardening — source invariants", () => {
     expect(s).toContain('<Route path="/vatandas" element={<Index />} />');
   });
 
-  it("SocialSection static reference badges use info variant", () => {
+  it("SocialSection reference badges use info variant", () => {
     const s = read("src/components/dashboard/sections/SocialSection.tsx");
-    expect(s).toContain('badge="TÜİK 2024" badgeVariant="info"');
-    expect(s).toContain('badge="MEB / MSKÜ 2024" badgeVariant="info"');
-    expect(s).toContain('badge="İl Sağlık 2024" badgeVariant="info"');
+    expect(s).toContain('badge={`TÜİK ${demoYear}`} badgeVariant="info"');
+    expect(s).toContain('badge={`MEB / MSKÜ ${eduYear}`} badgeVariant="info"');
+    expect(s).toContain('badge={`İl Sağlık ${healthYear}`} badgeVariant="info"');
     expect(s).toContain('badgeVariant="info"');
   });
 
