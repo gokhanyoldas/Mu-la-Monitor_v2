@@ -8,7 +8,16 @@ import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/hooks/useAuth";
 import { useTranslation } from "@/hooks/useTranslation";
 import { cn } from "@/lib/utils";
-import { BrainCircuit, CalendarDays, RefreshCw } from "lucide-react";
+import { BrainCircuit, CalendarDays, Download, RefreshCw } from "lucide-react";
+import {
+  useMonitorStore,
+  selectActiveDistrict,
+  selectSocialFeed,
+} from "@/store/useMonitorStore";
+import {
+  buildWeeklyCivicBriefingMarkdown,
+  downloadWeeklyBriefingMarkdown,
+} from "@/lib/weeklyBriefing";
 
 type Period = "daily" | "weekly";
 
@@ -21,6 +30,8 @@ interface SummaryRow {
 export function ExecutiveReportPanel({ className }: { className?: string }) {
   const { canGenerateExecutiveReport } = useAuth();
   const { t } = useTranslation();
+  const socialFeed = useMonitorStore(selectSocialFeed);
+  const activeDistrict = useMonitorStore(selectActiveDistrict);
   const [period, setPeriod] = useState<Period>("daily");
   const [generating, setGenerating] = useState(false);
   const qc = useQueryClient();
@@ -52,14 +63,26 @@ export function ExecutiveReportPanel({ className }: { className?: string }) {
     }
   }
 
+  function handleDownloadBriefing() {
+    const md = buildWeeklyCivicBriefingMarkdown({
+      items: socialFeed.items,
+      activeDistrictSlug: activeDistrict,
+      positiveRatio: socialFeed.positiveRatio,
+      negativeRatio: socialFeed.negativeRatio,
+      lastUpdatedAt: socialFeed.lastUpdatedAt,
+      executiveSummary: data?.summary ?? null,
+    });
+    downloadWeeklyBriefingMarkdown(md, activeDistrict || "mugla");
+  }
+
   return (
     <div className={cn("rounded-xl border border-border/40 bg-card overflow-hidden", className)}>
-      <div className="flex items-center justify-between px-4 py-3 border-b border-border/30">
+      <div className="flex items-center justify-between px-4 py-3 border-b border-border/30 flex-wrap gap-2">
         <div className="flex items-center gap-2">
           <BrainCircuit className="w-4 h-4 text-primary" />
           <span className="text-xs font-mono font-semibold">AI Yönetici Özeti</span>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 flex-wrap">
           <div className="flex gap-1 bg-secondary/40 rounded-md p-0.5">
             {(["daily", "weekly"] as const).map(p => (
               <button
@@ -74,6 +97,15 @@ export function ExecutiveReportPanel({ className }: { className?: string }) {
               </button>
             ))}
           </div>
+          <button
+            type="button"
+            onClick={handleDownloadBriefing}
+            className="flex items-center gap-1 px-2 py-1 rounded-md text-[10px] font-mono bg-secondary/60 text-foreground border border-border/50 hover:bg-secondary transition-colors"
+            title="Kurumlar ve araştırmacılar için haftalık açık sivil brifing indir (.md)"
+          >
+            <Download className="w-3 h-3" aria-hidden="true" />
+            Brifing (.md)
+          </button>
           {canGenerateExecutiveReport && (
             <button
               onClick={generate}
