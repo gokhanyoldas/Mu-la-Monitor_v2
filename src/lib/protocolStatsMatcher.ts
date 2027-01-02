@@ -127,12 +127,43 @@ function stripTitlePrefix(rawName: string): string {
   return name;
 }
 
+/** Metindeki resmi ünvanın (ör. "vali", "kaymakam") protokol üyesinin kendi ünvanıyla uyuşup uyuşmadığını denetler. */
+function isTitleCompatibleWithMember(matchedTitleRaw: string, memberTitleRaw?: string | null): boolean {
+  if (!memberTitleRaw || !memberTitleRaw.trim()) return true;
+  const mt = turkishLower(matchedTitleRaw.trim());
+  const role = turkishLower(memberTitleRaw);
+
+  if (mt === "vali") {
+    return (
+      containsExactPhrase(role, "vali") ||
+      role.includes("valisi")
+    ) && !role.includes("vali yard");
+  }
+  if (mt === "kaymakam") return role.includes("kaymakam");
+  if (mt === "belediye başkanı") return role.includes("belediye başkan") || role.includes("belediye baskan");
+  if (mt === "başkan" || mt === "baskan" || mt === "bşk") {
+    return role.includes("başkan") || role.includes("baskan");
+  }
+  if (mt === "milletvekili" || mt === "vekil") return role.includes("milletvekili");
+  if (mt === "başsavcı" || mt === "savcı") return role.includes("savcı") || role.includes("savci");
+  if (mt === "müdür" || mt === "müdürü") return role.includes("müdür") || role.includes("mudur");
+  if (mt === "komutan" || mt === "komutanı") return role.includes("komutan");
+  if (mt === "rektör" || mt === "rektörü") return role.includes("rektör") || role.includes("rektor");
+  if (mt === "müftü" || mt === "müftüsü") return role.includes("müftü") || role.includes("muftu");
+  return true;
+}
+
 /**
- * Sıkı kişi eşleştirmesi (PR #177 kurallarıyla uyumlu):
- * Yalnızca tam ad, ad+soyad veya ünvan+soyad (ardından büyük harfli soyad gelmeyen)
- * eşleşmelerini kabul eder; ilçe/sıfat/ön-ad yanlış pozitiflerini engeller.
+ * Sıkı kişi eşleştirmesi (PR #177 + PR A rol-ünvan uyumu):
+ * Yalnızca tam ad, ad+soyad veya üyesinin kendi göreviyle uyuşan ünvan+soyad
+ * eşleşmelerini kabul eder; ilçe/sıfat/ön-ad ve farklı görevdeki adaş soyadı
+ * yanlış pozitiflerini engeller.
  */
-export function matchesStrictPerson(content: string, cleanName: string): boolean {
+export function matchesStrictPerson(
+  content: string,
+  cleanName: string,
+  memberTitle?: string | null
+): boolean {
   const haystack = turkishLower(content);
   const needle = turkishLower(cleanName).trim();
   if (!needle || !haystack) return false;
@@ -150,11 +181,14 @@ export function matchesStrictPerson(content: string, cleanName: string): boolean
 
   const escapedLast = lastName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   const titleRegex = new RegExp(
-    `(?:^|[^a-z0-9çğıöşü])(?:milletvekili|vekil|vali|kaymakam|baskan|başkan|bşk|belediye başkanı|başsavcı|savcı|müdür|müdürü|komutan|komutanı|rektör|rektörü|müftü|müftüsü)\\s+${escapedLast}(?=[^a-z0-9çğıöşü]|$)`,
+    `(?:^|[^a-z0-9çğıöşü])(milletvekili|vekil|vali|kaymakam|baskan|başkan|bşk|belediye başkanı|başsavcı|savcı|müdür|müdürü|komutan|komutanı|rektör|rektörü|müftü|müftüsü)\\s+${escapedLast}(?=[^a-z0-9çğıöşü]|$)`,
     "gi"
   );
   let m: RegExpExecArray | null;
   while ((m = titleRegex.exec(haystack)) !== null) {
+    const matchedTitle = m[1] ?? "";
+    if (!isTitleCompatibleWithMember(matchedTitle, memberTitle)) continue;
+
     const afterIdx = m.index + m[0].length;
     const tailOriginal = content.slice(afterIdx);
     const nextToken = tailOriginal.match(/^\s+([A-ZÇĞİÖŞÜ][a-zçğıöşüA-ZÇĞİÖŞÜ'’]*)/)?.[1];
@@ -439,7 +473,7 @@ export function matchPostToProtocolEntities(
 
   for (const entity of entities) {
     if (entity.entityKind === "person") {
-      if (matchesStrictPerson(cleaned, entity.aliases[0])) {
+      if (matchesStrictPerson(cleaned, entity.aliases[0], entity.titleOrCategory)) {
         matched.push(entity);
       }
     } else {
