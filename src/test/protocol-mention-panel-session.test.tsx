@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach, vi } from "vitest";
 import React from "react";
 import { render, waitFor } from "@testing-library/react";
-import { ProtocolMentionPanel } from "@/components/social/ProtocolMentionPanel";
+import { ProtocolMentionPanel, mentionsMember } from "@/components/social/ProtocolMentionPanel";
 
 // vi.mock factories are hoisted to the top of the file, so mutable mock state must
 // be declared with vi.hoisted() (evaluated before vi.mock) rather than let/const.
@@ -94,5 +94,19 @@ describe("ProtocolMentionPanel", () => {
     expect(socialKeywordUpserts.length).toBeGreaterThan(0);
     expect(Array.isArray(socialKeywordUpserts[0].rows)).toBe(true);
     expect(socialKeywordUpserts[0].rows.length).toBeGreaterThan(0);
+  });
+
+  it("mentionsMember rejects standalone district/adjective/given-name surnames while keeping full-name and title+surname matches", () => {
+    // False positives previously observed on live /social-intel:
+    expect(mentionsMember("Dalaman Havalimanı'nda yolcu yoğunluğu arttı.", "Zehra Berna DALAMAN")).toBe(false);
+    expect(mentionsMember("Muğla'da büyük yatırım hamlesi başladı.", "Ahmet Bülent BÜYÜK")).toBe(false);
+    expect(mentionsMember("Marmaris Belediye Başkanı Acar Ünlü açıklama yaptı.", "Murat ACAR")).toBe(false);
+    expect(mentionsMember("Özkan Bozkurt basın toplantısı düzenledi.", "Çağlar ÖZKAN")).toBe(false);
+
+    // Genuine mentions MUST still match:
+    expect(mentionsMember("Marmaris Belediye Başkanı Acar Ünlü açıklama yaptı.", "Acar ÜNLÜ")).toBe(true);
+    expect(mentionsMember("Muğla Valisi Seddar Yavuz Menteşe'de incelemelerde bulundu.", "Seddar YAVUZ")).toBe(true);
+    expect(mentionsMember("Vali Yavuz yeni projeyi değerlendirdi.", "Seddar YAVUZ")).toBe(true);
+    expect(mentionsMember("Başkan Ünlü yeni parkı açtı.", "Acar ÜNLÜ")).toBe(true);
   });
 });
