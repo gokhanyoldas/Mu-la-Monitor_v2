@@ -73,24 +73,29 @@ export function containsExactPhrase(haystack: string, phrase: string): boolean {
   return regex.test(haystack);
 }
 
-// Common Turkish vocabulary words that are also common surnames.
-// These words MUST NEVER be matched as standalone surnames without full name or title!
+// Common Turkish vocabulary words, Muğla district names, and frequent given names
+// that MUST NEVER be matched as standalone tokens without full name or official title.
 const AMBIGUOUS_SURNAMES = new Set([
   "uzun", "kaya", "demir", "genc", "genç", "gul", "gül", "aydin", "aydın",
   "kurt", "sahin", "şahin", "koc", "koç", "aslan", "arslan", "yilmaz", "yılmaz",
   "mutlu", "cetin", "çetin", "yildiz", "yıldız", "gunes", "güneş", "deniz",
   "celik", "çelik", "yavuz", "kartal", "polat", "simsek", "şimşek", "dogan", "doğan",
   "akar", "ak", "şen", "sen", "oz", "öz", "avci", "avcı", "turan", "topuz",
+  "buyuk", "büyük", "kucuk", "küçük", "acar", "ozkan", "özkan", "unlu", "ünlü",
+  "dalaman", "bodrum", "fethiye", "marmaris", "datca", "datça", "milas", "ortaca",
+  "koycegiz", "köyceğiz", "mentese", "menteşe", "yatagan", "yatağan", "seydikemer",
+  "kavaklidere", "kavaklıdere", "ula", "mugla", "muğla",
 ]);
 
 /**
  * Returns true if any part of the post content reliably mentions the protocol member.
  * Strategy:
- * 1. Full name match (e.g. "Cumhur Uzun", "İdris Akbıyık") with word boundary.
+ * 1. Full name match (e.g. "Cumhur Uzun", "Seddar Yavuz") with word boundary.
  * 2. If multi-word name, both first and last name present in content.
- * 3. Title + surname match (e.g. "Milletvekili Uzun", "Vekil Uzun", "Başkan Topuz").
- * Standalone generic surnames like "uzun" without first name or title are REJECTED
- * to prevent false positives (such as "uzun vadeli", "uzun dönemli takip").
+ * 3. Title + surname match (e.g. "Milletvekili Uzun", "Vali Yavuz", "Başkan Ünlü").
+ * Standalone surnames (such as "Dalaman", "Büyük", "Acar", "Özkan") are REJECTED
+ * for multi-word names to prevent false positives from district names, adjectives,
+ * or another official's first name.
  */
 export function mentionsMember(content: string, searchName: string): boolean {
   const haystack = turkishLower(content);
@@ -110,21 +115,29 @@ export function mentionsMember(content: string, searchName: string): boolean {
       return true;
     }
 
-    // 3. Title + Surname match (e.g. "Milletvekili Uzun", "Vekil Uzun", "Başkan Topuz")
-    const titleRegex = new RegExp(`(^|[^a-z0-9çğıöşü])(milletvekili|vekil|vali|kaymakam|baskan|başkan|bşk|belediye başkanı)\\s+${lastName}([^a-z0-9çğıöşü]|$)`, "i");
-    if (titleRegex.test(haystack)) {
-      return true;
+    // 3. Official title + surname match (e.g. "Milletvekili Uzun", "Vali Yavuz", "Başkan Ünlü").
+    //    Exclude cases where the token after the title is followed by another capitalized word
+    //    (e.g. "Belediye Başkanı Acar Ünlü" has "Acar" as a given name, not surname "Murat ACAR").
+    const escapedLast = lastName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const titleRegex = new RegExp(
+      `(?:^|[^a-z0-9çğıöşü])(?:milletvekili|vekil|vali|kaymakam|baskan|başkan|bşk|belediye başkanı|başsavcı|savcı|müdür|müdürü|komutan|komutanı|rektör|rektörü|müftü|müftüsü)\\s+${escapedLast}(?=[^a-z0-9çğıöşü]|$)`,
+      "gi"
+    );
+    let m: RegExpExecArray | null;
+    while ((m = titleRegex.exec(haystack)) !== null) {
+      const afterIdx = m.index + m[0].length;
+      const tailOriginal = content.slice(afterIdx);
+      if (!/^\s+[A-ZÇĞİÖŞÜ]/.test(tailOriginal)) {
+        return true;
+      }
     }
 
-    // Standalone surname is only accepted if it's NOT an ambiguous vocabulary word and >= 5 chars
-    if (!AMBIGUOUS_SURNAMES.has(lastName) && lastName.length >= 5) {
-      if (containsExactPhrase(haystack, lastName)) return true;
-    }
-  } else {
-    // Single word name (must be exact and not ambiguous)
-    if (needle.length >= 4 && !AMBIGUOUS_SURNAMES.has(needle)) {
-      return containsExactPhrase(haystack, needle);
-    }
+    return false;
+  }
+
+  // Single-word name (must be exact and not ambiguous)
+  if (needle.length >= 4 && !AMBIGUOUS_SURNAMES.has(needle)) {
+    return containsExactPhrase(haystack, needle);
   }
 
   return false;
