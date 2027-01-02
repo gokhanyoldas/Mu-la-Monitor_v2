@@ -34,6 +34,11 @@ describe("PR 1 — MUTTAŞ ESM cron & BusScheduleSection source attribution", ()
     expect(src).not.toMatch(/\brequire\s*\(/);
     expect(src).toContain('onConflict: "line_code,direction,day_type"');
     expect(src).toMatch(/\.limit\(1\)\s*\.maybeSingle\(\)/);
+    const queriesSrc = readFileSync(
+      path.resolve(process.cwd(), "src/queries/dashboardQueries.ts"),
+      "utf8"
+    );
+    expect(queriesSrc).toContain(".limit(1200)");
   });
 
   it("mapStructuredBusScheduleRows maps public.bus_schedule rows into outbound/return district routes", () => {

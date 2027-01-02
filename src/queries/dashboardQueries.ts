@@ -1097,7 +1097,7 @@ export function busScheduleQueryOptions() {
           supabase
             .from("bus_schedule" as never)
             .select("line_code, route_name, operator, direction, day_type, departures, source_url, fetched_at")
-            .limit(200),
+            .limit(1200),
           supabase
             .from("live_data_cache")
             .select("data, fetched_at")
