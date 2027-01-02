@@ -90,6 +90,32 @@ describe("SectorSocialPulseCard — cross-tab live social signals", () => {
 
     const energyBodrum = matchSectorSocialPosts(mockItems, "enerji", "bodrum");
     expect(energyBodrum).toHaveLength(0);
+
+    const quakes = matchSectorSocialPosts(
+      [
+        {
+          id: "q1",
+          platform: "bluesky",
+          content: "🔔#Earthquake (#deprem) M1.2 strikes 28 km NE of Ortaca (Türkiye)",
+          sentiment: "neutral",
+          districtSlug: "ortaca",
+          districtName: "Ortaca",
+          publishedAt: "2027-01-02T09:00:00Z",
+        },
+        {
+          id: "q2",
+          platform: "news",
+          content: "Ortaca açıklarında M 3.4 büyüklüğünde deprem kaydedildi.",
+          sentiment: "negative",
+          districtSlug: "ortaca",
+          districtName: "Ortaca",
+          publishedAt: "2027-01-02T09:05:00Z",
+        },
+      ],
+      "guvenlik"
+    );
+    expect(quakes).toHaveLength(1);
+    expect(quakes[0].item.id).toBe("q2");
   });
 
   it("renders matched headlines and link to /social-intel, and honest empty label when none match", () => {

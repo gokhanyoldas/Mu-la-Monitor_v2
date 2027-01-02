@@ -77,6 +77,15 @@ export interface MatchedSectorPost {
   content: string;
 }
 
+/** AGENTS.md kuralı: M 3.0 altındaki tek kaynaklı mikro-depremler gösterilmez. */
+function isMicroEarthquake(text: string): boolean {
+  if (!/(?:deprem|earthquake|sismik)/i.test(text)) return false;
+  const match = text.match(/(?:^|[^a-z0-9çğıöşü])M\s*(\d+(?:[.,]\d+)?)\b/i);
+  if (!match) return false;
+  const mag = Number(match[1].replace(",", "."));
+  return Number.isFinite(mag) && mag < 3.0;
+}
+
 /**
  * Zaten bellekte yüklü olan canlı socialFeed.items akışından (ek ağ çağrısı yapmadan)
  * ilgili sektör ve aktif ilçe için temiz, KVKK-redakte edilmiş yerel haber/paylaşımları süzer.
@@ -101,6 +110,7 @@ export function matchSectorSocialPosts(
       const cleaned = cleanFeedText(item.content);
       if (cleaned.replace(/[^\p{L}]/gu, "").length < 12) return false;
       if (isOtherCityStory(cleaned)) return false;
+      if (isMicroEarthquake(cleaned)) return false;
 
       if (
         item.platform.toLowerCase() === "emergency_feed" &&
