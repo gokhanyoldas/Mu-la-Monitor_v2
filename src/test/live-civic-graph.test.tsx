@@ -231,20 +231,28 @@ describe("LiveCivicGraph — canlı ilişki ağı", () => {
     cleanup();
   });
 
-  it("admin: düğüm/ilişki detayını kanıtla birlikte gösterir ve kuyruğu yönetir", async () => {
+  it("admin: pending_review grafikte gizlidir, düğüm/ilişki detayı kanıtla görünür ve kuyruktan onaylanan aktör ağa geçer", async () => {
     const { updates } = renderGraph({ role: "admin" });
 
     await waitFor(() => expect(screen.getByTestId("civic-node-e1")).toBeInTheDocument());
     expect(screen.getByTestId("civic-node-e2")).toBeInTheDocument();
-    expect(screen.getByTestId("civic-node-e3")).toBeInTheDocument();
+    // Onay bekleyen (pending_review) aktör ana grafikte yayınlanmaz.
+    expect(screen.queryByTestId("civic-node-e3")).not.toBeInTheDocument();
+    expect(screen.getByText(/kesikli çizgi Olumlu/i)).toBeInTheDocument();
+    expect(screen.queryByText(/bokalı/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/civic_entities/i)).not.toBeInTheDocument();
 
-    // Düğüm detayı: unvan, bağlı aktörler, kanıt sayıları.
+    // Düğüm detayı: unvan, bağlı aktörler, kanıt sayıları ve medya istatistik bağlantısı.
     fireEvent.click(screen.getByTestId("civic-node-e1"));
     const nodeDetail = await screen.findByTestId("civic-node-detail");
     expect(nodeDetail).toHaveTextContent("Belediye Başkanlığı Üyesi");
-    expect(nodeDetail).toHaveTextContent("Bağlı aktörler (2)");
+    expect(nodeDetail).toHaveTextContent("Bağlı aktörler (1)");
     expect(nodeDetail).toHaveTextContent("Muğla Valiliği");
-    expect(nodeDetail).toHaveTextContent("Emek Personel Ltd. Şti");
+    expect(nodeDetail).not.toHaveTextContent("Emek Personel Ltd. Şti");
+    expect(within(nodeDetail).getByRole("link", { name: /Medya İstatistiklerinde Gör/i })).toHaveAttribute(
+      "href",
+      "/social-intel#protokol-istatistik"
+    );
 
     // İlişki detayı: kanıt başlığı/kaynağı/tarih/ton + güvenli link.
     fireEvent.click(screen.getByTestId("civic-edge-r1"));
@@ -272,6 +280,34 @@ describe("LiveCivicGraph — canlı ilişki ağı", () => {
       expect(screen.queryByTestId("civic-queue-e3")).not.toBeInTheDocument()
     );
     expect(screen.getByTestId("civic-action-message")).toHaveTextContent("artık izleniyor");
+
+    // Onaylanan aktör artık İlişki Ağı görünümünde yer alır.
+    fireEvent.click(screen.getByTestId("civic-mode-network"));
+    await waitFor(() => expect(screen.getByTestId("civic-node-e3")).toBeInTheDocument());
+  });
+
+  it("izole (0 ilişkili) aktörler varsayılan olarak gizlidir, butonla açılıp kapanır", async () => {
+    const isolatedEntity: Row = {
+      ...entities[1],
+      id: "e-isolated",
+      canonical_name: "Datça Kaymakamlığı",
+      slug: "datca-kaymakamligi",
+      status: "tracked",
+    };
+
+    renderGraph({
+      canMutate: false,
+      entities: [entities[0], entities[1], isolatedEntity],
+      relations: [relations[0]],
+    });
+
+    await waitFor(() => expect(screen.getByTestId("civic-node-e1")).toBeInTheDocument());
+    expect(screen.queryByTestId("civic-node-e-isolated")).not.toBeInTheDocument();
+
+    const toggle = screen.getByTestId("civic-toggle-isolated");
+    expect(toggle).toHaveTextContent("İzole aktörleri göster (1)");
+    fireEvent.click(toggle);
+    expect(screen.getByTestId("civic-node-e-isolated")).toBeInTheDocument();
   });
 
   it("admin: Yoksay ignored durumunu yazar ve kuyruktan kaldırır", async () => {
@@ -328,7 +364,10 @@ describe("LiveCivicGraph — canlı ilişki ağı", () => {
   });
 
   it("filtreler: ilişki türü, ton ve arama uygulanır; temizle geri yükler", async () => {
-    renderGraph({ canMutate: false });
+    const trackedEntities: Row[] = entities.map((e) =>
+      e.id === "e3" ? { ...e, status: "tracked" } : e
+    );
+    renderGraph({ canMutate: false, entities: trackedEntities });
 
     await waitFor(() => expect(screen.getByTestId("civic-node-e1")).toBeInTheDocument());
 

@@ -72,7 +72,10 @@ function truncate(label: string, max = 28): string {
   return label.length > max ? `${label.slice(0, max - 1)}…` : label;
 }
 
-function layoutEntities(entities: CivicEntity[]): Map<string, { x: number; y: number }> {
+function layoutEntities(
+  entities: CivicEntity[],
+  degreeMap: Map<string, number>
+): Map<string, { x: number; y: number }> {
   const positions = new Map<string, { x: number; y: number }>();
   const count = entities.length;
   if (count === 0) return positions;
@@ -80,14 +83,45 @@ function layoutEntities(entities: CivicEntity[]): Map<string, { x: number; y: nu
     positions.set(entities[0].id, { x: GRAPH_WIDTH / 2, y: GRAPH_HEIGHT / 2 });
     return positions;
   }
-  const radius = Math.min(240, 140 + count * 16);
-  entities.forEach((entity, index) => {
-    const angle = (index / count) * Math.PI * 2 - Math.PI / 2;
+
+  const sorted = [...entities].sort(
+    (a, b) =>
+      (degreeMap.get(b.id) ?? 0) - (degreeMap.get(a.id) ?? 0) ||
+      a.canonical_name.localeCompare(b.canonical_name, "tr")
+  );
+
+  if (count <= 14) {
+    const radius = Math.min(220, 120 + count * 8);
+    sorted.forEach((entity, index) => {
+      const angle = (index / count) * Math.PI * 2 - Math.PI / 2;
+      positions.set(entity.id, {
+        x: GRAPH_WIDTH / 2 + radius * Math.cos(angle),
+        y: GRAPH_HEIGHT / 2 + radius * Math.sin(angle),
+      });
+    });
+    return positions;
+  }
+
+  const innerCount = Math.min(10, Math.max(6, Math.round(count * 0.28)));
+  const inner = sorted.slice(0, innerCount);
+  const outer = sorted.slice(innerCount);
+
+  inner.forEach((entity, index) => {
+    const angle = (index / inner.length) * Math.PI * 2 - Math.PI / 2;
     positions.set(entity.id, {
-      x: GRAPH_WIDTH / 2 + radius * Math.cos(angle),
-      y: GRAPH_HEIGHT / 2 + radius * Math.sin(angle),
+      x: GRAPH_WIDTH / 2 + 120 * Math.cos(angle),
+      y: GRAPH_HEIGHT / 2 + 115 * Math.sin(angle),
     });
   });
+
+  outer.forEach((entity, index) => {
+    const angle = (index / outer.length) * Math.PI * 2 - Math.PI / 2 + Math.PI / outer.length;
+    positions.set(entity.id, {
+      x: GRAPH_WIDTH / 2 + 250 * Math.cos(angle),
+      y: GRAPH_HEIGHT / 2 + 225 * Math.sin(angle),
+    });
+  });
+
   return positions;
 }
 
@@ -313,8 +347,7 @@ export const LiveCivicGraph: React.FC<LiveCivicGraphProps> = ({
                   Canlı İlişki Ağı
                 </h3>
                 <p className="text-[11px] text-slate-400 mt-0.5">
-                  `civic_entities` ve `civic_entity_relations` üzerinden gerçek, kanıtlı
-                  aktör ve ilişki kayıtları.
+                  Onaylı Muğla aktörleri ve haber/resmî kaynak kanıtlı ilişki kayıtları.
                 </p>
               </div>
             </div>
@@ -513,11 +546,7 @@ function NetworkView({
   selectedRelation,
   onCloseSelection,
 }: NetworkViewProps) {
-  const positions = useMemo(() => layoutEntities(entities), [entities]);
-  const linkedActors = useMemo(() => {
-    if (!selectedNode) return [];
-    return getLinkedActors(selectedNode, entities, relations);
-  }, [selectedNode, entities, relations]);
+  const [showIsolated, setShowIsolated] = useState(false);
 
   // Node degree (ilişki sayısı) — düşük dereceli düğümlerin etiketleri
   // gizlenerek grafik okunabilirliği artırılır. Seçili ve yüksek dereceli
@@ -531,9 +560,47 @@ function NetworkView({
     return map;
   }, [relations]);
 
+  const hasTextOrTypeFilter =
+    filters.query.trim().length > 0 || filters.entityTypes.length > 0;
+
+  const { displayEntities, isolatedCount } = useMemo(() => {
+    let isolated = 0;
+    const connected: CivicEntity[] = [];
+    for (const entity of entities) {
+      if ((degreeMap.get(entity.id) ?? 0) > 0) {
+        connected.push(entity);
+      } else {
+        isolated += 1;
+      }
+    }
+    // Arama/tür filtresi aktifken veya kullanıcı izole düğümleri açtığında ya da
+    // hiç bağlantılı düğüm yoksa tüm eşleşen düğümleri göster.
+    if (showIsolated || hasTextOrTypeFilter || connected.length === 0) {
+      return { displayEntities: entities, isolatedCount: isolated };
+    }
+    return { displayEntities: connected, isolatedCount: isolated };
+  }, [entities, degreeMap, showIsolated, hasTextOrTypeFilter]);
+
+  const entityMap = useMemo(
+    () => new Map(displayEntities.map((entity) => [entity.id, entity])),
+    [displayEntities]
+  );
+
+  const positions = useMemo(
+    () => layoutEntities(displayEntities, degreeMap),
+    [displayEntities, degreeMap]
+  );
+
+  const linkedActors = useMemo(() => {
+    if (!selectedNode) return [];
+    return getLinkedActors(selectedNode, entities, relations);
+  }, [selectedNode, entities, relations]);
+
   const showLabel = (entity: CivicEntity) => {
     if (selectedNodeId === entity.id) return true;
-    return (degreeMap.get(entity.id) || 0) >= 3;
+    const degree = degreeMap.get(entity.id) || 0;
+    if (displayEntities.length <= 16) return true;
+    return degree >= 2;
   };
 
   const updateEntityTypes = (value: string) =>
@@ -629,11 +696,27 @@ function NetworkView({
           </select>
         </div>
 
-        {hasFilters && (
-          <div className="flex items-end md:col-span-2 xl:col-span-1">
-            <Button type="button" size="sm" variant="ghost" onClick={onClearFilters}>
-              Filtreleri temizle
-            </Button>
+        {(hasFilters || isolatedCount > 0) && (
+          <div className="flex flex-wrap items-end gap-2 md:col-span-2 xl:col-span-4">
+            {isolatedCount > 0 && !hasTextOrTypeFilter && (
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                data-testid="civic-toggle-isolated"
+                onClick={() => setShowIsolated((prev) => !prev)}
+                className="h-7 text-[10px] font-mono"
+              >
+                {showIsolated
+                  ? `İzole aktörleri gizle (${isolatedCount})`
+                  : `İzole aktörleri göster (${isolatedCount})`}
+              </Button>
+            )}
+            {hasFilters && (
+              <Button type="button" size="sm" variant="ghost" onClick={onClearFilters}>
+                Filtreleri temizle
+              </Button>
+            )}
           </div>
         )}
       </div>
@@ -643,7 +726,7 @@ function NetworkView({
           data-testid="civic-no-match"
           className="flex flex-col items-start gap-2 rounded-lg border border-slate-800 bg-slate-900/40 p-4 text-xs text-slate-300"
         >
-          <p>Filtreler uyan bir ilişki veya kişi bulamadı.</p>
+          <p>Filtrelere uyan bir ilişki veya aktör bulunamadı.</p>
           <Button type="button" size="sm" variant="ghost" onClick={onClearFilters}>
             Filtreleri temizle
           </Button>
@@ -659,8 +742,8 @@ function NetworkView({
               className="w-full h-auto"
             >
               {relations.map((relation) => {
-                const source = entities.find((entity) => entity.id === relation.source_entity_id);
-                const target = entities.find((entity) => entity.id === relation.target_entity_id);
+                const source = entityMap.get(relation.source_entity_id);
+                const target = entityMap.get(relation.target_entity_id);
                 if (!source || !target) return null;
                 const sourcePos = positions.get(source.id);
                 const targetPos = positions.get(target.id);
@@ -711,7 +794,7 @@ function NetworkView({
                 );
               })}
 
-              {entities.map((entity) => {
+              {displayEntities.map((entity) => {
                 const position = positions.get(entity.id);
                 if (!position) return null;
                 const selected = selectedNodeId === entity.id;
@@ -743,7 +826,7 @@ function NetworkView({
                     {showLabel(entity) && (
                       <text
                         x={position.x}
-                        y={position.y + 38}
+                        y={position.y + 34}
                         textAnchor="middle"
                         fontSize={selected ? 11 : 10}
                         fontWeight={selected ? 700 : 400}
@@ -786,7 +869,7 @@ function NetworkView({
                 </span>
               ))}
               <span className="w-full text-[9px] text-slate-500">
-                Renk ve şekil birlikte kullanılır; nötr çizgi Bilgi, bokalı çizgi
+                Renk ve şekil birlikte kullanılır; düz çizgi Bilgi, kesikli çizgi
                 Olumlu, noktalı çizgi Eleştiri / Şikâyet anlamına gelir.
               </span>
             </div>
@@ -848,6 +931,15 @@ function NetworkView({
                   {ENTITY_TYPE_DESCRIPTIONS[selectedNode.entity_type]}
                 </p>
 
+                <div className="pt-1">
+                  <a
+                    href="/social-intel#protokol-istatistik"
+                    className="inline-flex items-center gap-1 text-[10px] font-mono text-emerald-300 hover:underline"
+                  >
+                    Medya İstatistiklerinde Gör →
+                  </a>
+                </div>
+
                 <div>
                   <p className="font-bold text-slate-300">
                     Bağlı aktörler ({linkedActors.length})
@@ -894,15 +986,15 @@ function NetworkView({
                       {TONE_LABELS[selectedRelation.tone]}
                     </p>
                     <p className="text-slate-400 break-words">
-                      {
+                      {entityMap.get(selectedRelation.source_entity_id)?.canonical_name ??
                         entities.find((entity) => entity.id === selectedRelation.source_entity_id)
-                          ?.canonical_name ?? "Bilinmeyen aktör"
-                      }{" "}
+                          ?.canonical_name ??
+                        "Bilinmeyen aktör"}{" "}
                       →{" "}
-                      {
+                      {entityMap.get(selectedRelation.target_entity_id)?.canonical_name ??
                         entities.find((entity) => entity.id === selectedRelation.target_entity_id)
-                          ?.canonical_name ?? "Bilinmeyen aktör"
-                      }
+                          ?.canonical_name ??
+                        "Bilinmeyen aktör"}
                     </p>
                   </div>
                   <Button
@@ -934,7 +1026,9 @@ function NetworkView({
                 <div>
                   <p className="font-bold text-slate-300">Kanıt</p>
                   <p className="mt-1 text-slate-200">
-                    {selectedRelation.evidence_title ?? "Kanıt başlığı yok"}
+                    {selectedRelation.evidence_title
+                      ? stripRepeatedTitleHalf(selectedRelation.evidence_title)
+                      : "Kanıt başlığı yok"}
                   </p>
                   <p className="text-slate-400">
                     Kaynak: {selectedRelation.evidence_source ?? "Belirtilmedi"}
@@ -974,7 +1068,7 @@ function NetworkView({
                 <p className="font-bold text-slate-300">Kanıt paneli</p>
                 <p>Bir düğüm veya ilişki seçin.</p>
                 <p className="text-[10px]">
-                  Düğümde unvan, bağlı aktörler ve kanıt sayısı; ilişkinde kanıt
+                  Düğümde unvan, bağlı aktörler ve kanıt sayısı; ilişkide kanıt
                   başlığı, kaynağı, tarihi, tonu ve güvenli bağlantı görünür.
                 </p>
               </div>

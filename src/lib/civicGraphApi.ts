@@ -292,9 +292,9 @@ export function normalizeCivicRelations(rows: unknown): CivicRelation[] {
   return relations;
 }
 
-/** Ignored (yoksayılan) düğümleri grafiğin dışında tutar. */
+/** Yalnızca onaylı/çekirdek (core, tracked) düğümler ana grafikte yayınlanır; pending_review yalnızca Onay Kuyruğu'nda kalır. */
 export function isGraphEntity(entity: CivicEntity): boolean {
-  return entity.status !== "ignored";
+  return entity.status === "core" || entity.status === "tracked";
 }
 
 function matchesEntityQuery(entity: CivicEntity, query: string): boolean {
