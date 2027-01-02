@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, useMemo } from "react";
 import { DashboardPanel } from "../DashboardPanel";
 import { Bus, RefreshCw, Loader2, Clock } from "lucide-react";
 import { DataOriginBadge } from "../DataOriginBadge";
@@ -8,6 +8,15 @@ import {
   useBusScheduleQuery,
 } from "@/queries/dashboardQueries";
 import { istanbulMinutesSinceMidnight, toIstanbul } from "@/lib/istanbulTime";
+import { useMonitorStore, selectActiveDistrict } from "@/store/useMonitorStore";
+import { DISTRICTS } from "@/data/districts";
+
+const normalizeBusMatch = (value: string) =>
+  value
+    .toLocaleLowerCase("tr-TR")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/ı/g, "i");
 
 const getNextDeparture = (departures: string[]) => {
   const nowMin = istanbulMinutesSinceMidnight();
@@ -21,8 +30,14 @@ const getNextDeparture = (departures: string[]) => {
 export const BusScheduleSection = () => {
   const { lang, t } = useTranslation();
   const isEn = lang === "en";
+  const activeDistrictSlug = useMonitorStore(selectActiveDistrict);
   const [filter, setFilter] = useState<"all" | "ilçe" | "şehirlerarası">("all");
   const [direction, setDirection] = useState<"gidiş" | "dönüş">("gidiş");
+
+  const activeDistrictObj = useMemo(
+    () => DISTRICTS.find((d) => d.slug === activeDistrictSlug) ?? null,
+    [activeDistrictSlug]
+  );
 
   const {
     data: busData,
@@ -37,7 +52,17 @@ export const BusScheduleSection = () => {
     void refetch();
   };
 
-  const filtered = filter === "all" ? routes : routes.filter((r) => r.type === filter);
+  const filtered = useMemo(() => {
+    const base = filter === "all" ? routes : routes.filter((r) => r.type === filter);
+    if (!activeDistrictObj) return base;
+    const needle = normalizeBusMatch(activeDistrictObj.name);
+    const slugNeedle = normalizeBusMatch(activeDistrictObj.slug);
+    const matchesDistrict = (r: (typeof base)[number]) => {
+      const hay = normalizeBusMatch(`${r.from} ${r.to} ${r.source ?? ""}`);
+      return hay.includes(needle) || hay.includes(slugNeedle);
+    };
+    return [...base].sort((a, b) => Number(matchesDistrict(b)) - Number(matchesDistrict(a)));
+  }, [routes, filter, activeDistrictObj]);
 
   // 24 gününden eski veri bayat sayılır; kullanıcıya "güncelleniyor/bayat" durumu gösterilir.
   const fetchedTime = lastFetchedAt ? new Date(lastFetchedAt).getTime() : Number.NaN;
@@ -88,8 +113,13 @@ export const BusScheduleSection = () => {
       : route.duration;
     return (
       <div key={i} className="px-2.5 py-2 rounded bg-muted/10 hover:bg-muted/25 transition-colors">
-        <div className="flex items-center justify-between mb-1">
-          <div className="flex items-center gap-2">
+        <div className="flex items-center justify-between mb-1 gap-1.5">
+          <div className="flex items-center gap-1.5 flex-wrap min-w-0">
+            {route.line && (
+              <span className="text-[9px] font-mono font-bold px-1.5 py-0.5 rounded bg-secondary/70 text-foreground border border-border/50 shrink-0">
+                {route.line}
+              </span>
+            )}
             <span className="text-[10px] font-mono font-bold text-foreground">
               {isReturn ? `${route.to} → ${route.from}` : `${route.from} → ${route.to}`}
             </span>
