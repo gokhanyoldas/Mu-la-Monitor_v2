@@ -23,7 +23,8 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { relativeTime } from "@/lib/time-utils";
-import { decodeHtmlEntities } from "@/lib/muglaRelevance";
+import { decodeHtmlEntities, inMuglaBBox } from "@/lib/muglaRelevance";
+import { isHashtagSpam } from "@/components/dashboard/sections/SocialPostFeed";
 import { useAuth } from "@/hooks/useAuth";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
@@ -60,17 +61,16 @@ interface GeoPost {
   author: string;
   url: string;
   published_at: string;
-  region?: string | null;
+  district?: string | null;
   sentiment?: string | null;
-  keywords_matched?: string[];
 }
 
 // ─── Constants ────────────────────────────────────────────────────────────────
 
-const MUGLA_DISTRICTS = [
-  "Tümü", "Bodrum", "Fethiye", "Marmaris",
-  "Datça", "Dalaman", "Milas", "Köyceğiz", "Ortaca",
-  "Menteşe", "Yatağan", "Seydikemer",
+export const MUGLA_DISTRICTS = [
+  "Tümü", "Bodrum", "Dalaman", "Datça", "Fethiye",
+  "Kavaklıdere", "Köyceğiz", "Marmaris", "Menteşe",
+  "Milas", "Ortaca", "Seydikemer", "Ula", "Yatağan",
 ];
 
 const STATUS_CONFIG: Record<string, { icon: React.ReactNode; color: string; label: string }> = {
@@ -307,27 +307,28 @@ function GeoMonitor() {
     try {
       let q = supabase
         .from("social_posts")
-        .select("id,platform,content,author,url,published_at,region,sentiment,keywords_matched")
+        .select("id,platform,content,author,url,published_at,district,sentiment")
         .order("published_at", { ascending: false })
         .limit(40);
 
       if (selectedDistrict !== "Tümü") {
-        q = q.eq("region", selectedDistrict);
+        q = q.eq("district", selectedDistrict);
       } else {
-        // Show all posts that have a region (geo-tagged)
-        q = q.not("region", "is", null);
+        // Show all posts that have a district (geo-tagged)
+        q = q.not("district", "is", null);
       }
 
       const { data, error } = await q;
       if (error) throw error;
-      setPosts((data as GeoPost[]) ?? []);
+      const clean = ((data as GeoPost[]) ?? []).filter((p) => !isHashtagSpam(p.content ?? ""));
+      setPosts(clean);
 
       // Count total
       let cq = supabase.from("social_posts").select("id", { count: "exact", head: true });
-      if (selectedDistrict !== "Tümü") cq = cq.eq("region", selectedDistrict);
-      else cq = cq.not("region", "is", null);
+      if (selectedDistrict !== "Tümü") cq = cq.eq("district", selectedDistrict);
+      else cq = cq.not("district", "is", null);
       const { count } = await cq;
-      setTotal(count ?? 0);
+      setTotal(count ?? clean.length);
     } catch {
       setPosts([]);
     } finally {
@@ -398,9 +399,9 @@ function GeoMonitor() {
                     <span className={`text-[9px] font-mono px-1.5 py-0.5 rounded ${PLATFORM_COLORS[String(p.platform ?? "").toLowerCase()] ?? "bg-slate-500/20 text-slate-300"}`}>
                       {p.platform || "bilinmiyor"}
                     </span>
-                    {p.region && (
+                    {p.district && (
                       <span className="text-[9px] font-mono text-purple-400 flex items-center gap-0.5">
-                        <MapPin className="w-2.5 h-2.5" />{p.region}
+                        <MapPin className="w-2.5 h-2.5" />{p.district}
                       </span>
                     )}
                     {p.sentiment && (
@@ -594,29 +595,45 @@ function ImageIntel() {
   const loadCrisisPosts = useCallback(async () => {
     setLoading(true);
     try {
-      // Build OR filter for crisis keywords
-      const kws = ["yangın", "kaza", "deprem", "sel", "patlama", "duman", "ölü", "yaralı", "acil", "itfaiye"];
-      const orFilter = kws.map(kw => `content.ilike.%${kw}%`).join(",");
-
+      // 20k+ satırda 10'lu ILIKE taraması zaman aşımına düşebildiğinden
+      // indeksli son 150 kaydı çekip kriz etiketleri + Muğla kapsamı ile yerel süz.
       const { data, error } = await supabase
         .from("social_posts")
-        .select("id,platform,content,author,url,published_at")
-        .or(orFilter)
+        .select("id,platform,content,author,url,published_at,category,district,lat,lon")
         .order("published_at", { ascending: false })
-        .limit(30);
+        .limit(150);
 
       if (error) throw error;
 
-      const mapped: CrisisPost[] = (data ?? []).map((p: Record<string, unknown>) => ({
-        id: p.id as string,
-        platform: p.platform as string,
-        content: p.content as string,
-        author: p.author as string | null,
-        url: p.url as string | null,
-        published_at: p.published_at as string | null,
-        crisis_labels: detectCrisisLabels(p.content as string),
-        image_urls: extractImageUrls(p.content as string),
-      }));
+      const mapped: CrisisPost[] = (data ?? [])
+        .filter((p: Record<string, unknown>) => {
+          const content = String(p.content ?? "");
+          if (!content || isHashtagSpam(content)) return false;
+          const platform = String(p.platform ?? "").toLowerCase();
+          const lat = typeof p.lat === "number" ? p.lat : null;
+          const lon = typeof p.lon === "number" ? p.lon : null;
+          const hasDistrict = typeof p.district === "string" && p.district.trim().length > 0;
+          if (platform === "emergency_feed" && !hasDistrict && !inMuglaBBox(lat, lon) && !/muğla/i.test(content)) {
+            return false;
+          }
+          const labels = detectCrisisLabels(content);
+          return labels.length > 0 || p.category === "fire_disaster";
+        })
+        .slice(0, 30)
+        .map((p: Record<string, unknown>) => {
+          const content = String(p.content ?? "");
+          const labels = detectCrisisLabels(content);
+          return {
+            id: p.id as string,
+            platform: p.platform as string,
+            content,
+            author: p.author as string | null,
+            url: p.url as string | null,
+            published_at: p.published_at as string | null,
+            crisis_labels: labels.length > 0 ? labels : ["🔥 Afet / Yangın"],
+            image_urls: extractImageUrls(content),
+          };
+        });
 
       setPosts(mapped);
       setTotal(mapped.length);
