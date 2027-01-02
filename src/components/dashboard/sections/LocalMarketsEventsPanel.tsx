@@ -37,6 +37,22 @@ export function LocalMarketsEventsPanel() {
     [activeDistrict, todayIdx]
   );
 
+  const activeDistrictName = useMemo(
+    () =>
+      activeDistrict
+        ? LOCAL_MARKETS.find((m) => m.districtSlug === activeDistrict)?.district ?? activeDistrict
+        : null,
+    [activeDistrict]
+  );
+
+  const badgeLabel = activeDistrictName
+    ? isEn
+      ? `${activeDistrictName.toUpperCase()} · AD-FREE`
+      : `${activeDistrictName.toLocaleUpperCase("tr-TR")} · REKLAMSIZ`
+    : isEn
+      ? "13 DISTRICTS · AD-FREE"
+      : "13 İLÇE · REKLAMSIZ";
+
   return (
     <DashboardPanel
       title={
@@ -45,7 +61,7 @@ export function LocalMarketsEventsPanel() {
           : "Köy Pazarları & Yerel Üretici Vitrini"
       }
       icon={<Store size={14} />}
-      badge={isEn ? "13 DISTRICTS · AD-FREE" : "13 İLÇE · REKLAMSIZ"}
+      badge={badgeLabel}
       badgeVariant="info"
     >
       <div data-testid="local-markets-panel" className="space-y-2.5">

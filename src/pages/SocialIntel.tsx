@@ -22,7 +22,7 @@ import { SourceReliability, calculateReliability } from "@/components/social/Sou
 import { WeeklyComparison, generateComparisonData } from "@/components/social/WeeklyComparison";
 import { LiveFeedIndicator } from "@/components/social/LiveFeedIndicator";
 import { relativeTime } from "@/lib/time-utils";
-import { inMuglaBBox } from "@/lib/muglaRelevance";
+import { inMuglaBBox, decodeHtmlEntities, isMicroEarthquake } from "@/lib/muglaRelevance";
 import { SocialRegionMap } from "@/components/social/SocialRegionMap";
 import { ProtocolMentionPanel, mentionsMember } from "@/components/social/ProtocolMentionPanel";
 import { ProtocolStatsPanel } from "@/components/social/ProtocolStatsPanel";
@@ -31,7 +31,6 @@ import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/hooks/useAuth";
 import { useTranslation } from "@/hooks/useTranslation";
 import { useMonitorStore } from "@/store/useMonitorStore";
-import { decodeHtmlEntities } from "@/lib/muglaRelevance";
 import { isHashtagSpam } from "@/components/dashboard/sections/SocialPostFeed";
 
 /** Tüm 13 Muğla ilçesi: GENEL sekmesinde anahtar kelime filtresi olarak kullanılır. */
@@ -155,6 +154,7 @@ export function filterSocialAnalyses(
     }
     if (protocolFilter && !mentionsMember(item.content, protocolFilter)) return false;
     if (isHashtagSpam(item.content)) return false;
+    if (isMicroEarthquake(item.content)) return false;
 
     // Deprem (USGS/AFAD) kayıtları için coğrafi filtre zorunludur: Muğla
     // bounding-box dışındaki veya koordinatsız küresel kayıtlar (Alaska/Chignik/

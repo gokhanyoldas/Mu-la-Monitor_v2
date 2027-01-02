@@ -23,7 +23,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { relativeTime } from "@/lib/time-utils";
-import { decodeHtmlEntities, inMuglaBBox } from "@/lib/muglaRelevance";
+import { decodeHtmlEntities, inMuglaBBox, isMicroEarthquake } from "@/lib/muglaRelevance";
 import { isHashtagSpam } from "@/components/dashboard/sections/SocialPostFeed";
 import { useAuth } from "@/hooks/useAuth";
 
@@ -555,11 +555,27 @@ const CRISIS_LABELS: Record<string, string> = {
   kalabalık: "👥 Kalabalık", izdiham: "👥 İzdiham",
 };
 
-function detectCrisisLabels(content: string | null | undefined): string[] {
-  const lower = String(content ?? "").toLowerCase();
+const CRISIS_KW_REGEX: Array<{ re: RegExp; label: string }> = CRISIS_KW.map((kw) => {
+  const escaped = kw.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  // Sol sınır: kelime başı — "Köyceğiz Gölü" -> "ölü", "kültürsel" -> "sel" gibi alt dize eşleşmelerini engeller.
+  // Kısa/belirsiz kelimelerde ("ölü", "sel") sağ ek sınırı da uygulanır ("Ölüdeniz", "Selin", "Selçuk" elenir).
+  const rightBoundary =
+    kw === "ölü"
+      ? "(?:[^a-z0-9çğıöşü]|$|ler(?![a-zçğıöşü])|leri(?![a-zçğıöşü]))"
+      : kw === "sel"
+        ? "(?:[^a-z0-9çğıöşü]|$|de(?![a-zçğıöşü])|den(?![a-zçğıöşü])|i(?![a-zçğıöşü])|e(?![a-zçğıöşü])|ler(?![a-zçğıöşü])|leri(?![a-zçğıöşü]))"
+        : "";
+  return {
+    re: new RegExp(`(?:^|[^a-z0-9çğıöşü])${escaped}${rightBoundary}`, "i"),
+    label: CRISIS_LABELS[kw],
+  };
+}).filter((entry) => Boolean(entry.label));
+
+export function detectCrisisLabels(content: string | null | undefined): string[] {
+  const lower = String(content ?? "").toLocaleLowerCase("tr-TR");
   const found = new Set<string>();
-  for (const kw of CRISIS_KW) {
-    if (lower.includes(kw) && CRISIS_LABELS[kw]) found.add(CRISIS_LABELS[kw]);
+  for (const { re, label } of CRISIS_KW_REGEX) {
+    if (re.test(lower)) found.add(label);
   }
   return Array.from(found);
 }
@@ -608,7 +624,7 @@ function ImageIntel() {
       const mapped: CrisisPost[] = (data ?? [])
         .filter((p: Record<string, unknown>) => {
           const content = String(p.content ?? "");
-          if (!content || isHashtagSpam(content)) return false;
+          if (!content || isHashtagSpam(content) || isMicroEarthquake(content)) return false;
           const platform = String(p.platform ?? "").toLowerCase();
           const lat = typeof p.lat === "number" ? p.lat : null;
           const lon = typeof p.lon === "number" ? p.lon : null;

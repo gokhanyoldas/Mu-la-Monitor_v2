@@ -55,6 +55,8 @@ const mockItems: MonitorSocialItem[] = [
   },
 ];
 
+const mockState = { activeDistrict: null as string | null };
+
 vi.mock("@/store/useMonitorStore", async () => {
   const actual = await vi.importActual<typeof import("@/store/useMonitorStore")>(
     "@/store/useMonitorStore"
@@ -70,7 +72,7 @@ vi.mock("@/store/useMonitorStore", async () => {
           negativeRatio: 25,
           lastUpdatedAt: "2027-01-02T08:30:00Z",
         },
-        activeDistrict: null,
+        activeDistrict: mockState.activeDistrict,
       }),
   };
 });
@@ -119,6 +121,7 @@ describe("SectorSocialPulseCard — cross-tab live social signals", () => {
   });
 
   it("renders matched headlines and link to /social-intel, and honest empty label when none match", () => {
+    mockState.activeDistrict = null;
     render(
       <MemoryRouter>
         <I18nProvider>
@@ -133,5 +136,20 @@ describe("SectorSocialPulseCard — cross-tab live social signals", () => {
     expect(screen.getByText("GÜNCEL KAYIT YOK")).toBeTruthy();
     const links = screen.getAllByRole("link", { name: /Sosyal Akışta Gör/i });
     expect(links[0].getAttribute("href")).toBe("/social-intel");
+  });
+
+  it("displays active district name in empty state and footer when filtered to Datça", () => {
+    mockState.activeDistrict = "datca";
+    render(
+      <MemoryRouter>
+        <I18nProvider>
+          <SectorSocialPulseCard sector="ulasim" />
+        </I18nProvider>
+      </MemoryRouter>
+    );
+
+    expect(screen.getByText(/Datça için son yerel basın ve sosyal akışta ulaşım konusunda eşleşen güncel kayıt yok/i)).toBeTruthy();
+    expect(screen.getByText(/Canlı Datça yerel basın & sosyal akışından/i)).toBeTruthy();
+    mockState.activeDistrict = null;
   });
 });
