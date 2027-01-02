@@ -33,6 +33,7 @@ import {
   normalizeMediaText,
 } from "./mediaWatchlist.mjs";
 import { sanitizeMediaItems } from "./mediaDigestEngine.mjs";
+import { stripRepeatedTitleHalf } from "./mediaText.mjs";
 
 // ───────────────────────────────────────────────────────────────────────────
 // Sabitler / tipler
@@ -147,6 +148,28 @@ const GEO_PLACE_TOKENS = new Set(
 );
 
 const BRAND_TOKENS = /\b(?:huawei\s+pura|iphone|ipad|samsung|galaxy|redmi|xiaomi|pixel)\b/i;
+
+/**
+ * Haber kaynağı / ajans adları ve başlık kırpıntıları (ör. "Son Dakika",
+ * "Hamle Gazetesi", "Personel Alacak", "Başvuru Tarihleri Belli",
+ * "İlk Meclisi Toplanıyor", "Kente Değer Katacak") asla kişi düğümü sayılmaz.
+ */
+const MEDIA_OR_HEADLINE_NOISE_TOKENS = new Set(
+  (
+    "son dakika gazete gazetesi haber haberler haberi ajans ajansi medya bulten " +
+    "gundem manset yayin canli tv radyo portal basin kaynak " +
+    "personel alimi alim alacak basvuru tarihleri tarih belli oldu olacak " +
+    "ilk meclis meclisi toplaniyor toplantisi kente deger katacak karar kararlar " +
+    "masada milletvekili vekil baskanliginda aciklama duyuru ihale ilan " +
+    "ekonomi spor magazin hava durumu trafik deprem yangin kaza uyari " +
+    "ihlas anka anadolu demiroren hamle"
+  )
+    .split(/\s+/)
+    .filter(Boolean)
+);
+
+const LEADING_MEDIA_PREFIX_REGEX =
+  /^(?:(?:Son\s+Dakika|Dakika|İhlas\s+Haber\s+Ajansı|IHLAS\s+Haber\s+Ajansı|Anadolu\s+Ajansı|Demirören\s+Haber\s+Ajansı|Anka\s+Haber(?:\s+Ajansı)?|Muğla\s+Gazetesi|Hamle\s+Gazetesi|Bodrum\s+Gündem|Gazetesi|Haber\s+Merkezi|Haber)\s+)+/i;
 
 const RELATION_CUE_REGEX =
   /(atandi|atadi|atama|atanacak|goreve|gorevi|dava|ihale|teklif|satin\s+alimi|alimi|toplanti|toplantiya|encumen|meclis|gorusme|acikladi|aciklama|ifade|bildirdi|duyurdu|elestiri|itinbali|shikayet|sikayet|yetersiz|ihmal|tepki|gecikme|skandal|is\s+birligi|mutabakat|anlasma|personel|daimi|kadro|ilan|ilama|on\s+gorusme|ispat|tahkik|yargi|hukuk|sorusturma)/i;
@@ -592,6 +615,7 @@ function buildGraphText(item = {}) {
       item.text,
     ]
       .filter((part) => typeof part === "string" && part.trim())
+      .map((part) => stripRepeatedTitleHalf(part))
       .join(" ")
   ).slice(0, 6000);
 }
@@ -626,8 +650,10 @@ function cleanOrganizationName(raw) {
   if (!value) return "";
   // Türetilmiş ekleme hallerini ("...Belediyesi'ne", "...Limanı'nda") temizle.
   value = value.replace(/['’]?(?:nda|nde|dan|den|tan|ten|tar|ter|tin|tın|tün|nin|nun|na|ni|nı|nü)$/i, "").trim();
+  // Başta yapışan haber kaynağı / ajans öneklerini soy ("Anka Haber Menteşe Belediyesi" → "Menteşe Belediyesi").
+  value = value.replace(LEADING_MEDIA_PREFIX_REGEX, "").trim();
   // Başta yer eden edilgen/özet kalıplarını at; isim kısmını koru.
-  value = value.replace(/^(?:yeni|mevcut|son|canlı|bayi|ilir|ilir\s+)?\s+/i, "");
+  value = value.replace(/^(?:yeni|mevcut|son|canlı|bayi|ilir|ilir\s+)?\s+/i, "").trim();
   if (value.length < 4) return "";
   if (BRAND_TOKENS.test(value)) return "";
   return value;
@@ -667,6 +693,7 @@ function isPlausiblePersonName(raw) {
     if (!/^[a-zçğıöşü]{2,}$/i.test(normalized)) return false;
     if (GENERIC_ROLE_TOKENS.has(normalized)) return false;
     if (GEO_PLACE_TOKENS.has(normalized)) return false;
+    if (MEDIA_OR_HEADLINE_NOISE_TOKENS.has(normalized)) return false;
   }
   // Bütün ad bir yer/ad kökü olmasın.
   if (extractDistricts(value).length > 0 && tokens.length === 2) return false;
