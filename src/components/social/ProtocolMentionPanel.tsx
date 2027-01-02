@@ -2,6 +2,7 @@ import { useMemo, useState, useEffect } from "react";
 import { Users, TrendingUp, ChevronDown, ChevronUp, ExternalLink } from "lucide-react";
 import { PROTOCOL_DATA, type ProtocolMember } from "@/data/protocol-data";
 import { supabase } from "@/integrations/supabase/client";
+import { useAuth } from "@/hooks/useAuth";
 import { useTranslation } from "@/hooks/useTranslation";
 
 // ── Types ──────────────────────────────────────────────────────────────────
@@ -131,22 +132,44 @@ export function mentionsMember(content: string, searchName: string): boolean {
 
 // ── Component ──────────────────────────────────────────────────────────────
 export const ProtocolMentionPanel = ({ analyses, onMemberFilter }: Props) => {
+  const { isAuthenticated } = useAuth();
   const { lang } = useTranslation();
   const isEn = lang === "en";
   const [members, setMembers] = useState<ProtocolMember[]>(PROTOCOL_DATA);
   const [expanded, setExpanded] = useState(false);
   const [selected, setSelected] = useState<string | null>(null);
 
-  // Fetch full protocol list from Edge Function (same as ProtocolSection)
+  // Canlı protokol listesini doğrudan public protocol_members tablosundan oku
+  // (protocol-scrape Edge Function oturum/CORS kapılı olduğundan misafirde hata üretir).
   useEffect(() => {
-    supabase.functions
-      .invoke("protocol-scrape", { body: {} })
-      .then(({ data, error }) => {
-        if (!error && data?.protocol?.length > 0) {
-          setMembers(data.protocol as ProtocolMember[]);
+    let cancelled = false;
+    const loadMembers = async () => {
+      try {
+        const query = supabase.from("protocol_members");
+        if (typeof query?.select !== "function") return;
+        const { data, error } = await query
+          .select("isim, unvan, kategori")
+          .order("id", { ascending: true });
+        if (!cancelled && !error && Array.isArray(data) && data.length > 0) {
+          setMembers(
+            data.map((row: Record<string, unknown>) => ({
+              sira: "",
+              isim: typeof row.isim === "string" ? row.isim : "",
+              unvan: typeof row.unvan === "string" ? row.unvan : "",
+              kategori: typeof row.kategori === "string" ? row.kategori : "",
+              telefon: "",
+              faks: "",
+            }))
+          );
         }
-      })
-      .catch(() => {/* fallback to PROTOCOL_DATA */});
+      } catch {
+        /* fallback to PROTOCOL_DATA */
+      }
+    };
+    void loadMembers();
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   // ── Sync protocol member names into social_keywords (top officials only)
@@ -203,10 +226,14 @@ export const ProtocolMentionPanel = ({ analyses, onMemberFilter }: Props) => {
   const results = useMemo((): MentionResult[] => {
     if (!analyses.length || !members.length) return [];
 
+    const seenNames = new Set<string>();
     return members
       .map((member) => {
         const searchName = extractSearchName(member.isim);
         if (searchName.length < 4) return null;
+        const nameKey = turkishLower(searchName);
+        if (seenNames.has(nameKey)) return null;
+        seenNames.add(nameKey);
         const mentions = analyses.filter((a) => mentionsMember(a.content, searchName));
         if (mentions.length === 0) return null;
         return {
@@ -363,9 +390,11 @@ export const ProtocolMentionPanel = ({ analyses, onMemberFilter }: Props) => {
       {/* Info footer */}
       <div className="pt-2 border-t border-border/20 flex items-center justify-between text-[8px] font-mono text-muted-foreground/70 px-0.5">
         <span>Sistem {members.length} protokol üyesini tarar (yalnızca basında anılanlar listelenir)</span>
-        <a href="/?tab=protokol" className="text-primary hover:underline font-semibold">
-          {members.length} Üyenin Tamamı →
-        </a>
+        {isAuthenticated && (
+          <a href="/?tab=protokol" className="text-primary hover:underline font-semibold">
+            {members.length} Üyenin Tamamı →
+          </a>
+        )}
       </div>
     </div>
   );

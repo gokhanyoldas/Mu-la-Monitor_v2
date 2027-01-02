@@ -7,7 +7,17 @@ import { ProtocolMentionPanel } from "@/components/social/ProtocolMentionPanel";
 // be declared with vi.hoisted() (evaluated before vi.mock) rather than let/const.
 const hoisted = vi.hoisted(() => ({
   sessionOverride: null as { access_token: string | null } | null,
+  isAuthenticated: false,
   upsertCalls: [] as Array<{ table: string; rows: any }>,
+  invokeCalls: [] as string[],
+  protocolRows: [
+    { isim: "Seddar YAVUZ", unvan: "VALİ", kategori: "" },
+    { isim: "Acar ÜNLÜ", unvan: "Marmaris Belediye Başkanı", kategori: "VALİ YARDIMCILARI" },
+  ] as Array<{ isim: string; unvan: string; kategori: string }>,
+}));
+
+vi.mock("@/hooks/useAuth", () => ({
+  useAuth: () => ({ isAuthenticated: hoisted.isAuthenticated }),
 }));
 
 vi.mock("@/integrations/supabase/client", () => ({
@@ -16,9 +26,18 @@ vi.mock("@/integrations/supabase/client", () => ({
       getSession: vi.fn(async () => ({ data: { session: hoisted.sessionOverride }, error: null })),
     },
     functions: {
-      invoke: vi.fn(async () => ({ data: null, error: null })),
+      invoke: vi.fn(async (name: string) => {
+        hoisted.invokeCalls.push(name);
+        return { data: null, error: null };
+      }),
     },
     from: vi.fn((table: string) => ({
+      select: vi.fn(() => ({
+        order: vi.fn(async () => ({
+          data: table === "protocol_members" ? hoisted.protocolRows : [],
+          error: null,
+        })),
+      })),
       upsert: vi.fn(async (rows: any) => {
         hoisted.upsertCalls.push({ table, rows });
         return { error: null };
@@ -30,7 +49,7 @@ vi.mock("@/integrations/supabase/client", () => ({
 const analyses = [
   {
     platform: "NEWS",
-    content: "Vali Ahmet Yılmaz Muğla'yı ziyaret etti.",
+    content: "Muğla Valisi Seddar Yavuz Menteşe'de incelemelerde bulundu.",
     sentiment: "neutral",
     sentiment_score: 0,
     source_author: "gazeteci",
@@ -38,10 +57,26 @@ const analyses = [
   },
 ];
 
-describe("ProtocolMentionPanel social_keywords upsert session guard", () => {
+describe("ProtocolMentionPanel", () => {
   beforeEach(() => {
     hoisted.upsertCalls.length = 0;
+    hoisted.invokeCalls.length = 0;
     hoisted.sessionOverride = null;
+    hoisted.isAuthenticated = false;
+  });
+
+  it("reads public protocol_members directly without invoking protocol-scrape and hides ?tab=protokol for guests", async () => {
+    const { findByText, queryByRole } = render(<ProtocolMentionPanel analyses={analyses} />);
+    expect(await findByText("Seddar YAVUZ")).toBeTruthy();
+    expect(hoisted.invokeCalls).toHaveLength(0);
+    expect(queryByRole("link", { name: /Üyenin Tamamı/i })).toBeNull();
+  });
+
+  it("shows ?tab=protokol link when authenticated", async () => {
+    hoisted.isAuthenticated = true;
+    const { findByRole } = render(<ProtocolMentionPanel analyses={analyses} />);
+    const link = await findByRole("link", { name: /Üyenin Tamamı/i });
+    expect(link.getAttribute("href")).toBe("/?tab=protokol");
   });
 
   it("sosyal anahtar kelime upsert'i oturum yoksa çağrılmaz", async () => {
