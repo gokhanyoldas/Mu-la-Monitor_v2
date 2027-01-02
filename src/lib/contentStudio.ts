@@ -11,8 +11,10 @@
 
 import {
   contentDedupKey,
+  isMicroEarthquake,
   isMuğlaRelevant,
   normalizeMuğlaText,
+  stripRepeatedTitleHalf,
 } from "@/lib/muglaRelevance";
 import { findMetricById } from "@/data/metricRegistry";
 
@@ -138,11 +140,31 @@ export function fitToLimit(text: string, limit = TWEET_LIMIT): string {
   return `${trimmed}…`;
 }
 
+const TRUSTED_PRESS_PLATFORMS = new Set([
+  "news",
+  "local_rss",
+  "google_news",
+  "emergency_feed",
+]);
+
+function hasSafeHttpUrl(url: string | null | undefined): boolean {
+  const trimmed = String(url ?? "").trim();
+  return /^https?:\/\//i.test(trimmed);
+}
+
 export function isVerifiedSocialPost(post: RawSocialPost): boolean {
   const status = normalizeMuğlaText(post.verification_status ?? "");
   if (status === "corroborated" || status === "verified") return true;
   const score = Number(post.verification_score);
-  return Number.isFinite(score) && score >= 0.7;
+  if (Number.isFinite(score) && score >= 0.7) return true;
+
+  // Güvenilir yerel basın / resmî haber akışı (kaynak URL'li) Stüdyo havuzuna dahil edilir;
+  // doğrulanmamış anonim sosyal medya (twitter/bluesky/reddit) yine dışarıda kalır.
+  const platform = String(post.platform ?? "").trim().toLowerCase();
+  if (TRUSTED_PRESS_PLATFORMS.has(platform) && hasSafeHttpUrl(post.url)) {
+    return true;
+  }
+  return false;
 }
 
 function isMetricUpdateActive(status: string): boolean {
@@ -180,12 +202,13 @@ function clean(value: unknown): string {
 }
 
 /**
- * Live alert_events + doğrulanmış social_posts + aktif metric_update_proposals
+ * Live alert_events + doğrulanmış/güvenilir basın social_posts + aktif metric_update_proposals
  * kayıtlarını Muğla allowlist'ine göre süzüp StudioSource listesine dönüştürür.
  *
  * Kurallar:
  *  - alert/social metinleri `isMuğlaRelevant` (ilçe/havalimanı/kurum/Muğla) geçirmezse elenir.
- *  - social_posts yalnızca corroborated/verified veya cross-source score >= 0.7 ise kabul edilir.
+ *  - M 3.0 altındaki tek kaynaklı mikro-depremler elenir.
+ *  - social_posts corroborated/verified, score >= 0.7 veya kaynak URL'li güvenilir yerel basın ise kabul edilir.
  *  - yalnızca status auto_approved/approved metrik güncellemeleri kabul edilir.
  *  - Aynı içerik tekilleştirilir; en yeni tarih sıralanır; en fazla 30 kayıt.
  */
@@ -227,7 +250,7 @@ export function buildContentStudioSources(params: {
     if (!title && !body) continue;
     const sourceName = clean(alert.source) || "Uyarı Merkezi";
     const text = `${title} ${body} ${sourceName} ${clean(alert.type)}`;
-    if (!isMuğlaRelevant(text)) continue;
+    if (!isMuğlaRelevant(text) || isMicroEarthquake(text)) continue;
     push({
       id: `alert-${alert.id}`,
       kind: "alert",
@@ -241,12 +264,12 @@ export function buildContentStudioSources(params: {
 
   for (const post of socialPosts) {
     if (!post || typeof post !== "object") continue;
-    const content = clean(post.content);
+    const content = clean(stripRepeatedTitleHalf(String(post.content ?? "")));
     if (!content) continue;
     if (!isVerifiedSocialPost(post)) continue;
     const sourceName = clean(post.author) || clean(post.platform) || "Sosyal medya";
     const text = `${content} ${sourceName} ${clean(post.platform)}`;
-    if (!isMuğlaRelevant(text)) continue;
+    if (!isMuğlaRelevant(text) || isMicroEarthquake(text)) continue;
     const title = shortText(content, 140);
     push({
       id: `social-${post.id}`,
