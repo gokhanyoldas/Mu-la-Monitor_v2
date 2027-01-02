@@ -9,6 +9,11 @@ import {
   type SectorSignalKey,
 } from "@/components/dashboard/sections/SectorSocialPulseCard";
 import { resolveSocialPostDistrict } from "@/components/dashboard/sections/SocialPostFeed";
+import {
+  CURATED_MUGLA_INSTITUTIONS,
+  CURATED_MUGLA_TITLES,
+  aggregateProtocolRollups,
+} from "@/lib/protocolStatsMatcher";
 
 export interface WeeklyBriefingInput {
   items: MonitorSocialItem[];
@@ -70,6 +75,40 @@ export function buildWeeklyCivicBriefingMarkdown(input: WeeklyBriefingInput): st
     }
   }
 
+  // Kurum & Ünvan geçiş özeti (ek DB sorgusu olmadan)
+  const { rollups: entityRollups } = aggregateProtocolRollups(
+    scopedItems.map((it) => ({
+      id: it.id,
+      platform: it.platform,
+      content: it.content,
+      author: it.author ?? null,
+      url: it.url ?? null,
+      sentiment: it.sentiment,
+      district: it.districtName ?? null,
+      published_at: it.publishedAt,
+    })),
+    [...CURATED_MUGLA_INSTITUTIONS, ...CURATED_MUGLA_TITLES]
+  );
+
+  const entitySummaryMap = new Map<
+    string,
+    { displayName: string; kind: string; unique: number; total: number }
+  >();
+  for (const r of entityRollups) {
+    const cur = entitySummaryMap.get(r.entity_key) ?? {
+      displayName: r.display_name,
+      kind: r.entity_kind === "institution" ? "Kurum" : "Ünvan",
+      unique: 0,
+      total: 0,
+    };
+    cur.unique += r.unique_story_count;
+    cur.total += r.mention_count;
+    entitySummaryMap.set(r.entity_key, cur);
+  }
+  const topEntities = Array.from(entitySummaryMap.values())
+    .sort((a, b) => b.unique - a.unique || b.total - a.total)
+    .slice(0, 8);
+
   const lines: string[] = [
     `# ${city.brandTitle} — Haftalık Açık Sivil Brifing`,
     "",
@@ -116,13 +155,24 @@ export function buildWeeklyCivicBriefingMarkdown(input: WeeklyBriefingInput): st
     lines.push(`| ${name} | ${count} |`);
   }
 
+  lines.push("", "## 3. En Çok Konuşulan Kurum & Protokol Başlıkları", "");
+  if (topEntities.length === 0) {
+    lines.push("_Bu akış penceresinde eşleşen kurum/ünvan kaydı yok._");
+  } else {
+    lines.push("| Varlık | Tür | Tekil Haber | Toplam Geçiş |");
+    lines.push("|---|---|---:|---:|");
+    for (const e of topEntities) {
+      lines.push(`| ${e.displayName} | ${e.kind} | ${e.unique} | ${e.total} |`);
+    }
+  }
+
   if (input.executiveSummary?.trim()) {
-    lines.push("", "## 3. Yönetici Özeti", "", input.executiveSummary.trim());
+    lines.push("", "## 4. Yönetici Özeti", "", input.executiveSummary.trim());
   }
 
   lines.push(
     "",
-    "## 4. Veri Dürüstlüğü, KVKK & Kullanım Notu",
+    "## 5. Veri Dürüstlüğü, KVKK & Kullanım Notu",
     "",
     `- **Ulaşım Kaynağı:** ${city.transit.operatorName} (günlük ${city.transit.dailySyncCronTrt} TRT senkronu) · ${city.transit.officialPortalUrl}`,
     `- **Resmî Kurum Kaynakları:** ${city.officialSources.governorshipUrl} · ${city.officialSources.municipalityUrl}`,

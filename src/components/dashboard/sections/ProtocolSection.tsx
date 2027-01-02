@@ -1,5 +1,5 @@
 import { useState, useMemo, useEffect, useCallback } from "react";
-import { Search, ChevronDown, ChevronUp, ExternalLink, Users, RefreshCw, Phone, Zap, Download } from "lucide-react";
+import { Search, ChevronDown, ChevronUp, ExternalLink, Users, RefreshCw, Phone, Zap, Download, BarChart3 } from "lucide-react";
 import { useNavigate } from "react-router-dom";
 import { PROTOCOL_DATA, type ProtocolMember } from "@/data/protocol-data";
 import { supabase } from "@/integrations/supabase/client";
@@ -286,7 +286,17 @@ export const ProtocolSection = () => {
           )}
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 flex-wrap">
+          <button
+            type="button"
+            onClick={() => navigate("/social-intel#protokol-istatistik")}
+            className="flex items-center gap-1.5 px-2 py-1 text-[10px] font-mono bg-primary/10 hover:bg-primary/20 border border-primary/25 rounded text-primary transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+            title={t("Protokol kişi, kurum ve ünvanlarının günlük/haftalık/aylık/yıllık basın istatistiklerini gör")}
+          >
+            <BarChart3 className="w-3 h-3" aria-hidden="true" />
+            <span>{isEn ? "Press Stats" : "Basın İstatistikleri"}</span>
+          </button>
+
           {isAuthenticated && (
             <button
               type="button"
