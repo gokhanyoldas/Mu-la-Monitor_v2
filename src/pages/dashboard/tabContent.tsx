@@ -101,6 +101,11 @@ const TrendTopicsSection = lazyPanel(() =>
 const SocialPostFeed = lazyPanel(() =>
   import("../../components/dashboard/sections/SocialPostFeed").then((m) => ({ default: m.SocialPostFeed }))
 );
+const SectorSocialPulseCard = lazyPanel(() =>
+  import("../../components/dashboard/sections/SectorSocialPulseCard").then((m) => ({
+    default: m.SectorSocialPulseCard,
+  }))
+);
 const DemographicsPanel = lazyPanel(() =>
   import("../../components/dashboard/sections/SocialSection").then((m) => ({ default: m.DemographicsPanel }))
 );
@@ -174,6 +179,11 @@ export function getTwoColumnTabContent(tab: TwoColumnDashboardTab): TwoColumnTab
               <LocalGovBudgetSection />
             </SmartCard>
           </React.Fragment>,
+          <React.Fragment key="eco-social">
+            <SmartCard category="social">
+              <SectorSocialPulseCard sector="ekonomi" />
+            </SmartCard>
+          </React.Fragment>,
         ],
       };
 
@@ -200,6 +210,11 @@ export function getTwoColumnTabContent(tab: TwoColumnDashboardTab): TwoColumnTab
           <React.Fragment key="env-fire">
             <SmartCard category="environment">
               <FireRiskIndicator />
+            </SmartCard>
+          </React.Fragment>,
+          <React.Fragment key="env-social">
+            <SmartCard category="social">
+              <SectorSocialPulseCard sector="cevre" />
             </SmartCard>
           </React.Fragment>,
         ],
@@ -240,6 +255,11 @@ export function getTwoColumnTabContent(tab: TwoColumnDashboardTab): TwoColumnTab
               <CulturalHeritagePanel />
             </SmartCard>
           </React.Fragment>,
+          <React.Fragment key="tour-social">
+            <SmartCard category="social">
+              <SectorSocialPulseCard sector="turizm" />
+            </SmartCard>
+          </React.Fragment>,
         ],
       };
 
@@ -271,6 +291,11 @@ export function getTwoColumnTabContent(tab: TwoColumnDashboardTab): TwoColumnTab
           <React.Fragment key="trans-bus">
             <SmartCard category="transport">
               <BusScheduleSection />
+            </SmartCard>
+          </React.Fragment>,
+          <React.Fragment key="trans-social">
+            <SmartCard category="social">
+              <SectorSocialPulseCard sector="ulasim" />
             </SmartCard>
           </React.Fragment>,
         ],
@@ -346,6 +371,11 @@ export function getTwoColumnTabContent(tab: TwoColumnDashboardTab): TwoColumnTab
               <RadarTrafficMapPanel />
             </SmartCard>
           </React.Fragment>,
+          <React.Fragment key="sec-social">
+            <SmartCard category="social">
+              <SectorSocialPulseCard sector="guvenlik" />
+            </SmartCard>
+          </React.Fragment>,
         ],
       };
 
@@ -367,6 +397,11 @@ export function getTwoColumnTabContent(tab: TwoColumnDashboardTab): TwoColumnTab
           <React.Fragment key="en-renew">
             <SmartCard category="energy">
               <RenewableEnergyPanel />
+            </SmartCard>
+          </React.Fragment>,
+          <React.Fragment key="en-social">
+            <SmartCard category="social">
+              <SectorSocialPulseCard sector="enerji" />
             </SmartCard>
           </React.Fragment>,
         ],
