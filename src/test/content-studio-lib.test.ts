@@ -134,6 +134,45 @@ describe("contentStudio: Muğla allowlist ve kaynak süzme", () => {
     expect(buildDigest(sources, "Başlık", "calm")).toBe("");
     expect(buildCarouselCaption(sources, "Başlık", "calm")).toBe("");
   });
+
+  it("Kaynak URL'li güvenilir Muğla yerel basın haberlerini kabul eder; URL'siz veya M<3.0 mikro-depremleri eler", () => {
+    const sources = buildContentStudioSources({
+      socialPosts: [
+        {
+          id: "press-1",
+          platform: "news",
+          content: "Menteşe'de yeni kültür merkezi açıldı - Muğla Gazetesi Menteşe'de yeni kültür merkezi açıldı Muğla Gazetesi",
+          author: "Muğla Gazetesi",
+          url: "https://muglagazetesi.com.tr/haber/1",
+          published_at: "2027-01-02T10:00:00Z",
+          verification_status: "unverified",
+        },
+        {
+          id: "press-no-url",
+          platform: "news",
+          content: "Datça'da güneşli hava bekleniyor.",
+          author: "Muğla Gazetesi",
+          url: null,
+          published_at: "2027-01-02T09:50:00Z",
+          verification_status: "unverified",
+        },
+        {
+          id: "press-micro-quake",
+          platform: "news",
+          content: "Ortaca açıklarında M1.2 büyüklüğünde deprem kaydedildi.",
+          author: "EMSC",
+          url: "https://emsc.eu/123",
+          published_at: "2027-01-02T09:40:00Z",
+          verification_status: "unverified",
+        },
+      ],
+    });
+
+    expect(sources).toHaveLength(1);
+    expect(sources[0].id).toBe("social-press-1");
+    expect(sources[0].kind).toBe("social");
+    expect(sources[0].url).toBe("https://muglagazetesi.com.tr/haber/1");
+  });
 });
 
 describe("contentStudio: X flood 280 karakter limiti", () => {
