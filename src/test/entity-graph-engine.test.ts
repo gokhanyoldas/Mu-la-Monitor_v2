@@ -472,6 +472,50 @@ describe("civic entity graph engine", () => {
     expect(agentBarrel.CIVIC_RELATION_TYPES).toContain("procurement");
     expect(agentBarrel.CIVIC_TONES).toContain("Eleştiri / Şikâyet");
   });
+
+  it("rejects media outlets & headline fragments as person nodes and strips leading media prefixes from organizations", () => {
+    const graph = buildCivicEntityGraph(
+      [
+        item({
+          title:
+            "Muğla Valisi Seddar Yavuz başkanlığında toplantı yapıldı - Son Dakika Muğla Valisi Seddar Yavuz başkanlığında toplantı yapıldı Son Dakika",
+          url: "https://example.com/news/son-dakika-1",
+        }),
+        item({
+          title:
+            "Muğla Büyükşehir Belediyesi ve Muğla Gazetesi Yatağan Belediyesi Personel Alımı Yapacak: Başvuru Tarihleri Belli Oldu",
+          url: "https://example.com/news/personel-alimi-1",
+        }),
+        item({
+          title:
+            "Bodrum Belediyesi'nin 2027 İlk Meclisi Toplanıyor: Kente Değer Katacak Kararlar Masada - Hamle Gazetesi",
+          url: "https://example.com/news/meclis-1",
+        }),
+        item({
+          title:
+            "Ahmet Aras ve Anka Haber Menteşe Belediyesi yeni ihale duyurusu yayımladı",
+          url: "https://example.com/news/anka-1",
+        }),
+      ],
+      MEDIA_WATCHLIST
+    );
+
+    for (const noise of [
+      "Son Dakika",
+      "Personel Alımı",
+      "Başvuru Tarihleri Belli",
+      "İlk Meclisi Toplanıyor",
+      "Kente Değer Katacak",
+      "Hamle Gazetesi",
+      "Muğla Gazetesi",
+      "Muğla Gazetesi Yatağan Belediyesi",
+      "Anka Haber Menteşe Belediyesi",
+    ]) {
+      expect(findEntity(graph, noise), `should reject noise entity: ${noise}`).toBeUndefined();
+    }
+    expect(findEntity(graph, "Menteşe Belediyesi")).toBeDefined();
+    expect(findEntity(graph, "Yatağan Belediyesi")).toBeDefined();
+  });
 });
 
 function fromEntityNamed(entities, name) {
